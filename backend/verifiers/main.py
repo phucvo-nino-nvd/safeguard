@@ -166,8 +166,8 @@ def _obj(props: dict, required: list[str]) -> dict:
 
 REGISTRY: dict[str, Tool] = {t.name: t for t in [
     Tool("analyze_content", None,
-         "Run Scop3's full static analysis and return verdict/score/findings/IOCs. To analyze an "
-         "ATTACHED file, pass its artifact_id from the attachments note — that returns Scop3's "
+         "Run the full static analysis of one piece of evidence and return verdict/score/findings/IOCs. "
+         "For an UPLOADED file, pass its artifact_id from the <case> block — that returns the "
          "already-computed analysis. Do NOT paste a filename as text/eml.",
          _obj({"kind": {"type": "string", "enum": ["text", "url", "eml", "eml_base64", "artifact"]},
                "value": {"type": "string", "description": "the raw text/url/eml (ignored when artifact_id is set)"},

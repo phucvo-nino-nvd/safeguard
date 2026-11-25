@@ -154,6 +154,18 @@ def _json_body(content: str) -> str:
 router = APIRouter(tags=["extractor"])
 
 
+def session_evidence(store, session_id: str) -> dict[str, str]:
+    """{artifact_id: evidence text} of a session, in upload order."""
+    return {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}
+
+
+def extract_session(store, session_id: str, client, model: Optional[str]) -> dict:
+    """Extract from ALL the session's evidence and store it as a new version. Raises ValueError."""
+    facts = extract(session_evidence(store, session_id), client, model=model)
+    saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
+    return {**saved, "facts": facts}
+
+
 @router.post("/extract", response_model=FactsVersion)
 def extract_endpoint(req: ExtractRequest) -> dict:
     """Re-read ALL evidence uploaded to the session and store the result as a new version."""
@@ -161,16 +173,14 @@ def extract_endpoint(req: ExtractRequest) -> dict:
     try:
         if store.get_session(req.session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
-        evidence = {a["artifact_id"]: a["text"] for a in store.get_attachments(req.session_id) if a["text"]}
-        if not evidence:
+        if not session_evidence(store, req.session_id):
             raise HTTPException(status_code=400, detail="no evidence yet: upload screenshots/text first")
         cfg = settings_store.effective()
         try:
-            facts = extract(evidence, make_client(cfg), model=cfg.assistant.model)
+            saved = extract_session(store, req.session_id, make_client(cfg), cfg.assistant.model)
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        saved = store.add_facts(req.session_id, facts.based_on, facts.model_dump_json(), facts.model)
-        return {**saved, "facts": facts, "findings": detect_transaction(facts)}
+        return {**saved, "findings": detect_transaction(saved["facts"])}
     finally:
         store.close()
 
