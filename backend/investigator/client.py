@@ -49,11 +49,12 @@ class LlmClient:
 
     # -- non-streaming -------------------------------------------------------
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
-             tools: Optional[list[dict]] = None) -> ChatResult:
+             tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None) -> ChatResult:
+        """``json_schema`` constrains the reply to JSON matching it (structured output)."""
         try:
             if self.ac.backend == "openai":
-                return self._openai_chat(messages, images, tools)
-            return self._ollama_chat(messages, images, tools)
+                return self._openai_chat(messages, images, tools, json_schema)
+            return self._ollama_chat(messages, images, tools, json_schema)
         except Exception as exc:  # noqa: BLE001 — never raise into the assistant
             log.debug("chat failed: %s", exc)
             return ChatResult(error=type(exc).__name__)
@@ -71,7 +72,7 @@ class LlmClient:
             yield ("error", type(exc).__name__)
 
     # -- Ollama --------------------------------------------------------------
-    def _ollama_payload(self, messages, images, tools, stream: bool) -> dict:
+    def _ollama_payload(self, messages, images, tools, stream: bool, json_schema=None) -> dict:
         msgs = _attach_images(list(messages), images)
         payload: dict[str, Any] = {
             "model": self._model_for(images),
@@ -83,12 +84,15 @@ class LlmClient:
             # Ollama needs the OpenAI-style envelope; a bare {name,description,parameters} makes it
             # bind an EMPTY tool name, which then gets dropped and the tool never runs.
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
+        if json_schema:
+            payload["format"] = json_schema  # Ollama structured outputs
         return payload
 
-    def _ollama_chat(self, messages, images, tools) -> ChatResult:
+    def _ollama_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
         import requests
         r = requests.post(f"{self.ac.base_url}/api/chat",
-                          json=self._ollama_payload(messages, images, tools, stream=False),
+                          json=self._ollama_payload(messages, images, tools, stream=False,
+                                                    json_schema=json_schema),
                           timeout=self.ac.timeout)
         r.raise_for_status()
         data = r.json()
@@ -121,18 +125,22 @@ class LlmClient:
     def _openai_headers(self) -> dict:
         return {"Authorization": f"Bearer {self.config.openai_key()}", "Content-Type": "application/json"}
 
-    def _openai_payload(self, messages, images, tools, stream: bool) -> dict:
+    def _openai_payload(self, messages, images, tools, stream: bool, json_schema=None) -> dict:
         msgs = _openai_attach_images(list(messages), images)
         payload: dict[str, Any] = {"model": self._model_for(images), "messages": msgs,
                                    "temperature": self.ac.temperature, "stream": stream}
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
+        if json_schema:
+            payload["response_format"] = {"type": "json_schema",
+                                          "json_schema": {"name": "reply", "schema": json_schema}}
         return payload
 
-    def _openai_chat(self, messages, images, tools) -> ChatResult:
+    def _openai_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
         import requests
         r = requests.post(_OPENAI_URL, headers=self._openai_headers(),
-                          json=self._openai_payload(messages, images, tools, stream=False),
+                          json=self._openai_payload(messages, images, tools, stream=False,
+                                                    json_schema=json_schema),
                           timeout=self.ac.timeout)
         r.raise_for_status()
         data = r.json()
@@ -190,7 +198,8 @@ class MockLlmClient:
         self.calls += 1
         return res
 
-    def chat(self, messages, *, images=None, tools=None) -> ChatResult:
+    def chat(self, messages, *, images=None, tools=None, json_schema=None) -> ChatResult:
+        self.last_json_schema = json_schema
         return self._next(images, tools, messages)
 
     def stream(self, messages, *, images=None, tools=None) -> Iterator[tuple[str, Any]]:

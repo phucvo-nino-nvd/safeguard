@@ -8,7 +8,7 @@ import base64
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import Field, field_serializer, field_validator
 
@@ -133,6 +133,14 @@ class InlineImage(Model):
     sha256: Optional[str] = None
 
 
+class ChatTurn(Model):
+    """Consecutive OCR lines on one side of a chat screenshot. Layout only — intake does not decide
+    roles: in a screenshot the uploader took, ``left`` is the other party and ``right`` is the uploader."""
+
+    side: Literal["left", "right", "center"]
+    text: str
+
+
 class EmailArtifact(Model):
     """Normalised, analyzer-ready representation of one message.
 
@@ -183,6 +191,7 @@ class EmailArtifact(Model):
     ocr_confidence: Optional[float] = Field(None, description="Median OCR confidence 0..1")
     ocr_theme: Optional[str] = Field(None, description="Detected screenshot theme: 'light'|'dark'")
     sender_hint: Optional[str] = Field(None, description="Sender inferred from a chat header (@handle/phone)")
+    turns: list[ChatTurn] = Field(default_factory=list, description="Chat bubbles by side (screenshots only)")
 
     raw_size: int = 0
     parse_warnings: list[str] = Field(default_factory=list)

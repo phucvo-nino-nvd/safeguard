@@ -65,6 +65,8 @@ class SessionStore:
     @staticmethod
     def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(SESSIONS_DDL)
+        if "text" not in {r[1] for r in conn.execute("PRAGMA table_info(attachments)")}:
+            conn.execute("ALTER TABLE attachments ADD COLUMN text TEXT")  # DB from before evidence text
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
@@ -91,6 +93,7 @@ class SessionStore:
         conn = self.connect()
         conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
+        conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
         cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
         conn.commit()
         return cur.rowcount > 0
@@ -136,22 +139,41 @@ class SessionStore:
 
     # -- attachments ---------------------------------------------------------
     def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
-                       sha256: Optional[str] = None, bytes_ref: Optional[str] = None) -> dict:
+                       sha256: Optional[str] = None, bytes_ref: Optional[str] = None,
+                       text: Optional[str] = None) -> dict:
         aid = uuid.uuid4().hex[:16]
         conn = self.connect()
         conn.execute(
-            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created) "
-            "VALUES(?,?,?,?,?,?,?,?)", (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now()))
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
 
     def get_attachments(self, sid: str) -> list[dict]:
         rows = self.connect().execute(
-            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created FROM attachments "
-            "WHERE session_id=? ORDER BY id", (sid,)).fetchall()
+            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created,text FROM attachments "
+            "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()  # upload order (id is a random hex)
         return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
-                 "sha256": r[4], "bytes_ref": r[5], "created": r[6]} for r in rows]
+                 "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7]} for r in rows]
+
+    # -- extracted facts (versions) -----------------------------------------
+    def add_facts(self, sid: str, based_on: list[str], facts_json: str, model: Optional[str]) -> dict:
+        conn = self.connect()
+        now = _now()
+        conn.execute("INSERT INTO facts(session_id,based_on,facts,model,created) VALUES(?,?,?,?,?)",
+                     (sid, json.dumps(based_on), facts_json, model, now))
+        self._touch(sid)
+        conn.commit()
+        n = conn.execute("SELECT COUNT(*) FROM facts WHERE session_id=?", (sid,)).fetchone()[0]
+        return {"version": n, "created": now}
+
+    def get_facts(self, sid: str) -> list[dict]:
+        """Every extraction of this session, oldest first; ``version`` is 1-based."""
+        rows = self.connect().execute(
+            "SELECT facts,created FROM facts WHERE session_id=? ORDER BY id", (sid,)).fetchall()
+        return [{"version": i, "created": r[1], "facts": json.loads(r[0])} for i, r in enumerate(rows, 1)]
 
     # -- memory --------------------------------------------------------------
     def build_memory(self, sid: str, max_messages: int = 40) -> list[dict]:

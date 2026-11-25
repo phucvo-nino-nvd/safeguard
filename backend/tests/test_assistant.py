@@ -302,3 +302,60 @@ def test_api_status_settings_and_sse(tmp):
          S.CONFIG.assistant.enable_assistant) = orig
         S.CONFIG.assistant.backend = "ollama"
         S.reload()
+
+
+# -- case evidence persistence ------------------------------------------------
+def test_attachments_keep_upload_order_and_text(tmp):
+    s = SessionStore(_cfg(tmp))
+    s.connect()
+    sid = s.create_session()["id"]
+    for i in range(8):  # ids are random hex: ordering by id would shuffle these
+        s.add_attachment(sid, f"a{i}", f"f{i}", "text", text=f"t{i}")
+    atts = s.get_attachments(sid)
+    assert [a["artifact_id"] for a in atts] == [f"a{i}" for i in range(8)]
+    assert atts[0]["text"] == "t0"
+    assert s.add_facts(sid, ["a0"], "{}", "m")["version"] == 1
+    assert s.add_facts(sid, ["a0", "a1"], "{}", "m")["version"] == 2
+    s.delete_session(sid)
+    assert s.get_facts(sid) == []
+    s.close()
+
+
+def test_db_from_before_evidence_text_is_migrated(tmp):
+    import sqlite3
+
+    c = sqlite3.connect(os.path.join(tmp, "s.sqlite"))
+    c.execute("CREATE TABLE attachments (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, artifact_id TEXT, "
+              "filename TEXT, kind TEXT, sha256 TEXT, bytes_ref TEXT, created TEXT NOT NULL)")
+    c.commit()
+    c.close()
+    s = SessionStore(_cfg(tmp))
+    s.connect()
+    sid = s.create_session()["id"]
+    s.add_attachment(sid, "a", "f", "text", text="xin chào")
+    assert s.get_attachments(sid)[0]["text"] == "xin chào"
+    s.close()
+
+
+def test_upload_persists_evidence_text(tmp):
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+    from core import settings_store as S
+
+    a = S.CONFIG.assistant
+    orig = (a.db_path, a.settings_path, a.enable_assistant, a.backend)
+    a.db_path, a.settings_path = os.path.join(tmp, "up.sqlite"), os.path.join(tmp, "up.json")
+    a.enable_assistant, a.backend = True, "mock"
+    S.reload()
+    try:
+        api = TestClient(app)
+        sid = api.post("/assistant/sessions").json()["id"]
+        r = api.post("/assistant/upload", data={"session_id": sid},
+                     files={"file": ("chat.txt", "Cọc trước 2tr nhé".encode(), "text/plain")})
+        assert r.status_code == 200, r.text
+        atts = api.get(f"/assistant/session/{sid}").json()["attachments"]
+        assert atts[0]["text"] == "Cọc trước 2tr nhé"
+    finally:
+        a.db_path, a.settings_path, a.enable_assistant, a.backend = orig
+        S.reload()

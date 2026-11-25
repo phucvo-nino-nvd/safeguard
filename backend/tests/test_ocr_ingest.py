@@ -137,3 +137,44 @@ def test_preprocess_detects_dark_theme():
     assert ok
     _out, theme = ocr_ingest._preprocess(buf.tobytes(), load_config())
     assert theme == "dark"
+
+
+# -- chat-bubble sides --------------------------------------------------------
+def _chat_tokens():
+    W = 1000  # noqa: N806 — image width the bboxes live in
+    return W, [
+        _tok("21:03", 440, 20, w=120),                       # centred status/time
+        _tok("Shop", 120, 100), _tok("MacBook", 190, 100, w=120),   # left: other party
+        _tok("cọc", 120, 140), _tok("trước", 190, 140), _tok("2tr", 260, 140),
+        _tok("ok", 860, 200, w=80),                          # right: uploader
+        _tok("Hôm nay", 430, 260, w=140),                    # centred day separator
+        _tok("STK", 120, 320), _tok("0123456789", 190, 320, w=200),
+    ]
+
+
+def test_chat_turns_split_by_side_and_merge_consecutive_lines():
+    from intake.ocr_layout import chat_turns
+
+    W, toks = _chat_tokens()
+    assert chat_turns(toks, W) == [
+        ("center", "21:03"),
+        ("left", "Shop MacBook\ncọc trước 2tr"),
+        ("right", "ok"),
+        ("center", "Hôm nay"),
+        ("left", "STK 0123456789"),
+    ]
+    assert chat_turns(toks, None) == []  # no width -> no guess
+
+
+def test_ingest_image_fills_turns(monkeypatch):
+    W, toks = _chat_tokens()
+    cfg = load_config()
+    cfg.ocr.engine_order = ["easyocr"]
+    cfg.ocr.preprocess = False
+    cfg.ocr.enable_qr = False
+    monkeypatch.setattr(ocr_ingest, "_easyocr_tokens", lambda image, langs: toks)
+    monkeypatch.setattr(ocr_ingest, "_image_size", lambda image, data: (W, 800))
+    art = ocr_ingest.ingest_image(b"fake-png", SourceType.CHAT, cfg)
+    assert [(t.side, t.text) for t in art.turns][1:3] == [("left", "Shop MacBook\ncọc trước 2tr"),
+                                                          ("right", "ok")]
+    assert "cọc trước 2tr" in art.body_text  # detectors still see the plain reading-order text

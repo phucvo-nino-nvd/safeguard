@@ -40,8 +40,8 @@ from core import settings_store
 from core.config import Config
 from core.domains import registered_domain
 from core.logging import get_logger
-from intake.ocr_layout import reading_order, sender_hint
-from intake.schema import EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
+from intake.ocr_layout import chat_turns, reading_order, sender_hint
+from intake.schema import ChatTurn, EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
 from store.main import remember
 
 log = get_logger("ocr_ingest")
@@ -178,6 +178,13 @@ def _artifact_from_text(
     )
 
 
+def evidence_text(art) -> str:
+    """Screenshot -> one '[side] text' line per turn; anything else -> subject + body as-is."""
+    if art.turns:
+        return "\n".join(f"[{t.side}] {line}" for t in art.turns for line in t.text.split("\n"))
+    return "\n".join(p for p in (art.subject, art.body_text) if p)
+
+
 def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailArtifact:
     """Build an artifact from already-extracted text (pasted content / tests). No OCR."""
     return _artifact_from_text(text, source_type, raw_size=len(text.encode("utf-8", "ignore")))
@@ -218,12 +225,14 @@ def ingest_image(
             "For text you already have, use ingest_text()."
         )
 
-    sender = sender_hint(ocr.tokens, _image_height(image, data))
+    width, height = _image_size(image, data)
+    sender = sender_hint(ocr.tokens, height)
     artifact = _artifact_from_text(
         ocr.text, source_type, source_path=source_path, image_sha256=image_sha256,
         ocr_engine=ocr.engine, ocr_confidence=ocr.mean_confidence, ocr_theme=ocr.theme,
         sender=sender, raw_size=len(data),
     )
+    artifact.turns = [ChatTurn(side=s, text=t) for s, t in chat_turns(ocr.tokens, width)]
     if config.ocr.enable_qr:
         _merge_qr_urls(artifact, _decode_qr(data, config))
     _merge_sender(artifact, sender)
@@ -297,19 +306,19 @@ def _preprocess(data: bytes, config: Config):
         return data, "unknown"
 
 
-def _image_height(image, data: bytes) -> Optional[int]:
-    """Height (px) of the OCR'd image, for sender-region attribution."""
+def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
+    """(width, height) px of the OCR'd image (token bbox space), for sender/bubble attribution."""
     shape = getattr(image, "shape", None)
     if shape:
-        return int(shape[0])
+        return int(shape[1]), int(shape[0])
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
 
         arr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
-        return int(arr.shape[0]) if arr is not None else None
+        return (int(arr.shape[1]), int(arr.shape[0])) if arr is not None else (None, None)
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
 
 
 def _median(values: list[float]) -> Optional[float]:

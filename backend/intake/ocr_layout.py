@@ -1,4 +1,4 @@
-"""Layout heuristics over OCR tokens: reading order + sender attribution.
+"""Layout heuristics over OCR tokens: reading order, sender attribution, chat-bubble sides.
 
 Pure Python (operates on :class:`~scop3.ingest.ocr_types.OcrToken` lists — no numpy/opencv), so
 it runs and is fully unit-testable on the base install. Deliberately heuristic, not ML: chat
@@ -78,3 +78,29 @@ def sender_hint(tokens: list[OcrToken], image_height: Optional[int]) -> Optional
         if text.strip() and not _TIME_ONLY_RE.match(text.strip()):
             return text.strip()
     return None
+
+
+def chat_turns(tokens: list[OcrToken], image_width: Optional[int]) -> list[tuple[str, str]]:
+    """Split a chat screenshot into turns ``(side, text)`` by horizontal alignment.
+
+    Messenger/Zalo/iMessage put the other party's bubbles against the LEFT edge and the
+    uploader's against the RIGHT; timestamps / system notices are centred. Each line is
+    classified by which edge it hugs (gap difference > 8% of the width), and consecutive
+    lines on the same side are merged into one turn. Lines that hug neither edge -> ``center``.
+    """
+    if not tokens or not image_width:
+        return []
+    margin = 0.08 * image_width
+    turns: list[tuple[str, str]] = []
+    for line in group_lines(tokens):
+        x0 = min(t.bbox[0] for t in line)
+        x1 = max(t.bbox[0] + t.bbox[2] for t in line)
+        left_gap, right_gap = x0, image_width - x1
+        side = ("left" if right_gap - left_gap > margin
+                else "right" if left_gap - right_gap > margin else "center")
+        text = " ".join(t.text.strip() for t in line if t.text.strip())
+        if turns and turns[-1][0] == side:
+            turns[-1] = (side, f"{turns[-1][1]}\n{text}")
+        else:
+            turns.append((side, text))
+    return turns

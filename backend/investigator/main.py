@@ -24,7 +24,7 @@ from core.config import ROOT, Config
 from core.logging import get_logger
 from investigator.schema import ChatResult
 from investigator.client import make_client
-from intake.main import ingest_image, ingest_text
+from intake.main import evidence_text, ingest_image, ingest_text
 from intake.schema import SourceType
 from store.main import SessionStore, get_artifact, open_session_store, remember
 from verifiers.main import call_tool, enabled_tools
@@ -286,7 +286,8 @@ async def assistant_upload(session_id: str = Form(...), file: UploadFile = File(
             kind = "text"
         remember(artifact, result)
         store.add_attachment(session_id, artifact.artifact_id, file.filename or kind, kind,
-                             sha256=artifact.image_sha256, bytes_ref=bytes_ref)
+                             sha256=artifact.image_sha256, bytes_ref=bytes_ref,
+                             text=evidence_text(artifact))
         verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
         return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind,
                              "verdict": verdict, "score": result.score})
