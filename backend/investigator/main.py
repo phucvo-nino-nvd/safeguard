@@ -14,20 +14,18 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from assessor.main import analyze_artifact, analyze_bytes, assess_case
+from assessor.main import assess_case
 from assessor.schema import CaseAssessment
 from core import settings_store
-from core.config import ROOT, Config
+from core.config import Config
 from core.logging import get_logger
 from investigator.schema import ChatResult
 from investigator.client import make_client
 from extractor.main import extract_session, session_evidence
-from intake.main import evidence_text, ingest_image, ingest_text
-from intake.schema import SourceType
-from store.main import SessionStore, get_artifact, open_session_store, remember
+from store.main import SessionStore, get_artifact, open_session_store
 from verifiers.main import call_tool, enabled_tools
 
 log = get_logger("llm.assistant")
@@ -215,8 +213,6 @@ class Assistant:
 # Endpoints: assistant chat/upload + runtime settings (ported from scop3/api/app.py)
 # --------------------------------------------------------------------------- #
 router = APIRouter(tags=["investigator"])
-_MEDIA_DIR = ROOT / "data" / "sessions_media"
-MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB hard cap; assistant.max_upload_bytes may lower it
 
 
 def _assistant(store: SessionStore) -> Assistant:
@@ -260,51 +256,6 @@ def assistant_status() -> JSONResponse:
         "allowed_tools": ac.allowed_tools,
         "effective_tools": [t["name"] for t in enabled_tools(cfg)],
     })
-
-
-@router.post("/assistant/upload")
-async def assistant_upload(session_id: str = Form(...), file: UploadFile = File(...)) -> JSONResponse:
-    cfg = settings_store.effective()
-    if not cfg.assistant.enable_assistant:
-        raise HTTPException(status_code=501, detail="assistant disabled")
-    raw = await file.read()
-    cap = min(MAX_UPLOAD, cfg.assistant.max_upload_bytes)
-    if not raw:
-        raise HTTPException(status_code=400, detail="empty upload")
-    if len(raw) > cap:
-        raise HTTPException(status_code=413, detail=f"file exceeds {cap} bytes")
-    name, ctype = (file.filename or "").lower(), (file.content_type or "").lower()
-    store = open_session_store()
-    try:
-        bytes_ref = None
-        if ctype.startswith("image/") or name.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")):
-            try:
-                artifact = ingest_image(raw, SourceType.CHAT, cfg)
-            except RuntimeError as exc:
-                raise HTTPException(status_code=501, detail=str(exc)) from exc
-            result = analyze_artifact(artifact, cfg)
-            kind = "image"
-            if cfg.assistant.allow_vision:
-                _MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-                ref = _MEDIA_DIR / f"{artifact.artifact_id}.img"
-                ref.write_bytes(raw)
-                bytes_ref = str(ref)
-        elif name.endswith((".eml", ".msg")):
-            artifact, result = analyze_bytes(raw, cfg, source_path=file.filename)
-            kind = "eml"
-        else:
-            artifact = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT)
-            result = analyze_artifact(artifact, cfg)
-            kind = "text"
-        remember(artifact, result)
-        store.add_attachment(session_id, artifact.artifact_id, file.filename or kind, kind,
-                             sha256=artifact.image_sha256, bytes_ref=bytes_ref,
-                             text=evidence_text(artifact))
-        verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
-        return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind,
-                             "verdict": verdict, "score": result.score})
-    finally:
-        store.close()
 
 
 @router.post("/assistant/chat")

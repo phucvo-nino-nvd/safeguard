@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 log = get_logger("llm.sessions")
 _REPO_ROOT = ROOT  # backend/core (data/ lives there)
+MEDIA_DIR = ROOT / "data" / "sessions_media"  # screenshot bytes, kept only when vision is allowed
 
 
 def _resolve(path: str | Path) -> Path:
@@ -65,8 +66,10 @@ class SessionStore:
     @staticmethod
     def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(SESSIONS_DDL)
-        if "text" not in {r[1] for r in conn.execute("PRAGMA table_info(attachments)")}:
-            conn.execute("ALTER TABLE attachments ADD COLUMN text TEXT")  # DB from before evidence text
+        have = {r[1] for r in conn.execute("PRAGMA table_info(attachments)")}
+        for col in ("text", "artifact"):  # DBs created before these columns existed
+            if col not in have:
+                conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
@@ -140,13 +143,13 @@ class SessionStore:
     # -- attachments ---------------------------------------------------------
     def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
                        sha256: Optional[str] = None, bytes_ref: Optional[str] = None,
-                       text: Optional[str] = None) -> dict:
+                       text: Optional[str] = None, artifact_json: Optional[str] = None) -> dict:
         aid = uuid.uuid4().hex[:16]
         conn = self.connect()
         conn.execute(
-            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text) "
-            "VALUES(?,?,?,?,?,?,?,?,?)",
-            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text))
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
@@ -157,6 +160,13 @@ class SessionStore:
             "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()  # upload order (id is a random hex)
         return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
                  "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7]} for r in rows]
+
+    def get_artifact_json(self, sid: str, artifact_id: str) -> Optional[str]:
+        """The stored structured artifact (JSON) of one piece of evidence, if any."""
+        r = self.connect().execute(
+            "SELECT artifact FROM attachments WHERE session_id=? AND artifact_id=? AND artifact IS NOT NULL "
+            "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id)).fetchone()
+        return r[0] if r else None
 
     # -- extracted facts (versions) -----------------------------------------
     def add_facts(self, sid: str, based_on: list[str], facts_json: str, model: Optional[str]) -> dict:

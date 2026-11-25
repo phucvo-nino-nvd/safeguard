@@ -75,6 +75,32 @@ class CaseVerdict(str, Enum):
     LOW_RISK = "low_risk"                            # facts known, pay-after-inspection, no medium+ sign
 
 
+class Location(Model):
+    """Where a reason was seen: which piece of evidence, and the exact words when known."""
+
+    evidence_id: str
+    file: Optional[str] = None
+    quote: Optional[str] = Field(None, description="Words in that evidence; None = the evidence as a whole")
+
+
+class Reason(Model):
+    """One suspicious point, ready to show the user: what, why, what to do, and where."""
+
+    finding_id: str
+    severity: str
+    title: str
+    explanation: str
+    advice: Optional[str] = None
+    where: list[Location] = Field(default_factory=list)
+
+
+class EvidenceSummary(Model):
+    evidence_id: str
+    file: Optional[str] = None
+    kind: Optional[str] = None
+    score: Optional[float] = Field(None, description="That evidence alone, 0-100; None = could not analyse")
+
+
 class CaseAssessment(Model):
     session_id: str
     verdict: CaseVerdict
@@ -84,5 +110,7 @@ class CaseAssessment(Model):
     contributions: list[SignalContribution] = Field(default_factory=list)
     facts_version: Optional[int] = Field(None, description="Latest /extract version used; None = never extracted")
     facts_stale: bool = Field(False, description="Evidence was added/removed after that extraction")
+    reasons: list[Reason] = Field(default_factory=list, description="Non-info findings, worst first, with locations")
+    evidence: list[EvidenceSummary] = Field(default_factory=list, description="Per-evidence scores, upload order")
     missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")

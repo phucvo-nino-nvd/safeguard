@@ -70,6 +70,11 @@ _PARCEL_BRANDS = {
     "dhl", "ups", "fedex", "amazon", "aliexpress", "temu",
 }
 # Banks / e-wallets / authorities abused by OTP & transfer fraud in Vietnam (folded, lowercase).
+# Real-estate context for the fake-rental script. Not "coc" (every second-hand sale has a deposit)
+# and not a bare "thue" (folds both "thuê" and "thuế").
+_PROPERTY = (r"(?=.*\b(?:thue\s+(?:nha|phong|can\s+ho|chung\s+cu)|phong\s+tro|can\s+ho|chung\s+cu"
+             r"|chia\s+khoa|nha\s+nguyen\s+can)\b)")
+
 _BANK_BRANDS = {
     "vietcombank", "vcb", "techcombank", "bidv", "agribank", "vietinbank", "mb bank",
     "mbbank", "acb", "tpbank", "vpbank", "sacombank", "hdbank", "seabank", "momo",
@@ -293,8 +298,8 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
     )
     _RENTAL = _rx(
         r"\bcho\s+thue\s+(?:nha|phong(?:\s+tro)?|can\s+ho|chung\s+cu)\b",
-        r"\b(?:dat|tien)\s+coc\b(?=.*\b(thue|phong tro|can ho|chung cu|chia khoa)\b)",
-        r"\b(?:dang\s+)?o\s+(?:nuoc\s+ngoai|xa)\b(?=.*\b(phong|can ho|chia khoa|coc|thue)\b)",
+        r"\b(?:dat|tien)\s+coc\b" + _PROPERTY,
+        r"\b(?:dang\s+)?o\s+(?:nuoc\s+ngoai|xa)\b" + _PROPERTY,
         r"\bkhong\s+(?:the\s+)?(?:dan\s+)?(?:xem|di\s+xem)\s+(?:nha|phong|can\s+ho)\b",
         r"\bwestern\s+union\b(?=.*\b(rent|deposit|apartment|keys?)\b)",
         r"\bi'?m\s+(?:currently\s+)?abroad\b(?=.*\b(apartment|flat|rent|keys?|deposit)\b)",
@@ -365,7 +370,9 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         # ============================ BANK / OTP ==========================
         bank = _match(text, self._BANK)
         bank_brand = self._brands_present(text, _BANK_BRANDS)
-        if bank or (bank_brand and (has_cred or has_money)):
+        # A bank name next to STK / "chuyển khoản" is how a normal sale is paid, so brand + money
+        # alone does not fire: it needs a bank-scam phrase, or the brand AND an OTP/password ask.
+        if bank or (bank_brand and has_cred):
             # A link to the bank's OWN domain is not a coercion signal — a real "suspicious
             # activity, review your account" alert links to the bank. Only an off-brand link
             # corroborates.

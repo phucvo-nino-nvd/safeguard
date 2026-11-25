@@ -370,25 +370,40 @@ def test_db_from_before_evidence_text_is_migrated(tmp):
     s.close()
 
 
-def test_upload_persists_evidence_text(tmp):
+def test_case_evidence_upload_works_without_the_assistant(tmp):
+    import json as _json
+
     from fastapi.testclient import TestClient
 
     from api.main import app
     from core import settings_store as S
+    from intake.schema import EmailArtifact
 
     a = S.CONFIG.assistant
-    orig = (a.db_path, a.settings_path, a.enable_assistant, a.backend)
+    orig = (a.db_path, a.settings_path, a.enable_assistant)
     a.db_path, a.settings_path = os.path.join(tmp, "up.sqlite"), os.path.join(tmp, "up.json")
-    a.enable_assistant, a.backend = True, "mock"
+    a.enable_assistant = False  # evidence intake must not depend on the chat assistant
     S.reload()
     try:
         api = TestClient(app)
+        assert api.post("/cases/nope/evidence", data={"text": "x"}).status_code == 404
         sid = api.post("/assistant/sessions").json()["id"]
-        r = api.post("/assistant/upload", data={"session_id": sid},
-                     files={"file": ("chat.txt", "Cọc trước 2tr nhé".encode(), "text/plain")})
-        assert r.status_code == 200, r.text
+        assert api.post(f"/cases/{sid}/evidence").status_code == 400                      # nothing sent
+        assert api.post(f"/cases/{sid}/evidence", data={"text": "a", "url": "b.vn"}).status_code == 400  # two
+        r1 = api.post(f"/cases/{sid}/evidence",
+                      files={"file": ("chat.txt", "Cọc trước 2tr nhé".encode(), "text/plain")})
+        r2 = api.post(f"/cases/{sid}/evidence", data={"url": "https://viettelpost.vn-giaolai.com/thanh-toan"})
+        assert r1.status_code == r2.status_code == 200, (r1.text, r2.text)
+        assert r2.json()["kind"] == "url" and r2.json()["score"] > 0
         atts = api.get(f"/assistant/session/{sid}").json()["attachments"]
-        assert atts[0]["text"] == "Cọc trước 2tr nhé"
+        assert [x["kind"] for x in atts] == ["text", "url"] and atts[0]["text"] == "Cọc trước 2tr nhé"
+
+        store = SessionStore(S.effective())
+        store.connect()
+        art = EmailArtifact.model_validate_json(store.get_artifact_json(sid, r2.json()["artifact_id"]))
+        store.close()
+        assert art.urls and art.urls[0].host == "viettelpost.vn-giaolai.com"  # structured, not just text
+        assert _json.loads(art.model_dump_json())["source_type"] == "url"
     finally:
-        a.db_path, a.settings_path, a.enable_assistant, a.backend = orig
+        a.db_path, a.settings_path, a.enable_assistant = orig
         S.reload()

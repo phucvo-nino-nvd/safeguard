@@ -169,3 +169,18 @@ def test_brand_needs_whole_word_macbook_is_not_acb():
     a = ScamPatternsAnalyzer()
     assert a._brands_present("Bán MacBook Air M1, giá 12tr", _BANK_BRANDS) == []
     assert a._brands_present("chuyển vào ACB nhé", _BANK_BRANDS) == ["acb"]
+
+
+def test_sale_payment_with_bank_name_is_not_a_bank_scam():
+    by = _run_text("Bán MacBook giá 12tr, bạn chuyển khoản trước vào STK 0123456789 Vietcombank nhé")
+    assert "SCAM_BANK_OTP" not in by
+    # ...but the bank name together with an OTP ask still is
+    assert "SCAM_BANK_OTP" in _run_text("Vietcombank: vui lòng cung cấp mã OTP để hoàn tất giao dịch")
+
+
+def test_rental_needs_real_estate_words():
+    by = _run_text("Mình ở xa nên không gặp được, bạn cọc trước 5tr giữ máy nhé")
+    assert "SCAM_FAKE_RENTAL" not in by          # a MacBook deposit is not a rental
+    assert "SCAM_FAKE_RENTAL" not in _run_text("Mình đang ở xa, phí và thuế mình chịu, bạn cọc trước nhé")
+    by = _run_text("Cho thuê căn hộ 2PN, mình đang ở nước ngoài, bạn đặt cọc trước mình gửi chìa khoá")
+    assert "SCAM_FAKE_RENTAL" in by

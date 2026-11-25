@@ -29,20 +29,22 @@ from pathlib import Path
 from typing import Optional, Sequence, Union
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from core.config import Config
 from core.logging import get_logger
-from assessor.schema import AnalysisResult, CaseAssessment, CaseVerdict, SignalContribution, Verdict
+from assessor.report import CSP, render_report
+from assessor.schema import (AnalysisResult, CaseAssessment, CaseVerdict, EvidenceSummary, Location, Reason,
+                             SignalContribution, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
 from detectors.analyzers.base import BaseAnalyzer
-from core.textutils import match_phrases
+from core.textutils import fold_vi, match_phrases
 from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
 from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
-from store.main import SessionStore, get_artifact, open_session_store
+from store.main import SessionStore, get_artifact, open_session_store, remember
 
 log = get_logger("risk_engine")
 
@@ -285,16 +287,101 @@ _SUMMARY = {
 }
 
 
-def _evidence_findings(att: dict, config: Config) -> list[Finding]:
-    """Per-evidence findings: the upload-time result if still cached, else re-run on the stored text."""
+def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
+    """Per-evidence analysis: cached upload-time result, else re-run on the stored structured artifact
+    (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
     from intake.main import ingest_text  # local: intake.main imports this module
 
     hit = get_artifact(att["artifact_id"])
     if hit is not None:
-        return list(hit[1].findings)
-    if not att.get("text"):
-        return []
-    return list(analyze_artifact(ingest_text(att["text"], SourceType.CHAT), config).findings)
+        return hit[1]
+    raw = store.get_artifact_json(session_id, att["artifact_id"])
+    if raw:
+        artifact = EmailArtifact.model_validate_json(raw)
+    elif att.get("text"):
+        artifact = ingest_text(att["text"], SourceType.CHAT)
+    else:
+        return None
+    result = analyze_artifact(artifact, config)
+    remember(artifact, result)
+    return result
+
+
+def _sev(f: Finding) -> str:
+    return f.severity if isinstance(f.severity, str) else f.severity.value
+
+
+def _quotes(f: Finding) -> list[str]:
+    """The words an analyzer matched (phrases, the suspicious host), to point at in the evidence."""
+    ev = f.evidence or {}
+    out = [q for q in (ev.get("matched_phrases") or []) if isinstance(q, str)]
+    return out + ([ev["host"]] if isinstance(ev.get("host"), str) else [])
+
+
+def _unique(locs: list[Location]) -> list[Location]:
+    seen: set = set()
+    return [x for x in locs if (k := (x.evidence_id, x.quote)) not in seen and not seen.add(k)]
+
+
+def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[AnalysisResult]]],
+             engine: RiskEngine) -> list[Reason]:
+    files = {a["artifact_id"]: a.get("filename") for a, _ in per_evidence}
+    where: dict[str, list[Location]] = {}
+    for a, res in per_evidence:
+        for f in (res.findings if res else []):
+            qs = _quotes(f) or [None]
+            where.setdefault(f.id, []).extend(
+                Location(evidence_id=a["artifact_id"], file=a.get("filename"), quote=q) for q in qs)
+    for f in findings:  # transaction rules cite their facts' source + quote
+        for c in (f.evidence or {}).get("facts", []):
+            where.setdefault(f.id, []).append(
+                Location(evidence_id=c["source"], file=files.get(c["source"]), quote=c["quote"]))
+    shown = sorted((f for f in findings if _sev(f) != "info"),
+                   key=lambda f: (Severity(_sev(f)).rank, engine._finding_p(f)), reverse=True)
+    return [Reason(finding_id=f.id, severity=_sev(f), title=f.title, explanation=f.description,
+                   advice=f.recommendation, where=_unique(where.get(f.id, [])))
+            for f in shown]
+
+
+# Generic analyzer findings that describe the same KIND of signal as a transaction rule (or as each
+# other). Only within a family, and only on the same words, is a finding a duplicate.
+_FAMILY = {
+    "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
+    "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
+    "TXN_PRESSURE": "pressure", "CONTENT_URGENCY": "pressure",
+}
+
+
+def _norm(s: str) -> str:
+    return " ".join(fold_vi(s or "")[0].lower().split())
+
+
+def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngine) -> list[Finding]:
+    """Drop a generic finding when ALL the words it matched, in its evidence, already sit inside a
+    quote of a transaction finding or a stronger generic finding of the SAME family.
+
+    ``tagged`` = (finding, evidence_id) for per-evidence findings, (finding, None) for transaction
+    ones. Transaction findings are never dropped: one seller sentence can carry two different
+    signals ("cọc trước …, kẻo người khác mua"), which word overlap alone would wrongly merge.
+    """
+    def spots(f: Finding, ev: Optional[str]) -> list[tuple[str, str]]:
+        if ev is None:
+            return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
+        return [(ev, _norm(q)) for q in _quotes(f) if _norm(q)]
+
+    order = sorted(tagged, key=lambda t: (t[1] is not None, -engine._finding_p(t[0])))
+    kept: list[Finding] = []
+    seen: dict[str, list[tuple[str, str]]] = {}
+    for f, ev in order:
+        fam, sp = _FAMILY.get(f.id), spots(f, ev)
+        covered = fam and ev is not None and sp and all(
+            any(e == e2 and (q in q2 or q2 in q) for e2, q2 in seen.get(fam, [])) for e, q in sp)
+        if covered:
+            continue
+        kept.append(f)
+        if fam:
+            seen.setdefault(fam, []).extend(sp)
+    return kept
 
 
 def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
@@ -309,17 +396,18 @@ def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
-    Deterministic, no LLM call: it reads what /assistant/upload and /extract stored.
+    Deterministic, no LLM call: it reads what the evidence upload and /extract stored.
     """
     atts = store.get_attachments(session_id)
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
 
     engine = RiskEngine(config)
-    findings = [f for a in atts for f in _evidence_findings(a, config)]
+    per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
+    tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
-        findings += detect_transaction(facts)
-    findings = _dedupe(findings, engine)
+        tagged += [(f, None) for f in detect_transaction(facts)]
+    findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
@@ -327,9 +415,6 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     missing = ["facts_not_extracted"] if facts is None else [k for k in _KEY_FACTS if getattr(facts, k) is None]
     if facts is not None and not (facts.seller_name or facts.seller_contacts):
         missing.append("seller_identity")
-
-    def _sev(f: Finding) -> str:
-        return f.severity if isinstance(f.severity, str) else f.severity.value
 
     pay_after_inspection = bool(facts and facts.payment_method
                                 and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
@@ -347,6 +432,9 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
+        reasons=_reasons(findings, per_evidence, engine),
+        evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
+                                  score=res.score if res else None) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=list(NOT_CHECKED),
     )
@@ -375,3 +463,17 @@ def assess(session_id: str) -> CaseAssessment:
         return assess_case(store, session_id, settings_store.effective())
     finally:
         store.close()
+
+
+@router.get("/assess/{session_id}/report", response_class=HTMLResponse)
+def assess_report(session_id: str) -> HTMLResponse:
+    """The case verdict as a page: reasons with locations + the evidence with suspicious words marked."""
+    store = open_session_store()
+    try:
+        if store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        assessment = assess_case(store, session_id, settings_store.effective())
+        html = render_report(assessment, store.get_attachments(session_id))
+    finally:
+        store.close()
+    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})

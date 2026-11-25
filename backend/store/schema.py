@@ -10,7 +10,8 @@ SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS attachments (
                 id TEXT PRIMARY KEY, session_id TEXT NOT NULL, artifact_id TEXT,
                 filename TEXT, kind TEXT, sha256 TEXT, bytes_ref TEXT, created TEXT NOT NULL,
-                text TEXT);  -- evidence text as the extractor reads it (survives restarts)
+                text TEXT,       -- evidence text as the extractor reads it ([left]/[right] tagged)
+                artifact TEXT);  -- full structured artifact (JSON): links+source, phones, OCR meta
             CREATE TABLE IF NOT EXISTS facts (  -- append-only: one row per extraction = one version
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
                 based_on TEXT NOT NULL, facts TEXT NOT NULL, model TEXT, created TEXT NOT NULL);

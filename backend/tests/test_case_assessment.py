@@ -82,3 +82,71 @@ def test_endpoint(tmp_path, monkeypatch):
     api = TestClient(app)
     assert api.get("/assess/nope").status_code == 404
     assert api.get(f"/assess/{sid}").json()["verdict"] == "verification_required"
+
+
+# -- presentation: reasons point at the evidence --------------------------------
+def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
+    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gửi mình mã OTP")], based_on=["e1"])
+    cfg, st, sid = _case(tmp_path, facts, texts=("[left] Bán iPhone 13\n[left] gửi mình mã OTP nhé",))
+    a = am.assess_case(st, sid, cfg)
+    top = a.reasons[0]
+    assert top.finding_id == "TXN_OTP_REQUEST" and top.severity == "critical"
+    assert top.where[0].evidence_id == "e1" and top.where[0].file == "f1.txt"
+    assert top.where[0].quote == "gửi mình mã OTP"
+    assert [e.evidence_id for e in a.evidence] == ["e1"] and a.evidence[0].score is not None
+    assert all(r.severity != "info" for r in a.reasons)
+
+
+def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, monkeypatch):
+    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gui minh ma OTP")], based_on=["e1"])  # unaccented
+    text = "[left] <script>alert(1)</script>\n[left] Gửi mình mã OTP nhé\n[right] ok"
+    cfg, st, sid = _case(tmp_path, facts, texts=(text,))
+    st.close()
+
+    def _store():
+        s = SessionStore(cfg)
+        s.connect()
+        return s
+
+    monkeypatch.setattr(am, "open_session_store", _store)
+    r = TestClient(app).get(f"/assess/{sid}/report")
+    assert r.status_code == 200 and "script-src" not in r.headers["content-security-policy"]
+    assert "default-src 'none'" in r.headers["content-security-policy"]
+    html = r.text
+    assert "<script>" not in html and "&lt;script&gt;" in html          # seller text cannot run
+    assert 'class="b left"' in html and 'class="b right"' in html       # bubbles keep their side
+    assert ">Gửi mình mã OTP</mark>" in html                            # accent-insensitive mark, original shown
+    assert "Rủi ro cao" in html
+
+
+def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
+    from intake.main import evidence_text, ingest_url
+    from store import main as sm
+
+    art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
+    cfg, st, sid = _case(tmp_path, texts=())
+    st.add_attachment(sid, art.artifact_id, "link", "url", text=evidence_text(art),
+                      artifact_json=art.model_dump_json())
+    sm._cache.clear()  # simulate a server restart: nothing in RAM
+    a = am.assess_case(st, sid, cfg)
+    hosts = [loc.quote for r in a.reasons for loc in r.where]
+    assert "viettelpost.vn-giaolai.com" in hosts  # URL findings came back from the structured artifact
+
+
+def test_same_words_same_kind_of_signal_count_once(tmp_path):
+    text = "[left] Mình ở xa nên không gặp được\n[left] gửi mình mã OTP để giữ máy nhé"
+    facts = TransactionFacts(seller_claims=[F("ở xa", "Mình ở xa nên không gặp được")],
+                             seller_requests=[F("gửi OTP", "gửi mình mã OTP để giữ máy")], based_on=["e1"])
+    cfg, st, sid = _case(tmp_path, facts, texts=(text,))
+    ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
+    assert {"TXN_OTP_REQUEST", "TXN_AVOIDS_MEETING"} <= ids
+    assert not ids & {"CONTENT_CREDENTIAL_REQUEST", "SCAM_BANK_OTP"}  # "mã OTP" already counted
+
+
+def test_one_sentence_two_signals_are_both_kept(tmp_path):
+    q = "bạn cọc trước 5tr giữ máy nhé, kẻo người khác mua"
+    facts = TransactionFacts(deposit=F("5tr", "cọc trước 5tr"), deposit_vnd=5_000_000,
+                             seller_requests=[F("cọc giữ máy", q)], based_on=["e1"])
+    cfg, st, sid = _case(tmp_path, facts, texts=(f"[left] {q}",))
+    ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
+    assert {"TXN_DEPOSIT_BEFORE_INSPECTION", "TXN_PRESSURE"} <= ids  # different kinds: not merged

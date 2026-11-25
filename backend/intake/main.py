@@ -40,9 +40,10 @@ from core import settings_store
 from core.config import Config
 from core.domains import registered_domain
 from core.logging import get_logger
+from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
-from store.main import remember
+from store.main import MEDIA_DIR, open_session_store, remember
 
 log = get_logger("ocr_ingest")
 
@@ -534,3 +535,64 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"could not OCR image: {exc}") from exc
     return _respond(artifact, analyze_artifact(artifact, settings_store.CONFIG))
+
+
+_IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+
+
+@router.post("/cases/{session_id}/evidence")
+async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
+                       text: Optional[str] = Form(None), url: Optional[str] = Form(None)) -> JSONResponse:
+    """Add ONE piece of evidence to a case: a file (screenshot / .eml / .txt), pasted text, or a URL.
+
+    Each is normalised by its own intake path, analysed on its own, and stored with both the tagged
+    text (for the extractor) and the full structured artifact. A URL is analysed statically — it is
+    never visited. Works without the chat assistant.
+    """
+    given = [x for x in (file, (text or "").strip(), (url or "").strip()) if x]
+    if len(given) != 1:
+        raise HTTPException(status_code=400, detail="send exactly one of: file, text, url")
+    cfg = settings_store.effective()
+    store = open_session_store()
+    try:
+        if store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        bytes_ref = None
+        if url and url.strip():
+            artifact, kind, name = ingest_url(url.strip()), "url", url.strip()[:200]
+        elif text and text.strip():
+            artifact, kind, name = ingest_text(text.strip(), SourceType.CHAT), "text", "pasted text"
+        else:
+            raw = await file.read()
+            if not raw:
+                raise HTTPException(status_code=400, detail="empty upload")
+            if len(raw) > min(MAX_UPLOAD, cfg.assistant.max_upload_bytes):
+                raise HTTPException(status_code=413, detail="file too large")
+            name = file.filename or "upload"
+            lname, ctype = name.lower(), (file.content_type or "").lower()
+            if ctype.startswith("image/") or lname.endswith(_IMAGE_EXT):
+                try:
+                    artifact = ingest_image(raw, SourceType.CHAT, cfg)
+                except RuntimeError as exc:  # no OCR engine installed
+                    raise HTTPException(status_code=501, detail=str(exc)) from exc
+                kind = "image"
+                if cfg.assistant.allow_vision:
+                    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+                    ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
+                    ref.write_bytes(raw)
+                    bytes_ref = str(ref)
+            elif lname.endswith((".eml", ".msg")):
+                artifact, kind = parse_bytes(raw, source_path=name), "eml"
+            else:
+                artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
+        result = analyze_artifact(artifact, cfg)
+        remember(artifact, result)
+        store.add_attachment(
+            session_id, artifact.artifact_id, name, kind, sha256=artifact.image_sha256, bytes_ref=bytes_ref,
+            text=evidence_text(artifact),
+            artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}))
+        verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
+        return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind, "verdict": verdict,
+                             "score": result.score})
+    finally:
+        store.close()
