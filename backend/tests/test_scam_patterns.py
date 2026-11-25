@@ -161,3 +161,11 @@ def test_benign_plain_chat_quiet():
         ingest_text("Chào bạn! Mai 5 giờ mình đi cà phê nhé? Hẹn gặp lại.", SourceType.CHAT), Config())
     scam = [f for f in findings if f.id.startswith("SCAM_") and f.severity != Severity.INFO]
     assert not scam, f"benign chat produced scam findings: {[f.id for f in scam]}"
+
+
+def test_brand_needs_whole_word_macbook_is_not_acb():
+    from detectors.analyzers.scam_patterns import _BANK_BRANDS, ScamPatternsAnalyzer
+
+    a = ScamPatternsAnalyzer()
+    assert a._brands_present("Bán MacBook Air M1, giá 12tr", _BANK_BRANDS) == []
+    assert a._brands_present("chuyển vào ACB nhé", _BANK_BRANDS) == ["acb"]

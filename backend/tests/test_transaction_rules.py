@@ -1,0 +1,65 @@
+"""Case-level transaction rules over grounded TransactionFacts."""
+
+from __future__ import annotations
+
+from detectors.main import detect_transaction
+from detectors.schema import Severity
+from extractor.schema import Fact, TransactionFacts
+
+
+def F(value, quote=None, source="e1"):  # noqa: N802
+    return Fact(value=value, source=source, quote=quote or value)
+
+
+def _ids(facts):
+    return {f.id: f.severity for f in detect_transaction(facts)}
+
+
+def test_classic_deposit_scam_script():
+    facts = TransactionFacts(
+        asking_price=F("12,5 triệu", "Giá 12tr5"), asking_price_vnd=12_500_000,
+        deposit=F("5 triệu", "cọc trước 5tr"), deposit_vnd=5_000_000,
+        payment_method=F("chuyển khoản trước"),
+        account_holder=F("TRAN THI HOA"), seller_name=F("Bình Nguyễn"),
+        seller_claims=[F("ở xa không gặp được", "Mình ở xa nên không gặp được")],
+        seller_requests=[F("cọc trước giữ máy", "bạn cọc trước 5tr giữ máy nhé, kẻo người khác mua"),
+                         F("nhắn qua zalo", "ib qua Zalo cho nhanh"),
+                         F("gửi mã OTP", "gửi mình mã xác nhận để chốt đơn")])
+    assert _ids(facts) == {
+        "TXN_OTP_REQUEST": Severity.CRITICAL,
+        "TXN_DEPOSIT_BEFORE_INSPECTION": Severity.HIGH,
+        "TXN_AVOIDS_MEETING": Severity.HIGH,       # avoids meeting AND wants money first
+        "TXN_HIGH_DEPOSIT_RATIO": Severity.MEDIUM,  # 40%
+        "TXN_ACCOUNT_NAME_MISMATCH": Severity.MEDIUM,
+        "TXN_OFF_PLATFORM": Severity.MEDIUM,
+        "TXN_PRESSURE": Severity.LOW,
+    }
+    otp = next(f for f in detect_transaction(facts) if f.id == "TXN_OTP_REQUEST")
+    assert otp.evidence["facts"][0]["quote"] == "gửi mình mã xác nhận để chốt đơn"  # traceable to evidence
+
+
+def test_cod_meeting_seller_raises_nothing():
+    facts = TransactionFacts(
+        asking_price=F("8 triệu"), asking_price_vnd=8_000_000,
+        payment_method=F("gặp trực tiếp", "gặp trực tiếp xem máy rồi trả tiền"),
+        account_holder=F("NGUYEN VAN BINH"), seller_name=F("Bình Nguyễn"),
+        seller_claims=[F("máy zin")])
+    assert detect_transaction(facts) == []
+
+
+def test_deposit_with_cod_is_softened_and_avoid_alone_is_medium():
+    facts = TransactionFacts(deposit=F("200k", "cọc 200k phí giữ hàng"), deposit_vnd=200_000,
+                             payment_method=F("COD"),
+                             seller_claims=[F("chỉ ship", "mình chỉ ship thôi")])
+    assert _ids(facts)["TXN_DEPOSIT_BEFORE_INSPECTION"] == Severity.MEDIUM
+    assert _ids(TransactionFacts(seller_claims=[F("đang ở xa")]))["TXN_AVOIDS_MEETING"] == Severity.MEDIUM
+
+
+def test_missing_facts_are_not_safety():
+    assert detect_transaction(TransactionFacts()) == []  # no findings != safe; the assessor decides
+
+
+def test_benign_phrases_do_not_trigger():
+    facts = TransactionFacts(seller_claims=[F("hẹn gặp lại bạn"), F("mình gặp được chiều nay")],
+                             seller_requests=[F("nhắn mình khi tới nơi")])
+    assert detect_transaction(facts) == []

@@ -658,7 +658,8 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
 
     def _brands_present(self, text: str, brands: set[str]) -> list[str]:
         low = fold_vi(text)[0].lower()
-        return [b for b in sorted(brands) if b in low]
+        # whole words only: a bare substring finds "acb" in "macbook", "vcb" in any longer token
+        return [b for b in sorted(brands) if re.search(rf"(?<![a-z0-9]){re.escape(b)}(?![a-z0-9])", low)]
 
     def _link_evidence(self, artifact: EmailArtifact) -> dict:
         """Defanged links present in the artifact (never a live href in a report)."""

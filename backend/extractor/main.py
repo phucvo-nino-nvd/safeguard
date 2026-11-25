@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from core import settings_store
 from core.textutils import fold_vi
+from detectors.main import detect_transaction
 from extractor.schema import ExtractedFacts, ExtractRequest, Fact, FactsVersion, TransactionFacts
 from investigator.client import make_client
 from store.main import open_session_store
@@ -169,7 +170,7 @@ def extract_endpoint(req: ExtractRequest) -> dict:
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         saved = store.add_facts(req.session_id, facts.based_on, facts.model_dump_json(), facts.model)
-        return {**saved, "facts": facts}
+        return {**saved, "facts": facts, "findings": detect_transaction(facts)}
     finally:
         store.close()
 
@@ -181,6 +182,7 @@ def facts_history(session_id: str) -> list[dict]:
     try:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
-        return store.get_facts(session_id)
+        return [{**v, "findings": detect_transaction(TransactionFacts.model_validate(v["facts"]))}
+                for v in store.get_facts(session_id)]
     finally:
         store.close()

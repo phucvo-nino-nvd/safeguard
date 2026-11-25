@@ -63,3 +63,26 @@ class AnalysisResult(Model):
 
     def top_contributions(self, n: int = 5) -> list[SignalContribution]:
         return sorted(self.contributions, key=lambda c: c.contribution, reverse=True)[:n]
+
+
+class CaseVerdict(str, Enum):
+    """Case-level outcome. There is deliberately no 'safe': the lowest level is ``low_risk``,
+    and it is only reachable when the buyer can inspect before paying."""
+
+    HIGH_RISK = "high_risk"                          # stop: critical sign or score >= likely threshold
+    SUSPICIOUS = "suspicious"                        # score >= suspicious threshold
+    VERIFICATION_REQUIRED = "verification_required"  # no strong red flag, but key facts unknown
+    LOW_RISK = "low_risk"                            # facts known, pay-after-inspection, no medium+ sign
+
+
+class CaseAssessment(Model):
+    session_id: str
+    verdict: CaseVerdict
+    score: float = Field(0.0, ge=0.0, le=100.0)
+    summary: str
+    findings: list[Finding] = Field(default_factory=list, description="Per-evidence + transaction, deduped by id")
+    contributions: list[SignalContribution] = Field(default_factory=list)
+    facts_version: Optional[int] = Field(None, description="Latest /extract version used; None = never extracted")
+    facts_stale: bool = Field(False, description="Evidence was added/removed after that extraction")
+    missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
+    not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")

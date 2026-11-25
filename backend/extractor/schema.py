@@ -7,6 +7,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from core.schema import Model
+from detectors.schema import Finding
 
 
 class Fact(Model):
@@ -56,3 +57,4 @@ class FactsVersion(BaseModel):
     version: int = Field(..., description="1-based; each extraction of a session appends one")
     created: str
     facts: TransactionFacts
+    findings: list[Finding] = Field(default_factory=list, description="detect_transaction(facts); recomputed, not stored")

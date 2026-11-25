@@ -45,7 +45,7 @@ from typing import Any, Optional
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
-from intake.schema import EmailArtifact
+from intake.schema import EmailArtifact, SourceType
 from detectors.judge import Judge
 
 # --------------------------------------------------------------------------- #
@@ -86,6 +86,10 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
     category = Category.AI_AUTHORSHIP
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
+        # Short informal chat / social snippets are not what the stylometry is calibrated on and
+        # only add noise; a scammer typing by hand is not evidence of anything either way.
+        if artifact.source_type in (SourceType.CHAT, SourceType.SOCIAL):
+            return []
         text = (artifact.body_text or "").strip()
         if not text and artifact.body_html:
             # Fall back to a crude tag-strip so HTML-only mail is still analysable.

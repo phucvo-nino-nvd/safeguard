@@ -133,6 +133,7 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
     r2 = api.post("/extract", json={"session_id": sid}).json()
     assert r2["version"] == 2 and r2["facts"]["based_on"] == ["e1", "e2"]  # re-reads ALL evidence
     assert [v["version"] for v in api.get(f"/extract/{sid}").json()] == [1, 2]
+    assert r2["findings"] == []  # product only: no transaction rule fires
 
 
 def test_evidence_text_tags_every_screenshot_line_by_side():
