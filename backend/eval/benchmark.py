@@ -12,8 +12,8 @@ harness reports the full ROC so you can pick the threshold deliberately instead 
 one.
 
 Usage:
-    python -m backend.eval.benchmark --synthesize            # demo on a seeded synthetic set
-    python -m backend.eval.benchmark --corpus DIR --labels labels.csv
+    python -m eval.benchmark --synthesize            # demo on a seeded synthetic set
+    python -m eval.benchmark --corpus DIR --labels labels.csv
 """
 
 from __future__ import annotations
@@ -24,13 +24,13 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from backend.core.config import Config, load_config
-from backend.core.logging import configure_logging, get_logger
-from backend.detectors.schema import Category
-from backend.intake.parser import parse_file
-from backend.eval import metrics as M
-from backend.assessor.main import MODEL_PATH, analyze_artifact
-from backend.assessor.main import RiskEngine, feature_vector
+from core.config import Config, load_config
+from core.logging import configure_logging, get_logger
+from detectors.schema import Category
+from intake.parser import parse_file
+from eval import metrics as M
+from assessor.main import MODEL_PATH, analyze_artifact
+from assessor.main import RiskEngine, feature_vector
 
 log = get_logger("benchmark")
 
@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_logging()
 
     if args.synthesize:
-        from backend.eval.synth import synthesize
+        from eval.synth import synthesize
         labels = synthesize("eval/datasets/synthetic", n_each=args.n)
     elif args.labels:
         labels = args.labels

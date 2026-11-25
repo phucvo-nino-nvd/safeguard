@@ -52,18 +52,18 @@ import socket
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.domains import (
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.domains import (
     is_ip,
     is_private_ip,
     is_punycode,
     registered_domain,
     subdomain_labels,
 )
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact, UrlItem
-from backend.core.textutils import ascii_skeleton, defang, levenshtein
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact, UrlItem
+from core.textutils import ascii_skeleton, defang, levenshtein
 
 # Schemes we treat as "not a normal web link" and flag on sight.
 _ODD_SCHEMES = {"data", "javascript", "file", "vbscript"}

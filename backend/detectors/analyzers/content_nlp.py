@@ -36,11 +36,11 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.textutils import fold_vi, match_phrases
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.textutils import fold_vi, match_phrases
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact
 
 # --------------------------------------------------------------------------- #
 # Cue families. Each entry is a list of (compiled regex, human phrase) pairs so

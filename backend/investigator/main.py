@@ -18,16 +18,16 @@ from typing import Any, Callable, Iterator, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from backend.assessor.main import analyze_artifact, analyze_bytes
-from backend.core import settings_store
-from backend.core.config import ROOT, Config
-from backend.core.logging import get_logger
-from backend.investigator.schema import ChatResult
-from backend.investigator.client import make_client
-from backend.intake.main import ingest_image, ingest_text
-from backend.intake.schema import SourceType
-from backend.store.main import SessionStore, get_artifact, open_session_store, remember
-from backend.verifiers.main import call_tool, enabled_tools
+from assessor.main import analyze_artifact, analyze_bytes
+from core import settings_store
+from core.config import ROOT, Config
+from core.logging import get_logger
+from investigator.schema import ChatResult
+from investigator.client import make_client
+from intake.main import ingest_image, ingest_text
+from intake.schema import SourceType
+from store.main import SessionStore, get_artifact, open_session_store, remember
+from verifiers.main import call_tool, enabled_tools
 
 log = get_logger("llm.assistant")
 

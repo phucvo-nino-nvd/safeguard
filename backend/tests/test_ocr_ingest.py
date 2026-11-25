@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import pytest
 
-from backend.core.config import load_config
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact, SourceType, UrlItem
-from backend.intake import main as ocr_ingest
+from core.config import load_config
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact, SourceType, UrlItem
+from intake import main as ocr_ingest
 
 CFG = load_config()
 
@@ -22,23 +22,23 @@ CFG = load_config()
 # Layout: reading order + sender attribution (pure, base)
 # --------------------------------------------------------------------------- #
 def _tok(text, x, y, w=60, h=22, conf=0.9):
-    from backend.intake.schema import OcrToken
+    from intake.schema import OcrToken
     return OcrToken(text=text, bbox=(x, y, w, h), conf=conf)
 
 
 def test_reading_order_reconstructs_lines():
-    from backend.intake.ocr_layout import reading_order
+    from intake.ocr_layout import reading_order
     toks = [_tok("world", 120, 100), _tok("Hello", 30, 102), _tok("second", 30, 160)]
     assert reading_order(toks) == "Hello world\nsecond"
 
 
 def test_sender_hint_prefers_header_handle_then_phone():
-    from backend.intake.ocr_layout import sender_hint
+    from intake.ocr_layout import sender_hint
     # header at top (y small), body below
-    handle_hdr = [_tok("@scam_support", 40, 10), _tok("hola", 30, 400)]
+    handle_hdr = [_tok("@scam_support", 40, 10), _tok("xin chào", 30, 400)]
     assert sender_hint(handle_hdr, 800) == "@scam_support"
-    phone_hdr = [_tok("+34 600 123 123", 40, 12), _tok("mensaje", 30, 400)]
-    assert sender_hint(phone_hdr, 800) == "+34 600 123 123"
+    phone_hdr = [_tok("+84 912 345 678", 40, 12), _tok("tin nhắn", 30, 400)]
+    assert sender_hint(phone_hdr, 800) == "+84 912 345 678"
     # nothing in the header region
     assert sender_hint([_tok("body", 30, 700)], 800) is None
 
@@ -65,7 +65,7 @@ def test_median_helper():
 
 
 def test_pipeline_damps_low_ocr_and_flags():
-    from backend.detectors.main import _apply_ocr_confidence
+    from detectors.main import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x", image_sha256="abc", ocr_confidence=0.2, source_type=SourceType.CHAT)
     findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
@@ -75,7 +75,7 @@ def test_pipeline_damps_low_ocr_and_flags():
 
 
 def test_pipeline_leaves_non_ocr_untouched():
-    from backend.detectors.main import _apply_ocr_confidence
+    from detectors.main import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x")  # email/text/url -> image_sha256 is None
     findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
@@ -87,7 +87,7 @@ def test_pipeline_leaves_non_ocr_untouched():
 # QR decoding merge + SCAM_QR_URL (pure, base — bypasses cv2 with synthetic strings)
 # --------------------------------------------------------------------------- #
 def test_qr_urls_merged_as_source_qr():
-    art = ocr_ingest.ingest_text("hola", SourceType.CHAT)
+    art = ocr_ingest.ingest_text("xin chào", SourceType.CHAT)
     ocr_ingest._merge_qr_urls(art, ["https://pagar.evil-qr.co/x", "no es una url"])
     qr = [u for u in art.urls if u.source == "qr"]
     assert any("evil-qr.co" in (u.host or "") for u in qr)
@@ -95,7 +95,7 @@ def test_qr_urls_merged_as_source_qr():
 
 
 def test_scam_qr_finding_fires():
-    from backend.detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+    from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
     art = EmailArtifact(artifact_id="x", source_type=SourceType.CHAT, body_text="escanea",
                         urls=[UrlItem(href="https://q.evil.co/pay", source="qr", host="q.evil.co", scheme="https")])
     ids = {f.id for f in ScamPatternsAnalyzer().analyze(art, load_config())}

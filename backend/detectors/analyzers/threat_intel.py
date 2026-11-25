@@ -1,6 +1,6 @@
 """Threat-intel analyzer: cross-check the artifact's indicators against reputation data.
 
-Thin analyzer over :class:`~backend.verifiers.threat_intel.ThreatIntelStore`. It pulls the domains,
+Thin analyzer over :class:`~verifiers.threat_intel.ThreatIntelStore`. It pulls the domains,
 URLs and IPs out of any artifact (email, OCR'd chat, web) and asks the offline-first store for
 their reputation. Malicious hits are strong signals; allowlist hits are informational (they
 never *lower* the score — structure still rules); unresolvable IPs are reported as such, never
@@ -11,12 +11,12 @@ from __future__ import annotations
 
 from typing import Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.domains import domain_of_email, is_private_ip, registered_domain
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
-from backend.core.textutils import defang
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.domains import domain_of_email, is_private_ip, registered_domain
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact
+from core.textutils import defang
 
 
 class ThreatIntelAnalyzer(BaseAnalyzer):
@@ -25,7 +25,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         try:
-            from backend.verifiers.threat_intel import ThreatIntelStore
+            from verifiers.threat_intel import ThreatIntelStore
         except Exception as exc:  # noqa: BLE001
             return [self._skip(f"intel store unavailable: {type(exc).__name__}")]
 

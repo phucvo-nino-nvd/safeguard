@@ -9,15 +9,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.detectors.analyzers.platform_verify import (
+from detectors.analyzers.platform_verify import (
     PlatformVerifyAnalyzer,
     generate_permutations,
 )
-from backend.core.config import Config
-from backend.detectors.schema import Category, Severity
-from backend.intake.schema import SourceType, UrlItem
-from backend.intake.parser import parse_file
-from backend.intake.main import ingest_text
+from core.config import Config
+from detectors.schema import Category, Severity
+from intake.schema import SourceType, UrlItem
+from intake.parser import parse_file
+from intake.main import ingest_text
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -79,15 +79,15 @@ def test_spoofed_paypal_impersonation_high():
     assert "[.]" in f.evidence["url"]
 
 
-def test_correos_smishing_chat_impersonation():
-    text = (FIXTURES / "chat_smishing_correos.txt").read_text(encoding="utf-8")
+def test_viettelpost_smishing_chat_impersonation():
+    text = (FIXTURES / "chat_giao_hang_gia.txt").read_text(encoding="utf-8")
     art = ingest_text(text, SourceType.CHAT)
     findings = _run(art)
     imp = _by_id(findings, "BRAND_IMPERSONATION")
-    assert imp, "expected impersonation on correos.es-reprogramar-envio.com"
+    assert imp, "expected impersonation on viettelpost.vn-giaolai.com"
     f = imp[0]
-    assert f.evidence["evoked_brand"] == "correos"
-    assert f.evidence["registrable_domain"] == "es-reprogramar-envio.com"
+    assert f.evidence["evoked_brand"] == "viettelpost"
+    assert f.evidence["registrable_domain"] == "vn-giaolai.com"
     assert f.severity == Severity.HIGH
 
 
@@ -95,7 +95,7 @@ def test_correos_smishing_chat_impersonation():
 # Official domain verification (informational, never HIGH)
 # --------------------------------------------------------------------------- #
 def test_official_paypal_url_is_verified_not_high():
-    from backend.intake.schema import EmailArtifact
+    from intake.schema import EmailArtifact
 
     art = EmailArtifact(
         artifact_id="test-official",
@@ -116,7 +116,7 @@ def test_official_paypal_url_is_verified_not_high():
 # Typosquat (near-miss of a real domain, no brand token literally present)
 # --------------------------------------------------------------------------- #
 def test_typosquat_fires_on_leet_lookalike():
-    from backend.intake.schema import EmailArtifact
+    from intake.schema import EmailArtifact
 
     # paypa1.com: registrable domain is a homoglyph permutation of paypal.com.
     art = EmailArtifact(

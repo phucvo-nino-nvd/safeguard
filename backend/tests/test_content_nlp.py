@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from backend.detectors.analyzers.content_nlp import ContentNlpAnalyzer, _detect_language
-from backend.core.config import Config
-from backend.detectors.schema import Severity
-from backend.intake.parser import parse_file
+from detectors.analyzers.content_nlp import ContentNlpAnalyzer, _detect_language
+from core.config import Config
+from detectors.schema import Severity
+from intake.parser import parse_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -51,13 +51,13 @@ def test_read_only_does_not_mutate_artifact():
 # --------------------------------------------------------------------------- #
 # Language detection
 # --------------------------------------------------------------------------- #
-def test_language_detection_en_es():
+def test_language_detection_en_vi():
     assert _detect_language(
         "We detected unusual activity on your account and you must verify it now"
     ) == "en"
     assert _detect_language(
-        "Hemos detectado actividad inusual en tu cuenta y debes verificar tu identidad"
-    ) == "es"
+        "Chúng tôi phát hiện hoạt động bất thường trên tài khoản của bạn và bạn cần xác minh ngay"
+    ) == "vi"
     assert _detect_language("hi") == "unknown"
 
 
@@ -140,7 +140,7 @@ def test_benign_stays_quiet():
     'style="font-size:0px"',
 ])
 def test_hidden_text_flagged(style):
-    from backend.intake.schema import EmailArtifact
+    from intake.schema import EmailArtifact
 
     html = f"<html><body><p>Hello</p><span {style}>filter evasion payload</span></body></html>"
     artifact = EmailArtifact(
@@ -156,24 +156,24 @@ def test_hidden_text_flagged(style):
 
 
 # --------------------------------------------------------------------------- #
-# Spanish bilingual coverage
+# Vietnamese bilingual coverage
 # --------------------------------------------------------------------------- #
-def test_spanish_cues_fire():
-    from backend.intake.schema import EmailArtifact
+def test_vietnamese_cues_fire():
+    from intake.schema import EmailArtifact
 
     body = (
-        "Estimado cliente, hemos detectado actividad inusual en tu cuenta. "
-        "Debes verificar tu identidad inmediatamente o tu cuenta ha sido bloqueada "
-        "de forma permanente. Introduce tu contraseña para confirmar."
+        "Kính gửi quý khách, chúng tôi phát hiện hoạt động bất thường trên tài khoản. "
+        "Quý khách cần xác minh danh tính ngay lập tức, nếu không tài khoản sẽ bị khóa "
+        "vĩnh viễn. Vui lòng nhập mật khẩu để xác nhận."
     )
-    artifact = EmailArtifact(artifact_id="es000001", body_text=body)
+    artifact = EmailArtifact(artifact_id="vi000001", body_text=body)
     findings = ContentNlpAnalyzer().analyze(artifact, Config())
     ids = _ids(findings)
     assert "CONTENT_CREDENTIAL_REQUEST" in ids
     assert "CONTENT_URGENCY" in ids
     assert "CONTENT_GENERIC_GREETING" in ids
     cred = _by_id(findings, "CONTENT_CREDENTIAL_REQUEST")
-    assert cred.evidence["language"] == "es"
+    assert cred.evidence["language"] == "vi"
 
 
 # --------------------------------------------------------------------------- #
@@ -193,7 +193,7 @@ def test_embeddings_degrades_gracefully():
 
 
 def test_empty_body_returns_no_findings():
-    from backend.intake.schema import EmailArtifact
+    from intake.schema import EmailArtifact
 
     artifact = EmailArtifact(artifact_id="empty001", body_text="", body_html=None)
     assert ContentNlpAnalyzer().analyze(artifact, Config()) == []

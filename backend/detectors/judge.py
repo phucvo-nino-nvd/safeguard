@@ -35,8 +35,8 @@ import json
 import re
 from typing import Any, Optional
 
-from backend.core.config import Config
-from backend.core.logging import get_logger
+from core.config import Config
+from core.logging import get_logger
 
 log = get_logger("llm.judge")
 

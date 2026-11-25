@@ -31,16 +31,16 @@ from typing import Optional, Sequence, Union
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
-from backend.core.config import Config
-from backend.core.logging import get_logger
-from backend.assessor.schema import AnalysisResult, SignalContribution, Verdict
-from backend.detectors.schema import AuthorshipResult, Category, Finding, Severity
-from backend.core import settings_store
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.detectors.main import detect
-from backend.intake.parser import parse_bytes, parse_file
-from backend.intake.schema import EmailArtifact
-from backend.store.main import get_artifact
+from core.config import Config
+from core.logging import get_logger
+from assessor.schema import AnalysisResult, SignalContribution, Verdict
+from detectors.schema import AuthorshipResult, Category, Finding, Severity
+from core import settings_store
+from detectors.analyzers.base import BaseAnalyzer
+from detectors.main import detect
+from intake.parser import parse_bytes, parse_file
+from intake.schema import EmailArtifact
+from store.main import get_artifact
 
 log = get_logger("risk_engine")
 
@@ -226,11 +226,11 @@ def analyze_bytes(
 
 def _extract_iocs(artifact: EmailArtifact, config: Config):
     """Collect residual IOCs, annotated with reputation when the intel store is reachable."""
-    from backend.detectors.iocs import extract_iocs
+    from detectors.iocs import extract_iocs
 
     store = None
     try:
-        from backend.verifiers.threat_intel import ThreatIntelStore
+        from verifiers.threat_intel import ThreatIntelStore
 
         store = ThreatIntelStore(config)
         store.connect()

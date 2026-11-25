@@ -169,7 +169,7 @@ class AssistantConfig(BaseModel):
     """Optional local-LLM phishing analyst. Everything OFF by default; egress gated.
 
     A UI settings panel edits a runtime JSON overlay (``settings_path``) applied on top of this
-    — see ``backend.core.settings_store``. Secrets are never stored here (the openai backend reuses
+    — see ``core.settings_store``. Secrets are never stored here (the openai backend reuses
     ``Config.openai_key()``); the panel cannot set keys.
     """
 

@@ -10,22 +10,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.detectors.analyzers.web_live import (
+from detectors.analyzers.web_live import (
     WebLiveAnalyzer,
     decode_tracking_params,
     detect_credential_form,
     is_external_action,
 )
-from backend.core.config import Config
-from backend.detectors.schema import Category, Severity
-from backend.intake.schema import SourceType
-from backend.intake.main import ingest_text, ingest_url
+from core.config import Config
+from detectors.schema import Category, Severity
+from intake.schema import SourceType
+from intake.main import ingest_text, ingest_url
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _smishing_artifact():
-    text = (FIXTURES / "chat_smishing_correos.txt").read_text(encoding="utf-8")
+    text = (FIXTURES / "chat_giao_hang_gia.txt").read_text(encoding="utf-8")
     return ingest_text(text, SourceType.CHAT)
 
 
@@ -56,13 +56,13 @@ def test_skip_mentions_all_gated_capabilities():
 
 
 def test_skips_even_with_no_urls():
-    art = ingest_text("Hola, sin enlaces aqui.", SourceType.CHAT)
+    art = ingest_text("Chào bạn, tin này không có link.", SourceType.CHAT)
     findings = WebLiveAnalyzer().analyze(art, Config())
     assert [f.id for f in findings] == ["WEB_LIVE_SKIPPED"]
 
 
 def test_analyze_never_raises_and_is_readonly():
-    art = ingest_url("https://correos.es-reprogramar-envio.com/pago")
+    art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     before = art.model_dump_json()
     findings = WebLiveAnalyzer().analyze(art, Config())
     assert findings  # at least the skip finding

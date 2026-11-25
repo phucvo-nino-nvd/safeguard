@@ -39,9 +39,9 @@ from typing import Any, Iterable, Optional
 
 import yaml
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import ROOT, Config
-from backend.core.domains import (
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import ROOT, Config
+from core.domains import (
     _MULTI_SUFFIXES,
     domain_of_email,
     is_ip,
@@ -49,9 +49,9 @@ from backend.core.domains import (
     registered_domain,
     subdomain_labels,
 )
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
-from backend.core.textutils import ascii_skeleton, defang, levenshtein
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact
+from core.textutils import ascii_skeleton, defang, levenshtein
 
 # Data paths resolve against backend/core (see core/config.py ROOT).
 _REPO_ROOT = ROOT  # backend/core (data/ lives there)

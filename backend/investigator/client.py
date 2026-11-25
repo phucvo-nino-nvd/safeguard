@@ -1,6 +1,6 @@
 """Local-LLM chat client: multi-turn, vision, tool-calling, streaming.
 
-Supersedes the transport in :mod:`backend.detectors.judge` for the assistant's needs (``judge.py`` is
+Supersedes the transport in :mod:`detectors.judge` for the assistant's needs (``judge.py`` is
 left untouched and keeps its single-shot ``/api/generate`` path). Talks to Ollama ``/api/chat``
 (which carries ``messages``, base64 ``images`` for vision, and ``tools`` for function-calling)
 and OpenAI-compatible ``/chat/completions``. Every failure is caught and surfaced as
@@ -16,9 +16,9 @@ from __future__ import annotations
 import json
 from typing import Any, Iterator, Optional
 
-from backend.core.config import Config
-from backend.core.logging import get_logger
-from backend.investigator.schema import ChatResult
+from core.config import Config
+from core.logging import get_logger
+from investigator.schema import ChatResult
 
 log = get_logger("llm.client")
 

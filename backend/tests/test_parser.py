@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from backend.intake.schema import EmailArtifact
-from backend.intake.parser import parse_bytes, parse_file
+from intake.schema import EmailArtifact
+from intake.parser import parse_bytes, parse_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

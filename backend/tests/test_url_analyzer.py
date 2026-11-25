@@ -1,4 +1,4 @@
-"""Tests for :class:`backend.detectors.analyzers.url_analyzer.UrlAnalyzer`.
+"""Tests for :class:`detectors.analyzers.url_analyzer.UrlAnalyzer`.
 
 Runs on the INSTALLED stack only (no network, no optional deps). Fixtures are
 parsed through the real parser so the analyzer sees production-shaped data.
@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from backend.detectors.analyzers.url_analyzer import UrlAnalyzer
-from backend.core.config import Config
-from backend.detectors.schema import Category, Severity
-from backend.intake.schema import UrlItem, EmailArtifact
-from backend.intake.parser import parse_file
+from detectors.analyzers.url_analyzer import UrlAnalyzer
+from core.config import Config
+from detectors.schema import Category, Severity
+from intake.schema import UrlItem, EmailArtifact
+from intake.parser import parse_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -111,7 +111,7 @@ def test_no_network_findings_by_default():
 
 def test_redirect_resolution_gated_and_never_dials_without_both_flags(monkeypatch):
     """Even with allow_network, resolve_redirects=False must not touch the network."""
-    import backend.detectors.analyzers.url_analyzer as mod
+    import detectors.analyzers.url_analyzer as mod
 
     def _boom(*a, **k):  # any network call is a test failure
         raise AssertionError("network must not be touched")

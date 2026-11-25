@@ -36,10 +36,10 @@ import re
 import zipfile
 from typing import Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.intake.schema import Attachment, EmailArtifact
-from backend.detectors.schema import Category, Finding, Severity
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from intake.schema import Attachment, EmailArtifact
+from detectors.schema import Category, Finding, Severity
 
 # --------------------------------------------------------------------------- #
 # Own magic-byte signature table (offset 0 unless noted). Order matters: longer

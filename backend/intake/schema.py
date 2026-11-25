@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from pydantic import Field, field_serializer, field_validator
 
-from backend.core.schema import Model
+from core.schema import Model
 
 
 class SourceType(str, Enum):

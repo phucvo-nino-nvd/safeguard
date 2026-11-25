@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from backend.detectors.analyzers.header_forensics import HeaderForensicsAnalyzer
-from backend.core.config import Config
-from backend.detectors.schema import Category, Severity
-from backend.intake.parser import parse_file
+from detectors.analyzers.header_forensics import HeaderForensicsAnalyzer
+from core.config import Config
+from detectors.schema import Category, Severity
+from intake.parser import parse_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

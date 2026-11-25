@@ -18,9 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
-from backend.core.config import ROOT, Config
-from backend.core.domains import domain_of_email, is_ip, is_private_ip, registered_domain
-from backend.core.logging import get_logger
+from core.config import ROOT, Config
+from core.domains import domain_of_email, is_ip, is_private_ip, registered_domain
+from core.logging import get_logger
 
 log = get_logger("threat_intel")
 

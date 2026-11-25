@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from backend.detectors.analyzers.ai_authorship import AiAuthorshipAnalyzer
-from backend.core.config import Config
-from backend.detectors.schema import Category, Severity
-from backend.intake.schema import EmailArtifact
-from backend.intake.parser import parse_file
-from backend.detectors.judge import Judge
+from detectors.analyzers.ai_authorship import AiAuthorshipAnalyzer
+from core.config import Config
+from detectors.schema import Category, Severity
+from intake.schema import EmailArtifact
+from intake.parser import parse_file
+from detectors.judge import Judge
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

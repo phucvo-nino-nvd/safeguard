@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from backend.intake.schema import OcrToken
+from intake.schema import OcrToken
 
 _HANDLE_RE = re.compile(r"@[A-Za-z0-9_.]{2,30}")
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")

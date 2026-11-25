@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from backend.core.config import load_config
-from backend.detectors.schema import Category, Finding, Severity
-from backend.assessor.main import RiskEngine, feature_vector
+from core.config import load_config
+from detectors.schema import Category, Finding, Severity
+from assessor.main import RiskEngine, feature_vector
 
 
 def _f(cat, sev, fid, conf=1.0):

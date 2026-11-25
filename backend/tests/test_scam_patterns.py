@@ -1,8 +1,9 @@
-"""Tests for ScamPatternsAnalyzer (ES + EN messaging-scam scripts).
+"""Tests for ScamPatternsAnalyzer (VI + EN messaging-scam scripts).
 
 Runs on the INSTALLED base stack only (no optional deps). We assert:
-  * the Correos parcel-smishing chat fixture -> SCAM_PARCEL_SMISHING at HIGH,
-  * the 'hijo en apuros' chat fixture -> SCAM_FAMILY_IN_DISTRESS at HIGH,
+  * the fake Viettel Post chat fixture -> SCAM_PARCEL_SMISHING at HIGH,
+  * the 'người thân vay tiền' chat fixture -> SCAM_FAMILY_IN_DISTRESS at HIGH,
+  * Vietnamese typed WITHOUT accents matches the same scripts,
   * the benign transactional shipping email stays quiet (no HIGH/CRITICAL),
   * findings carry actionable evidence (matched phrases, defanged links, MITRE refs),
   * the analyzer degrades gracefully (INFO, never raises) on empty input.
@@ -12,12 +13,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
-from backend.core.config import Config
-from backend.intake.schema import EmailArtifact, SourceType
-from backend.detectors.schema import Severity
-from backend.intake.parser import parse_file
-from backend.intake.main import ingest_text
+from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+from core.config import Config
+from intake.schema import EmailArtifact, SourceType
+from detectors.schema import Severity
+from intake.parser import parse_file
+from intake.main import ingest_text
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -27,15 +28,19 @@ def _run_chat(name: str):
     return art, ScamPatternsAnalyzer().analyze(art, Config())
 
 
+def _run_text(text: str):
+    return _by_id(ScamPatternsAnalyzer().analyze(ingest_text(text, SourceType.CHAT), Config()))
+
+
 def _by_id(findings):
     return {f.id: f for f in findings}
 
 
 # --------------------------------------------------------------------------- #
-# Parcel smishing (Correos)
+# Parcel smishing (fake Viettel Post)
 # --------------------------------------------------------------------------- #
 def test_parcel_smishing_high():
-    art, findings = _run_chat("chat_smishing_correos.txt")
+    art, findings = _run_chat("chat_giao_hang_gia.txt")
     by = _by_id(findings)
     assert "SCAM_PARCEL_SMISHING" in by
     f = by["SCAM_PARCEL_SMISHING"]
@@ -44,6 +49,8 @@ def test_parcel_smishing_high():
     sigs = set(f.evidence["signals"])
     assert {"brand", "urgency", "offdomain"} <= sigs
     assert f.evidence["matched_phrases"], "must surface the matched script phrases"
+    # evidence keeps the accents as written, even though matching is accent-insensitive
+    assert any("tạm giữ" in p or "hải quan" in p for p in f.evidence["matched_phrases"])
     # link is defanged in evidence — a report must never render a live href
     assert any("hxxps://" in x or "[.]" in x for x in f.evidence["links_defanged"])
     # MITRE mapping present; chat channel -> mobile phishing technique
@@ -52,31 +59,39 @@ def test_parcel_smishing_high():
 
 
 def test_parcel_offbrand_domain_detected():
-    # correos.es-reprogramar-envio.com must register as NOT-Correos (registrable domain).
-    art, findings = _run_chat("chat_smishing_correos.txt")
+    # viettelpost.vn-giaolai.com must register as NOT Viettel Post (registrable domain).
+    art, findings = _run_chat("chat_giao_hang_gia.txt")
     f = _by_id(findings)["SCAM_PARCEL_SMISHING"]
     assert "offdomain" in set(f.evidence["signals"])
 
 
 # --------------------------------------------------------------------------- #
-# Family in distress ('hijo en apuros')
+# Family in distress ('người thân vay tiền')
 # --------------------------------------------------------------------------- #
 def test_family_in_distress_high():
-    art, findings = _run_chat("chat_familiar_apuros.txt")
+    art, findings = _run_chat("chat_nguoi_than_vay_tien.txt")
     by = _by_id(findings)
     assert "SCAM_FAMILY_IN_DISTRESS" in by
     f = by["SCAM_FAMILY_IN_DISTRESS"]
     assert f.severity == Severity.HIGH
-    # DNA of the script: kinship/new-number opener + Bizum money move + urgency
+    # DNA of the script: kinship/new-number opener + transfer money move + urgency
     assert f.evidence["kinship_claim"] or f.evidence["new_number_opener"]
-    assert f.evidence["money_terms"], "the Bizum/amount ask must be captured"
+    assert f.evidence["money_terms"], "the transfer/amount ask must be captured"
+    assert f.evidence["secrecy_plea"], "'đừng nói với bố' must be captured"
     assert f.attack_technique == "T1660"
 
 
 def test_family_in_distress_new_number_captured():
-    art, findings = _run_chat("chat_familiar_apuros.txt")
+    art, findings = _run_chat("chat_nguoi_than_vay_tien.txt")
     f = _by_id(findings)["SCAM_FAMILY_IN_DISTRESS"]
     assert f.evidence["new_number_opener"], "broken-phone/new-number opener should match"
+
+
+def test_unaccented_vietnamese_matches():
+    # scammers strip diacritics to dodge filters; the folded lexicon must still fire
+    by = _run_text("Me oi con day, con doi so moi. Chuyen khoan gap giup con 2tr truoc 22h, "
+                   "dung noi voi bo nhe")
+    assert by["SCAM_FAMILY_IN_DISTRESS"].severity == Severity.HIGH
 
 
 # --------------------------------------------------------------------------- #
@@ -94,35 +109,38 @@ def test_benign_transactional_no_high():
 # Bilingual / additional families
 # --------------------------------------------------------------------------- #
 def test_bank_otp_english():
-    text = (
+    by = _run_text(
         "Your account has been blocked due to a suspicious login. Verify your account "
         "and confirm your details now: https://secure-bank-verify.example.com/login"
     )
-    art = ingest_text(text, SourceType.CHAT)
-    findings = ScamPatternsAnalyzer().analyze(art, Config())
-    by = _by_id(findings)
-    assert "SCAM_BANK_OTP_BIZUM" in by
-    assert by["SCAM_BANK_OTP_BIZUM"].severity in (Severity.HIGH, Severity.MEDIUM)
+    assert "SCAM_BANK_OTP" in by
+    assert by["SCAM_BANK_OTP"].severity in (Severity.HIGH, Severity.MEDIUM)
+
+
+def test_bank_otp_vietnamese():
+    by = _run_text("Vietcombank: tài khoản của quý khách đã bị tạm khóa. Vui lòng cung cấp mã OTP "
+                   "trong vòng 30 phút tại https://vietcombank-xacminh.com")
+    assert by["SCAM_BANK_OTP"].severity == Severity.HIGH
+
+
+def test_mistaken_transfer_scam():
+    by = _run_text("Em lỡ chuyển nhầm 3.000.000đ vào tài khoản anh, anh hoàn lại giúp em số tiền đó nhé")
+    assert "SCAM_BANK_OTP" in by
 
 
 def test_investment_crypto():
-    text = "Inversion garantizada en cripto, rentabilidad del 30% diaria. Escribeme."
-    art = ingest_text(text, SourceType.CHAT)
-    by = _by_id(ScamPatternsAnalyzer().analyze(art, Config()))
+    by = _run_text("Đầu tư đảm bảo vào tiền ảo, lợi nhuận 30% mỗi ngày. Nhắn mình nhé.")
     assert "SCAM_INVESTMENT_CRYPTO" in by
 
 
 def test_prize_lottery():
-    text = "Has ganado un premio de la loteria. Reclama tu premio aqui: http://claim.example.com"
-    art = ingest_text(text, SourceType.CHAT)
-    by = _by_id(ScamPatternsAnalyzer().analyze(art, Config()))
+    by = _run_text("Chúc mừng bạn đã trúng thưởng một chiếc iPhone. Nhận thưởng tại: http://claim.example.com")
     assert "SCAM_PRIZE_LOTTERY" in by
 
 
 def test_fake_job_money_mule():
-    text = "Oferta de trabajo desde casa, gana 300 EUR al dia sin experiencia. Escribe por WhatsApp."
-    art = ingest_text(text, SourceType.CHAT)
-    by = _by_id(ScamPatternsAnalyzer().analyze(art, Config()))
+    by = _run_text("Tuyển cộng tác viên việc nhẹ tại nhà, thu nhập 500k/ngày, không cần kinh nghiệm. "
+                   "Liên hệ Zalo.")
     assert "SCAM_FAKE_JOB" in by
 
 
@@ -138,9 +156,8 @@ def test_empty_body_skips_gracefully():
 
 
 def test_benign_plain_chat_quiet():
-    text = "Hola! Quedamos manana a las 5 para tomar un cafe? Un abrazo."
-    art = ingest_text(text, SourceType.CHAT)
-    findings = ScamPatternsAnalyzer().analyze(art, Config())
-    # No scam family should fire on an ordinary friendly message.
+    # 'gặp' (meet) folds to the same letters as 'gấp' (urgent) — must not trip urgency/scams
+    findings = ScamPatternsAnalyzer().analyze(
+        ingest_text("Chào bạn! Mai 5 giờ mình đi cà phê nhé? Hẹn gặp lại.", SourceType.CHAT), Config())
     scam = [f for f in findings if f.id.startswith("SCAM_") and f.severity != Severity.INFO]
     assert not scam, f"benign chat produced scam findings: {[f.id for f in scam]}"

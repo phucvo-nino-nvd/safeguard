@@ -5,9 +5,9 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from backend.eval import metrics as M
-from backend.eval.benchmark import run
-from backend.eval.synth import synthesize
+from eval import metrics as M
+from eval.benchmark import run
+from eval.synth import synthesize
 
 
 def test_confusion_and_prf():

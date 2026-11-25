@@ -6,10 +6,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from backend.detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
-from backend.core.config import load_config
-from backend.intake.schema import SourceType
-from backend.intake.main import extract_entities, ingest_text
+from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+from core.config import load_config
+from intake.schema import SourceType
+from intake.main import extract_entities, ingest_text
 
 CFG = load_config()
 SP = ScamPatternsAnalyzer()
@@ -26,18 +26,18 @@ def _sev(text: str, fid: str):
 # -- scam-pattern false positives on legitimate messages ---------------------
 def test_legit_courier_notice_not_high():
     # a real courier notice links to the courier's OWN domain -> not HIGH
-    assert _sev("Correos: su paquete pendiente de entrega sera entregado manana. "
-                "Consulte el estado en https://www.correos.es/track", "SCAM_PARCEL_SMISHING") != "high"
+    assert _sev("Viettel Post: Đơn hàng của bạn giao không thành công, chúng tôi sẽ giao lại vào ngày mai. "
+                "Tra cứu tại https://viettelpost.com.vn/tra-cuu", "SCAM_PARCEL_SMISHING") != "high"
 
 
 def test_legit_bank_alert_not_high():
     # a real bank alert ('verify your account') with an on-brand link -> not HIGH without a hard tell
-    assert _sev("BBVA: Hemos detectado un movimiento sospechoso en tu cuenta. "
-                "Verifica tu cuenta en https://www.bbva.es", "SCAM_BANK_OTP_BIZUM") != "high"
+    assert _sev("Vietcombank: Phát hiện giao dịch bất thường trên tài khoản của bạn. "
+                "Vui lòng xác minh tài khoản tại https://www.vietcombank.com.vn", "SCAM_BANK_OTP") != "high"
 
 
 def test_real_smishing_still_high():
-    art = ingest_text(Path("tests/fixtures/chat_smishing_correos.txt").read_text(encoding="utf-8"),
+    art = ingest_text(Path("tests/fixtures/chat_giao_hang_gia.txt").read_text(encoding="utf-8"),
                       SourceType.CHAT)
     f = next(x for x in SP.analyze(art, CFG) if x.id == "SCAM_PARCEL_SMISHING")
     assert (f.severity if isinstance(f.severity, str) else f.severity.value) == "high"
@@ -52,7 +52,7 @@ def test_url_extraction_is_not_redos_prone():
 
 
 def test_fuzzy_correction_survived_regex_hardening():
-    urls = extract_entities("rnicrosoft-verify.com y paypa1.c0m y 1.99 EUR")["urls"]
+    urls = extract_entities("rnicrosoft-verify.com và paypa1.c0m và 1.99 USD")["urls"]
     assert any("microsoft-verify.com" in u for u in urls)  # rn->m
     assert any("paypal.com" in u for u in urls)            # digit-TLD fix
     assert not any("1.99" in u for u in urls)              # price not a URL
@@ -60,7 +60,7 @@ def test_fuzzy_correction_survived_regex_hardening():
 
 # -- threat-intel robustness -------------------------------------------------
 def test_snapshot_bootstrap_skips_malformed_line():
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from verifiers.threat_intel import ThreatIntelStore
 
     with tempfile.TemporaryDirectory() as d:
         snap = Path(d) / "snap.jsonl"
@@ -79,7 +79,7 @@ def test_snapshot_bootstrap_skips_malformed_line():
 
 
 def test_phishstats_csv_keeps_comma_urls_whole():
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from verifiers.threat_intel import ThreatIntelStore
 
     class _Resp:
         text = '"2026-01-01","5","https://login.fake/verify?ref=abc,uid=999","extra"\n'
@@ -92,7 +92,7 @@ def test_phishstats_csv_keeps_comma_urls_whole():
 
 # -- web_live peer-IP helper + SSRF resolve guard ----------------------------
 def test_safe_resolve_rejects_private_and_peer_ip_is_graceful():
-    from backend.detectors.analyzers.web_live import WebLiveAnalyzer, _peer_ip
+    from detectors.analyzers.web_live import WebLiveAnalyzer, _peer_ip
 
     az = WebLiveAnalyzer()
     assert az._safe_resolve("127.0.0.1") is None        # loopback rejected

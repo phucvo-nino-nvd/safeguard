@@ -11,10 +11,10 @@ from __future__ import annotations
 from typing import Optional, Protocol
 from urllib.parse import urlsplit
 
-from backend.core.domains import domain_of_email, is_ip, registered_domain
-from backend.detectors.schema import IOC
-from backend.intake.schema import EmailArtifact
-from backend.core.textutils import defang
+from core.domains import domain_of_email, is_ip, registered_domain
+from detectors.schema import IOC
+from intake.schema import EmailArtifact
+from core.textutils import defang
 
 
 class _Reputation(Protocol):  # minimal shape of ThreatIntelStore we rely on

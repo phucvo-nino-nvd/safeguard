@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from pydantic import Field
 
-from backend.core.schema import Model
+from core.schema import Model
 
 
 class Severity(str, Enum):

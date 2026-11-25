@@ -42,12 +42,12 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.domains import is_ip, is_private_ip, registered_domain
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
-from backend.core.textutils import defang
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.domains import is_ip, is_private_ip, registered_domain
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact
+from core.textutils import defang
 
 # How young (days) an RDAP registration / recent CT cert must be to be a strong signal.
 _YOUNG_DOMAIN_DAYS = 90

@@ -30,8 +30,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
-from backend.core.logging import get_logger
-from backend.intake.schema import Attachment, AuthCheck, AuthResults, EmailArtifact, InlineImage, ReceivedHop, UrlItem
+from core.logging import get_logger
+from intake.schema import Attachment, AuthCheck, AuthResults, EmailArtifact, InlineImage, ReceivedHop, UrlItem
 
 log = get_logger("parser")
 

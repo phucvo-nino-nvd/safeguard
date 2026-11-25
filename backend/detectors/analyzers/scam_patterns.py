@@ -43,16 +43,16 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.domains import (
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.domains import (
     domain_of_email,
     is_private_ip,
     registered_domain,
 )
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact, SourceType
-from backend.core.textutils import defang, fold_vi, match_phrases
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact, SourceType
+from core.textutils import defang, fold_vi, match_phrases
 
 # Free webmail providers: a "your bank / a courier" that writes from one of these is an
 # anomalous-sender signal (no real institution uses freemail for customer notices).

@@ -7,13 +7,13 @@ import tempfile
 
 import pytest
 
-from backend.core.config import load_config
-from backend.core.settings_store import apply_overrides, save_overrides
-from backend.investigator.main import Assistant
-from backend.investigator.schema import ChatResult
-from backend.investigator.client import MockLlmClient
-from backend.store.main import SessionStore
-from backend.verifiers.main import REGISTRY, _permitted, call_tool, enabled_tools
+from core.config import load_config
+from core.settings_store import apply_overrides, save_overrides
+from investigator.main import Assistant
+from investigator.schema import ChatResult
+from investigator.client import MockLlmClient
+from store.main import SessionStore
+from verifiers.main import REGISTRY, _permitted, call_tool, enabled_tools
 
 
 @pytest.fixture
@@ -87,7 +87,7 @@ def test_tool_turn_empty_content_still_completes(tmp):
 def test_ollama_payload_wraps_tools():
     # Regression: Ollama needs the {type:function,function:{…}} envelope. A bare schema makes it
     # bind an EMPTY tool name, so the tool is silently dropped and the assistant hangs / answers empty.
-    from backend.investigator.client import LlmClient
+    from investigator.client import LlmClient
 
     cfg = load_config()
     cfg.assistant.backend = "ollama"
@@ -101,11 +101,11 @@ def test_ollama_payload_wraps_tools():
 def test_no_tools_path_streams(tmp):
     # With every tool disabled the loop uses the streaming path for a live token feel.
     cfg = _cfg(tmp, allowed_tools=[])
-    client = MockLlmClient(cfg, [ChatResult(content="hola")])
+    client = MockLlmClient(cfg, [ChatResult(content="xin chào")])
     _sid, events, _ = _run(cfg, client, "hi")
     kinds = [e["type"] for e in events]
     assert "token" in kinds and "tool_call" not in kinds
-    assert kinds[-1] == "done" and events[-1]["content"] == "hola"
+    assert kinds[-1] == "done" and events[-1]["content"] == "xin chào"
 
 
 # -- permissions -------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_local_tools_always_permitted(tmp):
 # -- attachments: use the already-computed analysis, not the filename -------------------------
 def _analyzed_fixture():
     from pathlib import Path
-    from backend.assessor.main import analyze_file
+    from assessor.main import analyze_file
     return analyze_file(Path(__file__).parent / "fixtures" / "spoofed_paypal.eml", load_config())
 
 
@@ -173,7 +173,7 @@ def test_attachment_verdict_injected_into_context(tmp):
 
 # -- review regressions ------------------------------------------------------
 def test_searxng_blocks_private_hosts():
-    from backend.verifiers.websearch import _searxng_host_allowed, web_search
+    from verifiers.websearch import _searxng_host_allowed, web_search
     assert _searxng_host_allowed("169.254.169.254") is False  # cloud metadata
     assert _searxng_host_allowed("127.0.0.1") is False
     assert _searxng_host_allowed("10.0.0.5") is False
@@ -185,7 +185,7 @@ def test_searxng_blocks_private_hosts():
 
 
 def test_check_brand_no_live_dns_without_network(monkeypatch):
-    import backend.verifiers.main as tools
+    import verifiers.main as tools
     captured = {}
 
     class _FakePV:
@@ -193,7 +193,7 @@ def test_check_brand_no_live_dns_without_network(monkeypatch):
             captured["live"] = config.platform_verify.enable_live_check
             return []
 
-    monkeypatch.setattr("backend.detectors.analyzers.platform_verify.PlatformVerifyAnalyzer", _FakePV)
+    monkeypatch.setattr("detectors.analyzers.platform_verify.PlatformVerifyAnalyzer", _FakePV)
     cfg = load_config()
     cfg.platform_verify.enable_live_check = True
     cfg.assistant.allow_network = False
@@ -210,7 +210,7 @@ def test_session_persistence_round_trip(tmp):
     s1 = SessionStore(cfg)
     s1.connect()
     sid = s1.create_session("t")["id"]
-    s1.add_message(sid, "user", "hola")
+    s1.add_message(sid, "user", "xin chào")
     s1.add_message(sid, "assistant", "hi")
     s1.add_message(sid, "tool", "{}", tool_name="analyze_content")
     s1.add_attachment(sid, "aid1", "m.eml", "eml")
@@ -231,10 +231,10 @@ def test_session_rename_and_autotitle(tmp):
     s.connect()
     sid = s.create_session()["id"]
     assert s.get_session(sid)["title"] == "New session"
-    s.add_message(sid, "user", "es seguro este SMS de Correos con un enlace raro?")
-    assert s.get_session(sid)["title"].startswith("es seguro")  # auto-titled from first message
-    assert s.rename_session(sid, "  Correos SMS  ") is True
-    assert s.get_session(sid)["title"] == "Correos SMS"
+    s.add_message(sid, "user", "tin nhắn Viettel Post có link lạ này có an toàn không?")
+    assert s.get_session(sid)["title"].startswith("tin nhắn Viettel Post")  # auto-titled from first message
+    assert s.rename_session(sid, "  Viettel Post SMS  ") is True
+    assert s.get_session(sid)["title"] == "Viettel Post SMS"
     assert s.rename_session(sid, "   ") is False
     s.close()
 
@@ -274,8 +274,8 @@ def test_api_status_settings_and_sse(tmp):
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
 
-    from backend.api.main import app
-    from backend.core import settings_store as S
+    from api.main import app
+    from core import settings_store as S
     orig = (S.CONFIG.assistant.db_path, S.CONFIG.assistant.settings_path,
             S.CONFIG.assistant.enable_assistant)
     S.CONFIG.assistant.db_path = os.path.join(tmp, "api.sqlite")

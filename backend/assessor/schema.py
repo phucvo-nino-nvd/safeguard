@@ -8,9 +8,9 @@ from typing import Optional
 
 from pydantic import Field
 
-from backend.core.schema import Model
-from backend.detectors.schema import IOC, AuthorshipResult, Category, Finding
-from backend.intake.schema import SourceType
+from core.schema import Model
+from detectors.schema import IOC, AuthorshipResult, Category, Finding
+from intake.schema import SourceType
 
 
 SCHEMA_VERSION = "1.0"

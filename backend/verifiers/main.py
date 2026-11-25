@@ -15,10 +15,10 @@ from typing import Any, Callable, Optional
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from backend.core import settings_store
-from backend.core.config import Config
-from backend.core.logging import get_logger
-from backend.verifiers.schema import Resolver, Tool
+from core import settings_store
+from core.config import Config
+from core.logging import get_logger
+from verifiers.schema import Resolver, Tool
 
 log = get_logger("llm.tools")
 
@@ -59,9 +59,9 @@ def _excerpt(html: str, limit: int = 600) -> str:
 # Tool implementations
 # --------------------------------------------------------------------------- #
 def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.intake.schema import SourceType
-    from backend.intake.main import ingest_text, ingest_url
-    from backend.assessor.main import analyze_artifact, analyze_bytes
+    from intake.schema import SourceType
+    from intake.main import ingest_text, ingest_url
+    from assessor.main import analyze_artifact, analyze_bytes
 
     kind = (args.get("kind") or "text").lower()
     value = (args.get("value") or "").strip()
@@ -85,8 +85,8 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
 
 
 def _t_lookup_reputation(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.core.domains import is_ip
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from core.domains import is_ip
+    from verifiers.threat_intel import ThreatIntelStore
 
     indicator = (args.get("indicator") or "").strip()
     kind = (args.get("kind") or "").lower()
@@ -103,8 +103,8 @@ def _t_lookup_reputation(args: dict, config: Config, resolver: Resolver) -> dict
 
 
 def _t_check_brand(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
-    from backend.intake.main import ingest_url
+    from detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
+    from intake.main import ingest_url
 
     target = (args.get("url") or args.get("domain") or "").strip()
     # check_brand is an offline (permission=None) tool. platform_verify's optional live-DNS check
@@ -120,7 +120,7 @@ def _t_check_brand(args: dict, config: Config, resolver: Resolver) -> dict:
 
 
 def _t_generate_typosquats(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.detectors.analyzers.platform_verify import generate_permutations
+    from detectors.analyzers.platform_verify import generate_permutations
 
     domain = (args.get("domain") or "").strip()
     limit = int(args.get("limit") or config.platform_verify.max_permutations)
@@ -128,7 +128,7 @@ def _t_generate_typosquats(args: dict, config: Config, resolver: Resolver) -> di
 
 
 def _t_geoip(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from verifiers.threat_intel import ThreatIntelStore
 
     store = ThreatIntelStore(config)
     store.connect()
@@ -141,7 +141,7 @@ def _t_geoip(args: dict, config: Config, resolver: Resolver) -> dict:
 def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
     import requests
 
-    from backend.detectors.analyzers.web_live import WebLiveAnalyzer, detect_credential_form
+    from detectors.analyzers.web_live import WebLiveAnalyzer, detect_credential_form
 
     url = (args.get("url") or "").strip()
     final_url, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live, requests)
@@ -152,7 +152,7 @@ def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
 
 
 def _t_web_search(args: dict, config: Config, resolver: Resolver) -> dict:
-    from backend.verifiers.websearch import web_search
+    from verifiers.websearch import web_search
 
     return {"results": web_search(args.get("query") or "", config)}
 
@@ -246,7 +246,7 @@ router = APIRouter(tags=["verifiers"])
 
 @router.get("/feeds/status")
 def feeds_status() -> JSONResponse:
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from verifiers.threat_intel import ThreatIntelStore
 
     store = ThreatIntelStore(settings_store.CONFIG)
     try:
@@ -257,7 +257,7 @@ def feeds_status() -> JSONResponse:
 
 @router.post("/feeds/update")
 def feeds_update() -> JSONResponse:
-    from backend.verifiers.threat_intel import ThreatIntelStore
+    from verifiers.threat_intel import ThreatIntelStore
 
     store = ThreatIntelStore(settings_store.CONFIG)
     try:

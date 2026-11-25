@@ -15,11 +15,11 @@ import hashlib
 
 import pytest
 
-from backend.detectors.analyzers.attachment_analyzer import AttachmentAnalyzer
-from backend.core.config import Config
-from backend.intake.schema import Attachment, EmailArtifact
-from backend.detectors.schema import Severity
-from backend.intake.parser import parse_file
+from detectors.analyzers.attachment_analyzer import AttachmentAnalyzer
+from core.config import Config
+from intake.schema import Attachment, EmailArtifact
+from detectors.schema import Severity
+from intake.parser import parse_file
 
 FIXTURES = "tests/fixtures"
 

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.core.config import load_config
-from backend.intake.schema import EmailArtifact, UrlItem
-from backend.intake.parser import _url_parts, parse_bytes
-from backend.detectors.analyzers.url_analyzer import UrlAnalyzer
+from core.config import load_config
+from intake.schema import EmailArtifact, UrlItem
+from intake.parser import _url_parts, parse_bytes
+from detectors.analyzers.url_analyzer import UrlAnalyzer
 
 CFG = load_config()
 AZ = UrlAnalyzer()

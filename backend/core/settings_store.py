@@ -2,7 +2,7 @@
 
 ``config.yaml`` is read‑only (no write path), so the UI settings panel persists changes to a
 small JSON overlay (``data/scop3_settings.json``) that is applied on top of the loaded
-:class:`~backend.core.config.Config` at runtime. Only a whitelist of assistant fields is editable;
+:class:`~core.config.Config` at runtime. Only a whitelist of assistant fields is editable;
 **secrets are never stored here and cannot be set from the UI** (the openai backend still reads
 its key from the environment via ``Config.openai_key()``).
 """
@@ -13,8 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from backend.core.config import ROOT, AssistantConfig, Config, load_config
-from backend.core.logging import get_logger
+from core.config import ROOT, AssistantConfig, Config, load_config
+from core.logging import get_logger
 
 log = get_logger("settings")
 _REPO_ROOT = ROOT  # backend/core (data/ lives there)

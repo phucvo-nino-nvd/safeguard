@@ -14,10 +14,10 @@ from __future__ import annotations
 
 from typing import Optional
 
-from backend.core.config import Config
-from backend.core.logging import get_logger
-from backend.detectors.schema import Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
+from core.config import Config
+from core.logging import get_logger
+from detectors.schema import Category, Finding, Severity
+from intake.schema import EmailArtifact
 
 
 class DependencyMissing(RuntimeError):

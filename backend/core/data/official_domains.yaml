@@ -4,7 +4,7 @@
 # (b) seed typosquat/homoglyph permutations of the legitimate domains.
 #
 # Not exhaustive — extend it. Prefer registrable (eTLD+1) domains; the analyzer normalises
-# hosts to eTLD+1 before comparing. Update with `python -m backend.detectors.analyzers.platform_verify
+# hosts to eTLD+1 before comparing. Update with `python -m detectors.analyzers.platform_verify
 # --update` (uses Tranco as an allowlist base) when online.
 
 brands:

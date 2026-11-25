@@ -27,7 +27,7 @@ Why the two core signals work
 
 Why ENSEMBLE beats LLM-as-judge alone
 -------------------------------------
-An LLM judge (:mod:`backend.detectors.judge`) is fluent but non-deterministic, promptable,
+An LLM judge (:mod:`detectors.judge`) is fluent but non-deterministic, promptable,
 unfalsifiable in isolation, and often unavailable. The statistical signals are
 deterministic, explainable, and always present. Blending them — with the judge
 weighted *modestly* and only when reachable — gives a verdict that is reproducible
@@ -42,11 +42,11 @@ import re
 import statistics
 from typing import Any, Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.detectors.schema import AuthorshipResult, Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
-from backend.detectors.judge import Judge
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from detectors.schema import AuthorshipResult, Category, Finding, Severity
+from intake.schema import EmailArtifact
+from detectors.judge import Judge
 
 # --------------------------------------------------------------------------- #
 # Ensemble weights — DELIBERATELY TRANSPARENT.

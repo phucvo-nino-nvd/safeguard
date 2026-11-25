@@ -34,15 +34,15 @@ from typing import Optional, Union
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
-from backend.assessor.main import analyze_artifact, analyze_bytes
-from backend.assessor.schema import AnalysisResult
-from backend.core import settings_store
-from backend.core.config import Config
-from backend.core.domains import registered_domain
-from backend.core.logging import get_logger
-from backend.intake.ocr_layout import reading_order, sender_hint
-from backend.intake.schema import EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
-from backend.store.main import remember
+from assessor.main import analyze_artifact, analyze_bytes
+from assessor.schema import AnalysisResult
+from core import settings_store
+from core.config import Config
+from core.domains import registered_domain
+from core.logging import get_logger
+from intake.ocr_layout import reading_order, sender_hint
+from intake.schema import EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
+from store.main import remember
 
 log = get_logger("ocr_ingest")
 
@@ -199,7 +199,7 @@ def ingest_image(
     config: Optional[Config] = None,
 ) -> EmailArtifact:
     """OCR a screenshot into an artifact. Requires an installed OCR engine (optional extra)."""
-    from backend.core.config import load_config
+    from core.config import load_config
 
     config = config or load_config()
     if isinstance(source, (str, Path)):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from backend.core.config import Config
+from core.config import Config
 
 # resolver(artifact_id) -> (EmailArtifact, AnalysisResult) | None, injected by the assistant.
 Resolver = Optional[Callable[[str], Any]]

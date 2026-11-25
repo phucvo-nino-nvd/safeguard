@@ -1,6 +1,6 @@
 """Persistent chat sessions + memory for the assistant (local SQLite).
 
-Mirrors :class:`~backend.verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema / repo-root
+Mirrors :class:`~verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema / repo-root
 ``_resolve``). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
 a screenshot analysed once can be re-referenced in later turns). ``build_memory`` reconstructs the
 prior conversation for the model, prefixed with a note listing the artifacts it may analyze.
@@ -20,14 +20,14 @@ from typing import TYPE_CHECKING, Optional
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from backend.core.config import ROOT, Config
-from backend.core.logging import get_logger
-from backend.core import settings_store
-from backend.store.schema import SESSIONS_DDL
+from core.config import ROOT, Config
+from core.logging import get_logger
+from core import settings_store
+from store.schema import SESSIONS_DDL
 
 if TYPE_CHECKING:
-    from backend.assessor.schema import AnalysisResult
-    from backend.intake.schema import EmailArtifact
+    from assessor.schema import AnalysisResult
+    from intake.schema import EmailArtifact
 
 log = get_logger("llm.sessions")
 _REPO_ROOT = ROOT  # backend/core (data/ lives there)

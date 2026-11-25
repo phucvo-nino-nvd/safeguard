@@ -3,27 +3,27 @@
 Ported from the first half of ``scop3/pipeline.py``. Analyzers run in a fixed order, each in its
 own try/except so one misbehaving analyzer can never sink the whole analysis. Whatever happened
 to each analyzer (ran, skipped, degraded, errored) is recorded in the returned status dict so a
-report can be honest about coverage. Scoring lives in ``backend.assessor``.
+report can be honest about coverage. Scoring lives in ``assessor``.
 """
 
 from __future__ import annotations
 
 from typing import Optional, Sequence
 
-from backend.core.config import Config
-from backend.core.logging import get_logger
-from backend.detectors.analyzers.ai_authorship import AiAuthorshipAnalyzer
-from backend.detectors.analyzers.attachment_analyzer import AttachmentAnalyzer
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.detectors.analyzers.content_nlp import ContentNlpAnalyzer
-from backend.detectors.analyzers.header_forensics import HeaderForensicsAnalyzer
-from backend.detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
-from backend.detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
-from backend.detectors.analyzers.threat_intel import ThreatIntelAnalyzer
-from backend.detectors.analyzers.url_analyzer import UrlAnalyzer
-from backend.detectors.analyzers.web_live import WebLiveAnalyzer
-from backend.detectors.schema import AuthorshipResult, Category, Finding, Severity
-from backend.intake.schema import EmailArtifact
+from core.config import Config
+from core.logging import get_logger
+from detectors.analyzers.ai_authorship import AiAuthorshipAnalyzer
+from detectors.analyzers.attachment_analyzer import AttachmentAnalyzer
+from detectors.analyzers.base import BaseAnalyzer
+from detectors.analyzers.content_nlp import ContentNlpAnalyzer
+from detectors.analyzers.header_forensics import HeaderForensicsAnalyzer
+from detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
+from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+from detectors.analyzers.threat_intel import ThreatIntelAnalyzer
+from detectors.analyzers.url_analyzer import UrlAnalyzer
+from detectors.analyzers.web_live import WebLiveAnalyzer
+from detectors.schema import AuthorshipResult, Category, Finding, Severity
+from intake.schema import EmailArtifact
 
 log = get_logger("detectors")
 

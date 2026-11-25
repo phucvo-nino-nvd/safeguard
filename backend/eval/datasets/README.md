@@ -14,9 +14,9 @@ eval/datasets/
 Run:
 
 ```bash
-python -m backend.eval.benchmark --labels eval/datasets/labels.csv
+python -m eval.benchmark --labels eval/datasets/labels.csv
 # or generate a seeded synthetic demo set:
-python -m backend.eval.benchmark --synthesize
+python -m eval.benchmark --synthesize
 ```
 
 ## Suggested public corpora

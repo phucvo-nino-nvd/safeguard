@@ -42,16 +42,16 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from backend.detectors.analyzers.base import BaseAnalyzer
-from backend.core.config import Config
-from backend.core.domains import (
+from detectors.analyzers.base import BaseAnalyzer
+from core.config import Config
+from core.domains import (
     domain_of_email,
     is_private_ip,
     registered_domain,
 )
-from backend.intake.schema import AuthCheck, EmailArtifact
-from backend.detectors.schema import Category, Finding, Severity
-from backend.core.textutils import ascii_skeleton, levenshtein
+from intake.schema import AuthCheck, EmailArtifact
+from detectors.schema import Category, Finding, Severity
+from core.textutils import ascii_skeleton, levenshtein
 
 # Inter-hop delay (seconds) above which a gap is suspicious. Legit delivery is usually
 # sub-minute; multi-hour gaps suggest a spliced/forged Received header or a parked message.

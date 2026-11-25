@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from backend.core.config import load_config
-from backend.assessor.schema import AnalysisResult
-from backend.assessor.main import analyze_file
+from core.config import load_config
+from assessor.schema import AnalysisResult
+from assessor.main import analyze_file
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

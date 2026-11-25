@@ -2,7 +2,7 @@
 
 Two providers, no API key: **SearXNG** (a user-configured JSON endpoint, possibly self-hosted)
 and **DuckDuckGo HTML**. The public DuckDuckGo fetch goes through Scop3's SSRF-safe fetch
-(:meth:`~backend.detectors.analyzers.web_live.WebLiveAnalyzer._safe_fetch` — per-hop private-IP guard, size
+(:meth:`~detectors.analyzers.web_live.WebLiveAnalyzer._safe_fetch` — per-hop private-IP guard, size
 cap, no JS). ``searxng_url`` is UI-settable, so the SearXNG fetch refuses any host resolving to a
 private/internal address (unless the operator opts in with ``SCOP3_ALLOW_LOCAL_SEARXNG`` for a real
 localhost instance) and disables redirects — a settings value cannot be repointed at 127.0.0.1 /
@@ -21,9 +21,9 @@ from html import unescape
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-from backend.core.config import Config
-from backend.core.domains import is_ip, is_private_ip
-from backend.core.logging import get_logger
+from core.config import Config
+from core.domains import is_ip, is_private_ip
+from core.logging import get_logger
 
 log = get_logger("llm.websearch")
 
@@ -92,7 +92,7 @@ def _searxng(query: str, config: Config, limit: int) -> list[dict]:
 def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
     import requests
 
-    from backend.detectors.analyzers.web_live import WebLiveAnalyzer
+    from detectors.analyzers.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
     _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live, requests)
     if error or not html:
