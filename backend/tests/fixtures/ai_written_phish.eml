@@ -1,0 +1,88 @@
+Return-Path: <billing@account-review-portal.co>
+Received: from smtp.account-review-portal.co (smtp.account-review-portal.co
+ [185.220.101.7]) by mx1.recipient.example (Postfix) with ESMTP id 7A8B9C0D1E
+ for <carol@recipient.example>; Mon, 5 Jan 2026 11:03:12 +0000
+Authentication-Results: mx1.recipient.example; spf=softfail
+ smtp.mailfrom=account-review-portal.co; dkim=none; dmarc=fail (p=none)
+ header.from=account-review-portal.co
+From: Accounts Team <billing@account-review-portal.co>
+To: carol@recipient.example
+Subject: Action required: your invoice is pending review
+Message-ID: <inv-7a8b@account-review-portal.co>
+Date: Mon, 05 Jan 2026 11:03:10 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============9031866737423796504=="
+
+--===============9031866737423796504==
+Content-Type: multipart/alternative;
+ boundary="===============7671329105062063594=="
+
+--===============7671329105062063594==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Dear Valued Customer,
+
+We are reaching out to inform you that your recent invoice requires your imme=
+diate attention. Our records indicate that a payment associated with your acc=
+ount is currently pending review. In order to ensure uninterrupted access to =
+your services, we kindly ask that you review the attached document at your ea=
+rliest convenience.
+
+Please note that this process is straightforward and should take only a few m=
+inutes to complete. Once you have reviewed the information, your account will=
+ be updated automatically and no further action will be required on your part=
+. We appreciate your prompt cooperation in this matter.
+
+Should you have any questions or require additional assistance, our support t=
+eam remains available to help you throughout the process. Thank you for your =
+continued trust and for being a valued member of our community.
+
+Warm regards,
+The Accounts Team
+
+--===============7671329105062063594==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<html><body><p>Dear Valued Customer,</p><p>We are reaching out to inform you =
+that your recent invoice requires your immediate attention. Our records indic=
+ate that a payment associated with your account is currently pending review. =
+In order to ensure uninterrupted access to your services, we kindly ask that =
+you review the attached document at your earliest convenience.</p><p>Please n=
+ote that this process is straightforward and should take only a few minutes t=
+o complete. Once you have reviewed the information, your account will be upda=
+ted automatically and no further action will be required on your part. We app=
+reciate your prompt cooperation in this matter.</p><p>Should you have any que=
+stions or require additional assistance, our support team remains available t=
+o help you throughout the process. Thank you for your continued trust and for=
+ being a valued member of our community.</p><p>Warm regards,
+The Accounts Team</p><p><a href=3D"http://account-review-portal.co/invoice">R=
+eview your invoice</a></p></body></html>
+
+--===============7671329105062063594==--
+
+--===============9031866737423796504==
+Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="Invoice_Review.docm"
+MIME-Version: 1.0
+
+UEsDBBQAAAAIAAYs5lz8tYdZxgAAACQBAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbIWQvVLDMAzH
+X8XnlasVGBi4JB2gK3ToCyiO0hpiy2eroX17lPauK6P00//j1G4vcTYLlRo4dfbZNXbbt4drpmqU
+pNrZk0h+A6j+RBGr40xJycQlouhYjpDR/+CR4KVpXsFzEkqykdXD9u0HTXiexewuur6nDCFZ836/
+W6M6iznPwaMohiWNLtYNT1Pw5JYB94W/yYuFvv3SpiWMZPZY5BOjSuGXywgj+3NUO6fV/vdeJe4h
+iegL7xIOMynFkJ5WE02D2x/6P1BLAwQUAAAACAAGLOZcQFG2VJIAAADMAAAAEQAAAHdvcmQvZG9j
+dW1lbnQueG1sRY5LDsIwDESvEuUATWHBIupnxUHSNLSRGjuKTQO3py5CbJ41GmtmuvGVNrWHQhGh
+15em1ePQVTujf6YArA4byNZer8zZGkN+DclRgznA4T2wJMeHLIupWOZc0AeiCEvazLVtbya5CFoi
+J5zfcrOgCHi4g5u2oDwCSxmj2mOoitdI6jeh6Yy8CsvJfPIbZ/5Thw9QSwMEFAAAAAgABizmXPcc
+cB+DAAAAjQAAABMAAAB3b3JkL3ZiYVByb2plY3QuYmluLYy9CsIwHAf3QAbf4EcWFVxcBYeInUoV
+WnCVhPyxofmQNEH6lL6Cj2IEh9vu7r36dLJvmx4y52R1yYTb6X5RnnCE6KIpjvaCs6FoyJLj9Ulh
+s+UMWMMpDa/SRAkxuGUHE2lGiHm04fFTztZjxqFSX8NIzomaTbS8YjL/lLMmGNQ9Z19QSwECFAAU
+AAAACAAGLOZc/LWHWcYAAAAkAQAAEwAAAAAAAAAAAAAAgAEAAAAAW0NvbnRlbnRfVHlwZXNdLnht
+bFBLAQIUABQAAAAIAAYs5lxAUbZUkgAAAMwAAAARAAAAAAAAAAAAAACAAfcAAAB3b3JkL2RvY3Vt
+ZW50LnhtbFBLAQIUABQAAAAIAAYs5lz3HHAfgwAAAI0AAAATAAAAAAAAAAAAAACAAbgBAAB3b3Jk
+L3ZiYVByb2plY3QuYmluUEsFBgAAAAADAAMAwQAAAGwCAAAAAA==
+
+--===============9031866737423796504==--

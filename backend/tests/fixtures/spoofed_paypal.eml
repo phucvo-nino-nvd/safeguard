@@ -1,0 +1,50 @@
+Return-Path: <bounce@mailer-3xz.ru>
+Received: from mx1.recipient.example (mx1.recipient.example [198.51.100.24])
+	by mail.recipient.example (Postfix) with ESMTPS id 99AA88BB77
+	for <bob@recipient.example>; Mon, 5 Jan 2026 03:20:59 +0000
+Received: from unknown (host-45-declared.mailer-3xz.ru [45.146.164.110])
+	by mx1.recipient.example (Postfix) with ESMTP id 5C6D7E8F90
+	for <bob@recipient.example>; Mon, 5 Jan 2026 03:20:41 +0000
+Authentication-Results: mx1.recipient.example;
+	spf=fail smtp.mailfrom=mailer-3xz.ru;
+	dkim=none;
+	dmarc=fail (p=none) header.from=paypa1-security.com
+Received-SPF: fail (mx1.recipient.example: domain of mailer-3xz.ru does not designate 45.146.164.110 as permitted sender)
+From: "PayPal Security" <alerts@paypa1-security.com>
+Reply-To: recover@secure-verify-desk.com
+To: bob@recipient.example
+Subject: [Urgent] Your account has been limited - verify within 24 hours
+Message-ID: <9f3a@mailer-3xz.ru>
+Date: Mon, 5 Jan 2026 03:20:39 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="xx99"
+
+--xx99
+Content-Type: text/plain; charset="utf-8"
+
+Dear Customer,
+
+We detected unusual activity on your account. Your access has been
+temporarily limited. You must verify your identity immediately or your
+account will be permanently suspended within 24 hours.
+
+Confirm your details here: https://paypal.com.secure-verify-desk.com/login
+
+Failure to act now will result in permanent loss of access.
+
+PayPal Security Team
+
+--xx99
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Dear Customer,</p>
+<p>We detected <b>unusual activity</b>. Your access has been temporarily
+limited. You must <b>verify immediately</b> or your account will be
+permanently suspended within 24 hours.</p>
+<p><a href="https://paypal.com.secure-verify-desk.com/login">https://www.paypal.com/verify</a></p>
+<p>Failure to act now will result in permanent loss of access.</p>
+<p>PayPal Security Team</p>
+</body></html>
+
+--xx99--

@@ -1,0 +1,48 @@
+Return-Path: <ship-confirm@order.example-store.com>
+Received: from mx1.example.net (mx1.example.net [198.51.100.24])
+	by mail.recipient.example (Postfix) with ESMTPS id 4ABCD12345
+	for <alice@recipient.example>; Mon, 5 Jan 2026 09:12:04 +0000
+Received: from smtp.order.example-store.com (smtp.order.example-store.com [203.0.113.10])
+	by mx1.example.net (Postfix) with ESMTPS id 0F1E2D3C4B
+	for <alice@recipient.example>; Mon, 5 Jan 2026 09:12:01 +0000
+Authentication-Results: mx1.example.net;
+	spf=pass smtp.mailfrom=order.example-store.com;
+	dkim=pass header.d=example-store.com;
+	dmarc=pass (p=reject) header.from=example-store.com
+Received-SPF: pass (mx1.example.net: domain of order.example-store.com designates 203.0.113.10 as permitted sender)
+DKIM-Signature: v=1; a=rsa-sha256; d=example-store.com; s=jan2026; h=from:subject:date;
+	bh=abcbase64hashvaluehere; b=signaturebytesgohere
+From: Example Store <ship-confirm@order.example-store.com>
+To: alice@recipient.example
+Subject: Your order #A10294 has shipped
+Message-ID: <20260105091201.0F1E2D3C4B@order.example-store.com>
+Date: Mon, 5 Jan 2026 09:12:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b0undary42"
+
+--b0undary42
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Hi Alice,
+
+Good news =E2=80=94 your order #A10294 is on its way. You can follow the
+parcel any time from your account.
+
+Track your order: https://order.example-store.com/track/A10294
+
+Thanks for shopping with us,
+The Example Store team
+
+--b0undary42
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body>
+<p>Hi Alice,</p>
+<p>Good news =E2=80=94 your order <strong>#A10294</strong> is on its way.</p>
+<p><a href=3D"https://order.example-store.com/track/A10294">Track your order</a></p>
+<p>Thanks for shopping with us,<br>The Example Store team</p>
+</body></html>
+
+--b0undary42--

@@ -1,0 +1,139 @@
+"""Tests for the intelligent OCR ingest.
+
+Most run on the BASE install: every new helper takes plain Python inputs (token lists, floats,
+synthetic artifacts), so we exercise reading-order, sender attribution, confidence filtering +
+propagation, QR merge, and graceful degradation without opencv/easyocr. A few end-to-end image
+tests are gated on the ``ocr`` extra via ``importorskip``.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from backend.core.config import load_config
+from backend.detectors.schema import Category, Finding, Severity
+from backend.intake.schema import EmailArtifact, SourceType, UrlItem
+from backend.intake import main as ocr_ingest
+
+CFG = load_config()
+
+
+# --------------------------------------------------------------------------- #
+# Layout: reading order + sender attribution (pure, base)
+# --------------------------------------------------------------------------- #
+def _tok(text, x, y, w=60, h=22, conf=0.9):
+    from backend.intake.schema import OcrToken
+    return OcrToken(text=text, bbox=(x, y, w, h), conf=conf)
+
+
+def test_reading_order_reconstructs_lines():
+    from backend.intake.ocr_layout import reading_order
+    toks = [_tok("world", 120, 100), _tok("Hello", 30, 102), _tok("second", 30, 160)]
+    assert reading_order(toks) == "Hello world\nsecond"
+
+
+def test_sender_hint_prefers_header_handle_then_phone():
+    from backend.intake.ocr_layout import sender_hint
+    # header at top (y small), body below
+    handle_hdr = [_tok("@scam_support", 40, 10), _tok("hola", 30, 400)]
+    assert sender_hint(handle_hdr, 800) == "@scam_support"
+    phone_hdr = [_tok("+34 600 123 123", 40, 12), _tok("mensaje", 30, 400)]
+    assert sender_hint(phone_hdr, 800) == "+34 600 123 123"
+    # nothing in the header region
+    assert sender_hint([_tok("body", 30, 700)], 800) is None
+
+
+# --------------------------------------------------------------------------- #
+# Confidence: filter, median, pipeline propagation (pure, base)
+# --------------------------------------------------------------------------- #
+def test_run_ocr_filters_low_conf_and_keeps_none(monkeypatch):
+    toks = [_tok("keep", 0, 0, conf=0.9), _tok("drop", 0, 30, conf=0.1), _tok("none", 0, 60, conf=None)]
+    monkeypatch.setattr(ocr_ingest, "_easyocr_tokens", lambda image, langs: toks)
+    cfg = load_config()
+    cfg.ocr.engine_order = ["easyocr"]
+    cfg.ocr.min_confidence = 0.3
+    res = ocr_ingest._run_ocr(b"fake", cfg, "light")
+    assert res.engine == "easyocr"
+    assert "keep" in res.text and "drop" not in res.text  # low-confidence token dropped
+    assert "none" in res.text                              # None-confidence token kept
+    assert res.mean_confidence == 0.9                      # median of retained [0.9]
+
+
+def test_median_helper():
+    assert ocr_ingest._median([0.9, 0.4, 0.92, 0.88]) == 0.89
+    assert ocr_ingest._median([]) is None
+
+
+def test_pipeline_damps_low_ocr_and_flags():
+    from backend.detectors.main import _apply_ocr_confidence
+    art = EmailArtifact(artifact_id="x", image_sha256="abc", ocr_confidence=0.2, source_type=SourceType.CHAT)
+    findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
+                        title="t", description="d", confidence=1.0)]
+    _apply_ocr_confidence(art, findings, load_config())
+    assert findings[0].confidence < 1.0                     # HIGH finding de-weighted
+    assert any(f.id == "OCR_LOW_CONFIDENCE" for f in findings)
+
+
+def test_pipeline_leaves_non_ocr_untouched():
+    from backend.detectors.main import _apply_ocr_confidence
+    art = EmailArtifact(artifact_id="x")  # email/text/url -> image_sha256 is None
+    findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
+                        title="t", description="d", confidence=1.0)]
+    _apply_ocr_confidence(art, findings, load_config())
+    assert findings[0].confidence == 1.0 and len(findings) == 1
+
+
+# --------------------------------------------------------------------------- #
+# QR decoding merge + SCAM_QR_URL (pure, base — bypasses cv2 with synthetic strings)
+# --------------------------------------------------------------------------- #
+def test_qr_urls_merged_as_source_qr():
+    art = ocr_ingest.ingest_text("hola", SourceType.CHAT)
+    ocr_ingest._merge_qr_urls(art, ["https://pagar.evil-qr.co/x", "no es una url"])
+    qr = [u for u in art.urls if u.source == "qr"]
+    assert any("evil-qr.co" in (u.host or "") for u in qr)
+    assert any("QR" in w for w in art.parse_warnings)
+
+
+def test_scam_qr_finding_fires():
+    from backend.detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+    art = EmailArtifact(artifact_id="x", source_type=SourceType.CHAT, body_text="escanea",
+                        urls=[UrlItem(href="https://q.evil.co/pay", source="qr", host="q.evil.co", scheme="https")])
+    ids = {f.id for f in ScamPatternsAnalyzer().analyze(art, load_config())}
+    assert "SCAM_QR_URL" in ids
+
+
+# --------------------------------------------------------------------------- #
+# Fuzzy correction still validated + graceful degradation + round-trip (base)
+# --------------------------------------------------------------------------- #
+def test_fuzzy_correction_validates_registrable():
+    urls = ocr_ingest.extract_entities("rnicrosoft.c0m y paypa1.com")["urls"]
+    assert any("microsoft.com" in u for u in urls)  # rn->m, digit-TLD fix, resolves to a domain
+    assert any("paypal.com" in u for u in urls)
+
+
+def test_ingest_image_no_engine_raises():
+    cfg = load_config()
+    cfg.ocr.engine_order = []  # no engines configured -> deterministic RuntimeError on any machine
+    with pytest.raises(RuntimeError):
+        ocr_ingest.ingest_image(b"\x89PNG\r\n\x1a\n not-a-real-image", SourceType.CHAT, cfg)
+
+
+def test_ocr_artifact_round_trip_new_fields():
+    art = ocr_ingest._artifact_from_text(
+        "visit paypa1.com now", SourceType.CHAT, image_sha256="abc",
+        ocr_engine="easyocr", ocr_confidence=0.82, ocr_theme="dark", sender="@scammer")
+    assert art.ocr_theme == "dark" and art.sender_hint == "@scammer"
+    assert EmailArtifact.model_validate_json(art.model_dump_json()) == art
+
+
+# --------------------------------------------------------------------------- #
+# Image-dependent (gated on the `ocr` extra)
+# --------------------------------------------------------------------------- #
+def test_preprocess_detects_dark_theme():
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    dark = np.full((200, 300), 20, dtype=np.uint8)   # near-black image
+    ok, buf = cv2.imencode(".png", dark)
+    assert ok
+    _out, theme = ocr_ingest._preprocess(buf.tobytes(), load_config())
+    assert theme == "dark"

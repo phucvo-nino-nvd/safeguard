@@ -1,0 +1,22 @@
+# Core (full pipeline + API run on just these). Install from the folder containing backend/:
+#   pip install -r backend/requirements.txt
+pydantic>=2.5
+pyyaml>=6.0
+fastapi>=0.110
+uvicorn>=0.27
+python-multipart>=0.0.9
+requests>=2.31
+
+# Dev / tests:  cd backend && python -m pytest tests
+pytest>=8.0
+httpx>=0.27
+
+# Optional extras (each analyzer degrades gracefully without them) — uncomment as needed:
+# OCR of screenshots:      easyocr>=1.7 opencv-python-headless>=4.8 pillow>=10.0 pytesseract>=0.3.10
+# Email auth revalidation: dnspython>=2.4 pyspf>=2.0.14 dkimpy>=1.1
+# Rich URL intel:          tldextract>=5.1 python-whois>=0.9 confusable-homoglyphs>=3.3 python-Levenshtein>=0.25 beautifulsoup4>=4.12
+# Attachments:             oletools>=0.60 python-magic>=0.4.27
+# Outlook .msg:            extract-msg>=0.48
+# AI-authorship / ML:      transformers>=4.40 torch>=2.2 scikit-learn>=1.4 numpy>=1.26
+# OpenAI backend:          openai>=1.20
+# Eval plots:              matplotlib>=3.8 numpy>=1.26

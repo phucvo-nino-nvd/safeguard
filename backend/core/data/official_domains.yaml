@@ -1,0 +1,73 @@
+# Scop3 — curated official domains for platform/brand impersonation checks.
+# brand -> list of legitimate registrable domains. Shipped with the tool and used by
+# analyzers/platform_verify.py to (a) confirm a URL's registrable domain is official and
+# (b) seed typosquat/homoglyph permutations of the legitimate domains.
+#
+# Not exhaustive — extend it. Prefer registrable (eTLD+1) domains; the analyzer normalises
+# hosts to eTLD+1 before comparing. Update with `python -m backend.detectors.analyzers.platform_verify
+# --update` (uses Tranco as an allowlist base) when online.
+
+brands:
+  # ---- global tech / accounts ----
+  google: [google.com, google.com.vn, youtube.com, gmail.com, googlemail.com, googleapis.com, withgoogle.com]
+  microsoft: [microsoft.com, office.com, office365.com, microsoftonline.com, live.com, outlook.com, windows.com, azure.com, sharepoint.com, onedrive.com, skype.com]
+  apple: [apple.com, icloud.com, me.com, itunes.com]
+  amazon: [amazon.com, amazonaws.com, aws.amazon.com, primevideo.com, audible.com]
+  meta: [facebook.com, instagram.com, whatsapp.com, threads.net, messenger.com, meta.com, fb.com]
+  x: [x.com, twitter.com, t.co]
+  linkedin: [linkedin.com, licdn.com]
+  netflix: [netflix.com]
+  spotify: [spotify.com]
+  dropbox: [dropbox.com]
+  adobe: [adobe.com]
+  docusign: [docusign.com, docusign.net]
+  tiktok: [tiktok.com]
+  zalo: [zalo.me, zalo.vn, zaloapp.com]
+  # ---- payments / crypto ----
+  paypal: [paypal.com, paypalobjects.com]
+  stripe: [stripe.com]
+  coinbase: [coinbase.com]
+  binance: [binance.com]
+  # ---- Vietnamese e-wallets ----
+  momo: [momo.vn]
+  zalopay: [zalopay.vn]
+  vnpay: [vnpay.vn]
+  # ---- shipping / logistics ----
+  dhl: [dhl.com, dhl.de, dpdhl.com]
+  fedex: [fedex.com]
+  ups: [ups.com]
+  viettelpost: [viettelpost.com.vn, viettelpost.vn]
+  vnpost: [vnpost.vn]
+  ghtk: [ghtk.vn]
+  ghn: [ghn.vn]
+  jtexpress: [jtexpress.vn]
+  # ---- Vietnamese banks ----
+  vietcombank: [vietcombank.com.vn]
+  techcombank: [techcombank.com, techcombank.com.vn]
+  bidv: [bidv.com.vn]
+  agribank: [agribank.com.vn]
+  vietinbank: [vietinbank.vn]
+  mbbank: [mbbank.com.vn]
+  acb: [acb.com.vn]
+  tpbank: [tpb.vn]
+  vpbank: [vpbank.com.vn]
+  sacombank: [sacombank.com.vn]
+  hdbank: [hdbank.com.vn]
+  # ---- Vietnamese government / public ----
+  dichvucong: [dichvucong.gov.vn]
+  bocongan: [bocongan.gov.vn]
+  tongcucthue: [gdt.gov.vn]
+  baohiemxahoi: [baohiemxahoi.gov.vn]
+  # ---- Vietnamese telco / utilities ----
+  viettel: [viettel.com.vn, viettel.vn]
+  vinaphone: [vinaphone.com.vn]
+  mobifone: [mobifone.vn]
+  evn: [evn.com.vn]
+  # ---- Vietnamese e-commerce / second-hand / electronics retail ----
+  shopee: [shopee.vn]
+  lazada: [lazada.vn]
+  tiki: [tiki.vn]
+  chotot: [chotot.com]
+  thegioididong: [thegioididong.com]
+  fptshop: [fptshop.com.vn]
+  cellphones: [cellphones.com.vn]

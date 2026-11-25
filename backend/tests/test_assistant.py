@@ -1,0 +1,304 @@
+"""Assistant tests — all run on the base install via a mock LLM (no Ollama/GPU/keys)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+
+import pytest
+
+from backend.core.config import load_config
+from backend.core.settings_store import apply_overrides, save_overrides
+from backend.investigator.main import Assistant
+from backend.investigator.schema import ChatResult
+from backend.investigator.client import MockLlmClient
+from backend.store.main import SessionStore
+from backend.verifiers.main import REGISTRY, _permitted, call_tool, enabled_tools
+
+
+@pytest.fixture
+def tmp():
+    with tempfile.TemporaryDirectory() as d:
+        yield d
+
+
+def _cfg(tmp, **over):
+    cfg = load_config()
+    cfg.assistant.enable_assistant = True
+    cfg.assistant.backend = "mock"
+    cfg.assistant.db_path = os.path.join(tmp, "s.sqlite")
+    cfg.assistant.settings_path = os.path.join(tmp, "settings.json")
+    for k, v in over.items():
+        setattr(cfg.assistant, k, v)
+    return cfg
+
+
+def _run(cfg, client, msg="hi", attachments=None):
+    store = SessionStore(cfg)
+    store.connect()
+    try:
+        sid = store.create_session()["id"]
+        events = list(Assistant(cfg, store, client=client).run(sid, msg, attachments or []))
+        return sid, events, store
+    finally:
+        store.close()
+
+
+# -- agent loop --------------------------------------------------------------
+def test_answer_directly(tmp):
+    _sid, events, _ = _run(_cfg(tmp), MockLlmClient(_cfg(tmp), [ChatResult(content="looks benign")]))
+    kinds = [e["type"] for e in events]
+    assert "done" in kinds and "tool_call" not in kinds
+    assert events[-1]["content"] == "looks benign"
+
+
+def test_tool_then_answer(tmp):
+    cfg = _cfg(tmp)
+    client = MockLlmClient(cfg, [
+        ChatResult(tool_calls=[{"name": "analyze_content",
+                                "arguments": {"kind": "url",
+                                              "value": "http://paypal.com.secure-verify-desk.com/login"},
+                                "id": "c1"}]),
+        ChatResult(content="likely phishing"),
+    ])
+    _sid, events, _ = _run(cfg, client, "check this")
+    tcs = [e for e in events if e["type"] == "tool_call"]
+    trs = [e for e in events if e["type"] == "tool_result"]
+    assert tcs and tcs[0]["name"] == "analyze_content"
+    assert trs and trs[0]["result"]["verdict"] in ("suspicious", "likely_phishing")
+    assert events[-1]["type"] == "done"
+    assert any(e["type"] == "status" for e in events)  # live reasoning progress emitted
+
+
+def test_tool_turn_empty_content_still_completes(tmp):
+    # The original hang: a tool round whose follow-up answer is empty must still emit `done`.
+    cfg = _cfg(tmp)
+    client = MockLlmClient(cfg, [
+        ChatResult(tool_calls=[{"name": "lookup_reputation",
+                                "arguments": {"indicator": "paypal.com"}, "id": "c1"}]),
+        ChatResult(content=""),  # model returns no text after the tool result
+    ])
+    _sid, events, _ = _run(cfg, client, "check paypal.com")
+    kinds = [e["type"] for e in events]
+    assert "tool_result" in kinds
+    assert kinds[-1] == "done" and events[-1]["content"] == ""  # closes cleanly, no hang
+
+
+def test_ollama_payload_wraps_tools():
+    # Regression: Ollama needs the {type:function,function:{…}} envelope. A bare schema makes it
+    # bind an EMPTY tool name, so the tool is silently dropped and the assistant hangs / answers empty.
+    from backend.investigator.client import LlmClient
+
+    cfg = load_config()
+    cfg.assistant.backend = "ollama"
+    tools = [{"name": "analyze_content", "description": "d",
+              "parameters": {"type": "object", "properties": {}, "required": []}}]
+    payload = LlmClient(cfg)._ollama_payload([{"role": "user", "content": "x"}], None, tools, stream=False)
+    assert payload["tools"][0]["type"] == "function"
+    assert payload["tools"][0]["function"]["name"] == "analyze_content"
+
+
+def test_no_tools_path_streams(tmp):
+    # With every tool disabled the loop uses the streaming path for a live token feel.
+    cfg = _cfg(tmp, allowed_tools=[])
+    client = MockLlmClient(cfg, [ChatResult(content="hola")])
+    _sid, events, _ = _run(cfg, client, "hi")
+    kinds = [e["type"] for e in events]
+    assert "token" in kinds and "tool_call" not in kinds
+    assert kinds[-1] == "done" and events[-1]["content"] == "hola"
+
+
+# -- permissions -------------------------------------------------------------
+def test_permission_denied_then_enabled(tmp):
+    cfg = _cfg(tmp, allowed_tools=["analyze_content", "web_search"])
+    assert not _permitted(REGISTRY["web_search"], cfg)
+    assert "web_search" not in [t["name"] for t in enabled_tools(cfg)]
+    assert "denied" in call_tool("web_search", {"query": "x"}, cfg)["error"]
+    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
+    assert _permitted(REGISTRY["web_search"], cfg)
+    assert "web_search" in [t["name"] for t in enabled_tools(cfg)]
+
+
+def test_network_tools_require_master_gate(tmp):
+    cfg = _cfg(tmp, allowed_tools=["fetch_page"], allow_web_fetch=True, allow_network=False)
+    assert not _permitted(REGISTRY["fetch_page"], cfg)  # master allow_network off
+    cfg.assistant.allow_network = True
+    assert _permitted(REGISTRY["fetch_page"], cfg)
+
+
+def test_local_tools_always_permitted(tmp):
+    cfg = _cfg(tmp)
+    out = call_tool("analyze_content", {"kind": "url", "value": "http://paypa1.com/login"}, cfg)
+    assert "verdict" in out and "score" in out
+
+
+# -- attachments: use the already-computed analysis, not the filename -------------------------
+def _analyzed_fixture():
+    from pathlib import Path
+    from backend.assessor.main import analyze_file
+    return analyze_file(Path(__file__).parent / "fixtures" / "spoofed_paypal.eml", load_config())
+
+
+def test_analyze_content_artifact_id_beats_kind(tmp):
+    cfg = _cfg(tmp)
+    art, res = _analyzed_fixture()
+    resolver = lambda aid: (art, res) if aid == art.artifact_id else None  # noqa: E731
+    # Model passes the filename with kind='eml' but also the artifact_id -> must resolve the artifact,
+    # NOT analyze the literal string "sospechoso.eml" (which would score benign).
+    out = call_tool("analyze_content",
+                    {"kind": "eml", "value": "sospechoso.eml", "artifact_id": art.artifact_id}, cfg, resolver)
+    assert out["verdict"] == "likely_phishing"
+    # An unknown artifact_id errors instead of silently analyzing the filename.
+    bad = call_tool("analyze_content", {"kind": "eml", "value": "x", "artifact_id": "nope"}, cfg, resolver)
+    assert "error" in bad
+
+
+def test_attachment_verdict_injected_into_context(tmp):
+    cfg = _cfg(tmp)
+    art, res = _analyzed_fixture()
+    store = SessionStore(cfg)
+    store.connect()
+    try:
+        sid = store.create_session()["id"]
+        store.add_attachment(sid, art.artifact_id, "sospechoso.eml", "eml")
+        resolver = lambda aid: (art, res) if aid == art.artifact_id else None  # noqa: E731
+        asst = Assistant(cfg, store, client=MockLlmClient(cfg, [ChatResult(content="ok")]), resolver=resolver)
+        note = asst._attachment_context(sid)
+        assert note and note["role"] == "system"
+        assert art.artifact_id in note["content"] and "likely_phishing" in note["content"]
+    finally:
+        store.close()
+
+
+# -- review regressions ------------------------------------------------------
+def test_searxng_blocks_private_hosts():
+    from backend.verifiers.websearch import _searxng_host_allowed, web_search
+    assert _searxng_host_allowed("169.254.169.254") is False  # cloud metadata
+    assert _searxng_host_allowed("127.0.0.1") is False
+    assert _searxng_host_allowed("10.0.0.5") is False
+    assert _searxng_host_allowed("8.8.8.8") is True
+    cfg = load_config()
+    cfg.assistant.web_search_provider = "searxng"
+    cfg.assistant.searxng_url = "http://169.254.169.254"
+    assert web_search("x", cfg) == []  # SSRF target refused
+
+
+def test_check_brand_no_live_dns_without_network(monkeypatch):
+    import backend.verifiers.main as tools
+    captured = {}
+
+    class _FakePV:
+        def analyze(self, artifact, config):
+            captured["live"] = config.platform_verify.enable_live_check
+            return []
+
+    monkeypatch.setattr("backend.detectors.analyzers.platform_verify.PlatformVerifyAnalyzer", _FakePV)
+    cfg = load_config()
+    cfg.platform_verify.enable_live_check = True
+    cfg.assistant.allow_network = False
+    tools.call_tool("check_brand", {"url": "http://paypa1.com"}, cfg)
+    assert captured["live"] is False  # live DNS suppressed while allow_network off
+    cfg.assistant.allow_network = True
+    tools.call_tool("check_brand", {"url": "http://paypa1.com"}, cfg)
+    assert captured["live"] is True   # allowed once network is permitted
+
+
+# -- sessions + memory -------------------------------------------------------
+def test_session_persistence_round_trip(tmp):
+    cfg = _cfg(tmp)
+    s1 = SessionStore(cfg)
+    s1.connect()
+    sid = s1.create_session("t")["id"]
+    s1.add_message(sid, "user", "hola")
+    s1.add_message(sid, "assistant", "hi")
+    s1.add_message(sid, "tool", "{}", tool_name="analyze_content")
+    s1.add_attachment(sid, "aid1", "m.eml", "eml")
+    s1.close()
+
+    s2 = SessionStore(cfg)
+    s2.connect()
+    assert [m["role"] for m in s2.get_messages(sid)] == ["user", "assistant", "tool"]
+    mem = s2.build_memory(sid)
+    assert mem[0]["role"] == "system" and "aid1" in mem[0]["content"]
+    assert s2.delete_session(sid) is True and s2.get_session(sid) is None
+    s2.close()
+
+
+def test_session_rename_and_autotitle(tmp):
+    cfg = _cfg(tmp)
+    s = SessionStore(cfg)
+    s.connect()
+    sid = s.create_session()["id"]
+    assert s.get_session(sid)["title"] == "New session"
+    s.add_message(sid, "user", "es seguro este SMS de Correos con un enlace raro?")
+    assert s.get_session(sid)["title"].startswith("es seguro")  # auto-titled from first message
+    assert s.rename_session(sid, "  Correos SMS  ") is True
+    assert s.get_session(sid)["title"] == "Correos SMS"
+    assert s.rename_session(sid, "   ") is False
+    s.close()
+
+
+# -- settings overlay --------------------------------------------------------
+def test_settings_overlay_and_secret_exclusion(tmp):
+    cfg = _cfg(tmp, enable_assistant=False)
+    eff = save_overrides(cfg, {"allow_web_search": True, "openai_key_env": "HACK", "temperature": 0.5})
+    assert eff["allow_web_search"] is True
+    assert "openai_key_env" not in eff  # secret key dropped, never persisted
+    applied = apply_overrides(cfg)
+    assert applied.assistant.allow_web_search is True and applied.assistant.temperature == 0.5
+
+
+def test_settings_rejects_bad_type(tmp):
+    cfg = _cfg(tmp)
+    with pytest.raises(Exception):
+        save_overrides(cfg, {"max_iterations": "not-an-int"})
+
+
+# -- vision gating -----------------------------------------------------------
+def test_vision_only_when_permitted(tmp):
+    cfg = _cfg(tmp)
+    atts = [{"kind": "image", "image_b64": "B64DATA", "artifact_id": "a1"}]
+    client = MockLlmClient(cfg, [ChatResult(content="ok")])
+    _run(cfg, client, "look", atts)
+    assert client.last_images is None  # vision off -> no images sent
+
+    cfg.assistant.allow_vision = True
+    client2 = MockLlmClient(cfg, [ChatResult(content="ok")])
+    _run(cfg, client2, "look", atts)
+    assert client2.last_images == ["B64DATA"]  # vision on + vision_model set -> images sent
+
+
+# -- API (SSE) ---------------------------------------------------------------
+def test_api_status_settings_and_sse(tmp):
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from backend.api.main import app
+    from backend.core import settings_store as S
+    orig = (S.CONFIG.assistant.db_path, S.CONFIG.assistant.settings_path,
+            S.CONFIG.assistant.enable_assistant)
+    S.CONFIG.assistant.db_path = os.path.join(tmp, "api.sqlite")
+    S.CONFIG.assistant.settings_path = os.path.join(tmp, "api_settings.json")
+    S.CONFIG.assistant.enable_assistant = False
+    S.CONFIG.assistant.backend = "ollama"
+    S.reload()
+    try:
+        c = TestClient(app)
+        assert c.get("/assistant/status").json()["enabled"] is False
+        sid = c.post("/assistant/sessions").json()["id"]
+        assert c.post("/assistant/chat", json={"session_id": sid, "message": "x"}).status_code == 501
+        # malformed / non-object bodies must be a graceful 400, never a 500
+        assert c.patch("/settings", content=b"not json").status_code == 400
+        assert c.patch("/settings", json=[1, 2, 3]).status_code == 400
+        assert c.post("/assistant/chat", content=b"").status_code == 400
+        c.patch("/settings", json={"assistant": {"enable_assistant": True, "backend": "mock"}})
+        assert c.get("/assistant/status").json()["available"] is True
+        chat = c.post("/assistant/chat", json={"session_id": sid, "message": "hi"})
+        assert chat.status_code == 200
+        assert "data:" in chat.text and "[DONE]" in chat.text
+    finally:
+        (S.CONFIG.assistant.db_path, S.CONFIG.assistant.settings_path,
+         S.CONFIG.assistant.enable_assistant) = orig
+        S.CONFIG.assistant.backend = "ollama"
+        S.reload()

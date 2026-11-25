@@ -1,0 +1,65 @@
+"""Assessor schema: the scored verdict. Ported from scop3.core.models."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from pydantic import Field
+
+from backend.core.schema import Model
+from backend.detectors.schema import IOC, AuthorshipResult, Category, Finding
+from backend.intake.schema import SourceType
+
+
+SCHEMA_VERSION = "1.0"
+
+
+class Verdict(str, Enum):
+    BENIGN = "benign"
+    SUSPICIOUS = "suspicious"
+    LIKELY_PHISHING = "likely_phishing"
+
+
+class SignalContribution(Model):
+    """How much one signal moved the final score — the backbone of explainability."""
+
+    signal: str
+    category: Category
+    raw_score: float = Field(..., description="0..100 signal strength before weighting")
+    weight: float = Field(..., description="Config weight applied to this signal/category")
+    contribution: float = Field(..., description="Points this signal added to the final score")
+    detail: Optional[str] = None
+    finding_ids: list[str] = Field(default_factory=list)
+
+
+class AnalysisResult(Model):
+    """Terminal artifact of the pipeline: verdict + score + the reasons behind them."""
+
+    schema_version: str = SCHEMA_VERSION
+    artifact_ref: str = Field(..., description="EmailArtifact.artifact_id")
+    source_type: SourceType = SourceType.EMAIL
+    created_at: Optional[datetime] = None
+
+    findings: list[Finding] = Field(default_factory=list)
+    score: float = Field(0.0, ge=0.0, le=100.0)
+    verdict: Verdict = Verdict.BENIGN
+    contributions: list[SignalContribution] = Field(default_factory=list)
+    authorship: Optional[AuthorshipResult] = None
+
+    summary: Optional[str] = None
+    iocs: list[IOC] = Field(default_factory=list, description="Residual indicators for the appendix")
+    analyzer_status: dict[str, str] = Field(
+        default_factory=dict, description="analyzer -> 'ok'|'skipped'|'degraded:<reason>'|'error:<x>'"
+    )
+    ml_score: Optional[float] = Field(
+        None, description="Optional data-driven score, reported *alongside* the rules score"
+    )
+
+    def findings_by_category(self, category: Category) -> list[Finding]:
+        cat = category.value if isinstance(category, Category) else category
+        return [f for f in self.findings if f.category == cat]
+
+    def top_contributions(self, n: int = 5) -> list[SignalContribution]:
+        return sorted(self.contributions, key=lambda c: c.contribution, reverse=True)[:n]

@@ -1,0 +1,261 @@
+"""Persistent chat sessions + memory for the assistant (local SQLite).
+
+Mirrors :class:`~backend.verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema / repo-root
+``_resolve``). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
+a screenshot analysed once can be re-referenced in later turns). ``build_memory`` reconstructs the
+prior conversation for the model, prefixed with a note listing the artifacts it may analyze.
+The DB (``data/scop3_sessions.sqlite``) is auto-gitignored.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Optional
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from backend.core.config import ROOT, Config
+from backend.core.logging import get_logger
+from backend.core import settings_store
+from backend.store.schema import SESSIONS_DDL
+
+if TYPE_CHECKING:
+    from backend.assessor.schema import AnalysisResult
+    from backend.intake.schema import EmailArtifact
+
+log = get_logger("llm.sessions")
+_REPO_ROOT = ROOT  # backend/core (data/ lives there)
+
+
+def _resolve(path: str | Path) -> Path:
+    p = Path(path)
+    return p if p.is_absolute() else _REPO_ROOT / p
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class SessionStore:
+    def __init__(self, config: Config):
+        self.config = config
+        self.db_path = _resolve(config.assistant.db_path)
+        self._conn: Optional[sqlite3.Connection] = None
+
+    def connect(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            # check_same_thread=False: an SSE generator is stepped across threadpool workers, so
+            # the connection outlives its creating thread. Access stays sequential (no concurrency).
+            self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            self._ensure_schema(self._conn)
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    @staticmethod
+    def _ensure_schema(conn: sqlite3.Connection) -> None:
+        conn.executescript(SESSIONS_DDL)
+        conn.commit()
+
+    # -- sessions ------------------------------------------------------------
+    def create_session(self, title: Optional[str] = None) -> dict:
+        sid, now = uuid.uuid4().hex[:16], _now()
+        title = title or "New session"
+        conn = self.connect()
+        conn.execute("INSERT INTO sessions(id,title,created,updated) VALUES(?,?,?,?)",
+                     (sid, title, now, now))
+        conn.commit()
+        return {"id": sid, "title": title, "created": now, "updated": now}
+
+    def list_sessions(self) -> list[dict]:
+        rows = self.connect().execute(
+            "SELECT id,title,created,updated FROM sessions ORDER BY updated DESC").fetchall()
+        return [{"id": r[0], "title": r[1], "created": r[2], "updated": r[3]} for r in rows]
+
+    def get_session(self, sid: str) -> Optional[dict]:
+        r = self.connect().execute(
+            "SELECT id,title,created,updated FROM sessions WHERE id=?", (sid,)).fetchone()
+        return {"id": r[0], "title": r[1], "created": r[2], "updated": r[3]} if r else None
+
+    def delete_session(self, sid: str) -> bool:
+        conn = self.connect()
+        conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
+        conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
+        cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
+        conn.commit()
+        return cur.rowcount > 0
+
+    def _touch(self, sid: str) -> None:
+        self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (_now(), sid))
+
+    def rename_session(self, sid: str, title: str) -> bool:
+        title = " ".join((title or "").split())[:80]
+        if not title:
+            return False
+        conn = self.connect()
+        cur = conn.execute("UPDATE sessions SET title=?, updated=? WHERE id=?", (title, _now(), sid))
+        conn.commit()
+        return cur.rowcount > 0
+
+    def _maybe_autotitle(self, conn: sqlite3.Connection, sid: str, role: str, content: Optional[str]) -> None:
+        """Name a still-default session after its first user message."""
+        if role != "user" or not content:
+            return
+        row = conn.execute("SELECT title FROM sessions WHERE id=?", (sid,)).fetchone()
+        if row and (not row[0] or row[0] == "New session"):
+            conn.execute("UPDATE sessions SET title=? WHERE id=?",
+                         (" ".join(content.split())[:48] or "New session", sid))
+
+    # -- messages ------------------------------------------------------------
+    def add_message(self, sid: str, role: str, content: Optional[str] = None,
+                    tool_calls: Optional[list] = None, tool_name: Optional[str] = None) -> None:
+        conn = self.connect()
+        conn.execute(
+            "INSERT INTO messages(session_id,role,content,tool_calls,tool_name,created) VALUES(?,?,?,?,?,?)",
+            (sid, role, content, json.dumps(tool_calls) if tool_calls else None, tool_name, _now()))
+        self._maybe_autotitle(conn, sid, role, content)
+        self._touch(sid)
+        conn.commit()
+
+    def get_messages(self, sid: str) -> list[dict]:
+        rows = self.connect().execute(
+            "SELECT role,content,tool_calls,tool_name,created FROM messages WHERE session_id=? ORDER BY id",
+            (sid,)).fetchall()
+        return [{"role": r[0], "content": r[1], "tool_calls": json.loads(r[2]) if r[2] else None,
+                 "tool_name": r[3], "created": r[4]} for r in rows]
+
+    # -- attachments ---------------------------------------------------------
+    def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
+                       sha256: Optional[str] = None, bytes_ref: Optional[str] = None) -> dict:
+        aid = uuid.uuid4().hex[:16]
+        conn = self.connect()
+        conn.execute(
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created) "
+            "VALUES(?,?,?,?,?,?,?,?)", (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now()))
+        self._touch(sid)
+        conn.commit()
+        return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
+
+    def get_attachments(self, sid: str) -> list[dict]:
+        rows = self.connect().execute(
+            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created FROM attachments "
+            "WHERE session_id=? ORDER BY id", (sid,)).fetchall()
+        return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
+                 "sha256": r[4], "bytes_ref": r[5], "created": r[6]} for r in rows]
+
+    # -- memory --------------------------------------------------------------
+    def build_memory(self, sid: str, max_messages: int = 40) -> list[dict]:
+        """Reconstruct prior turns as LLM messages, prefixed with an attachment note."""
+        out: list[dict] = []
+        for m in self.get_messages(sid)[-max_messages:]:
+            if m["role"] in ("user", "assistant"):
+                out.append({"role": m["role"], "content": m["content"] or ""})
+            elif m["role"] == "tool":
+                out.append({"role": "tool", "content": m["content"] or ""})
+        attachments = self.get_attachments(sid)
+        if attachments:
+            note = ("Attached artifacts you can analyze via analyze_content(kind='artifact', "
+                    "artifact_id=...): " + ", ".join(
+                        f"{a['artifact_id']} ({a['kind']}: {a['filename']})" for a in attachments))
+            out.insert(0, {"role": "system", "content": note})
+        return out
+
+
+# --------------------------------------------------------------------------- #
+# Analysed-artifact cache (was api/app.py _cache). In-memory ring, NOT persisted:
+# ponytail: lost on restart; persist AnalysisResult to SQLite when cases need multi-turn memory.
+# --------------------------------------------------------------------------- #
+CACHE_CAP = 64
+_cache: "OrderedDict[str, tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
+
+
+def remember(artifact: "EmailArtifact", result: "AnalysisResult") -> None:
+    _cache[artifact.artifact_id] = (artifact, result)
+    _cache.move_to_end(artifact.artifact_id)
+    while len(_cache) > CACHE_CAP:
+        _cache.popitem(last=False)
+
+
+def get_artifact(artifact_id: str) -> "Optional[tuple[EmailArtifact, AnalysisResult]]":
+    return _cache.get(artifact_id)
+
+
+def open_session_store() -> SessionStore:
+    store = SessionStore(settings_store.effective())
+    store.connect()
+    return store
+
+
+# --------------------------------------------------------------------------- #
+# Endpoints: session CRUD
+# --------------------------------------------------------------------------- #
+router = APIRouter(tags=["store"])
+
+
+@router.get("/assistant/sessions")
+def assistant_sessions() -> JSONResponse:
+    store = open_session_store()
+    try:
+        return JSONResponse({"sessions": store.list_sessions()})
+    finally:
+        store.close()
+
+
+@router.post("/assistant/sessions")
+def assistant_create_session(title: str = Form(None)) -> JSONResponse:
+    store = open_session_store()
+    try:
+        return JSONResponse(store.create_session(title))
+    finally:
+        store.close()
+
+
+@router.delete("/assistant/session/{session_id}")
+def assistant_delete_session(session_id: str) -> JSONResponse:
+    store = open_session_store()
+    try:
+        return JSONResponse({"deleted": session_id if store.delete_session(session_id) else None})
+    finally:
+        store.close()
+
+
+@router.get("/assistant/session/{session_id}")
+def assistant_get_session(session_id: str) -> JSONResponse:
+    store = open_session_store()
+    try:
+        s = store.get_session(session_id)
+        if not s:
+            raise HTTPException(status_code=404, detail="unknown session")
+        return JSONResponse({"session": s, "messages": store.get_messages(session_id),
+                             "attachments": store.get_attachments(session_id)})
+    finally:
+        store.close()
+
+
+@router.patch("/assistant/session/{session_id}")
+async def assistant_rename_session(session_id: str, request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid JSON body") from exc
+    title = (body or {}).get("title") if isinstance(body, dict) else None
+    if not title or not str(title).strip():
+        raise HTTPException(status_code=400, detail="title required")
+    store = open_session_store()
+    try:
+        if not store.rename_session(session_id, str(title)):
+            raise HTTPException(status_code=404, detail="unknown session")
+        return JSONResponse({"id": session_id, "title": store.get_session(session_id)["title"]})
+    finally:
+        store.close()
+
