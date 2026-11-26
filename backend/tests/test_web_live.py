@@ -32,9 +32,24 @@ def _smishing_artifact():
 # --------------------------------------------------------------------------- #
 # Network-off gate
 # --------------------------------------------------------------------------- #
+def _offline() -> Config:
+    cfg = Config()
+    cfg.assistant.allow_network = False
+    return cfg
+
+
+def test_network_toggle_never_connects_to_the_suspicious_host(monkeypatch):
+    calls = []
+    monkeypatch.setattr(WebLiveAnalyzer, "_rdap_findings", lambda self, d, c: calls.append(("rdap", d)) or [])
+    for probe in ("_crtsh_findings", "_tls_findings", "_fetch_findings"):
+        monkeypatch.setattr(WebLiveAnalyzer, probe, lambda self, *a, p=probe: calls.append((p, a[0])) or [])
+    WebLiveAnalyzer().analyze(ingest_url("https://jeeagency.vn/"), Config())
+    assert calls == [("rdap", "jeeagency.vn"), ("_crtsh_findings", "jeeagency.vn")]
+
+
 def test_skips_with_exactly_one_finding_when_network_off():
     art = _smishing_artifact()
-    cfg = Config()  # allow_network defaults to False
+    cfg = _offline()
     assert cfg.web_live.allow_network is False
 
     findings = WebLiveAnalyzer().analyze(art, cfg)
@@ -50,21 +65,21 @@ def test_skips_with_exactly_one_finding_when_network_off():
 
 def test_skip_mentions_all_gated_capabilities():
     art = _smishing_artifact()
-    f = WebLiveAnalyzer().analyze(art, Config())[0]
+    f = WebLiveAnalyzer().analyze(art, _offline())[0]
     for word in ("DNS", "RDAP", "crt.sh", "TLS", "page"):
         assert word in f.description
 
 
 def test_skips_even_with_no_urls():
     art = ingest_text("Chào bạn, tin này không có link.", SourceType.CHAT)
-    findings = WebLiveAnalyzer().analyze(art, Config())
+    findings = WebLiveAnalyzer().analyze(art, _offline())
     assert [f.id for f in findings] == ["WEB_LIVE_SKIPPED"]
 
 
 def test_analyze_never_raises_and_is_readonly():
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     before = art.model_dump_json()
-    findings = WebLiveAnalyzer().analyze(art, Config())
+    findings = WebLiveAnalyzer().analyze(art, _offline())
     assert findings  # at least the skip finding
     assert art.model_dump_json() == before  # artifact untouched
 

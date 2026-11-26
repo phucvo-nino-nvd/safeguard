@@ -55,6 +55,13 @@ def extract_iocs(artifact: EmailArtifact, store=None) -> list[IOC]:
             iprep = store.lookup_ip(hop.from_ip)["reputation"] if store else None
             add("ip", hop.from_ip, reputation=iprep, source="received")
 
+    for addr in artifact.emails:
+        add("email", addr, defanged=defang(addr))
+        dom = registered_domain(domain_of_email(addr))
+        drep = store.lookup_domain(dom)["reputation"] if store and dom else None
+        if dom and drep != "clean":
+            add("domain", dom, defanged=defang(dom), reputation=drep)
+
     # Phones / attachment hashes (multichannel)
     for phone in artifact.phones:
         add("phone", phone)

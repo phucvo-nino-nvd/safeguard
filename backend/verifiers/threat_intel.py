@@ -12,11 +12,9 @@ unresolvable never lowers risk — it is reported as ``unknown``/``unresolvable`
 
 from __future__ import annotations
 
-import base64
 import csv
 import io
 import json
-import os
 import sqlite3
 import zipfile
 from datetime import datetime, timezone
@@ -241,39 +239,6 @@ class ThreatIntelStore:
                         yield parts[1].lower()
         except Exception:  # noqa: BLE001
             return
-
-    # -- optional keyed live lookups (OFF by default) ------------------------
-    def live_url_reputation(self, url: str) -> Optional[dict]:
-        """Query keyed APIs if enabled + key present. Returns None when nothing ran."""
-        cfg = self.tcfg
-        if cfg.enable_urlhaus and os.environ.get("URLHAUS_AUTH_KEY"):
-            try:
-                r = requests.post("https://urlhaus-api.abuse.ch/v1/url/",
-                                  data={"url": url}, timeout=cfg.sync_timeout,
-                                  headers={"Auth-Key": os.environ.get("URLHAUS_AUTH_KEY"),
-                                           "User-Agent": cfg.user_agent})
-                j = r.json()
-                if j.get("query_status") == "ok":
-                    return _rep("malicious", sources=["urlhaus"],
-                                detail=f"URLhaus: {j.get('threat', 'listed')}")
-            except Exception:  # noqa: BLE001
-                pass
-        if cfg.enable_virustotal and os.environ.get("VIRUSTOTAL_API_KEY"):
-            try:
-                uid = base64.urlsafe_b64encode(url.encode()).decode().strip("=")
-                r = requests.get(f"https://www.virustotal.com/api/v3/urls/{uid}",
-                                 headers={"x-apikey": os.environ.get("VIRUSTOTAL_API_KEY"),
-                                          "User-Agent": cfg.user_agent}, timeout=cfg.sync_timeout)
-                if r.status_code == 200:
-                    stats = r.json()["data"]["attributes"]["last_analysis_stats"]
-                    mal = stats.get("malicious", 0) + stats.get("suspicious", 0)
-                    if mal:
-                        return _rep("malicious", sources=["virustotal"],
-                                    detail=f"VirusTotal: {mal} engines flagged it")
-                    return _rep("clean", sources=["virustotal"])
-            except Exception:  # noqa: BLE001
-                pass
-        return None
 
     def geoip(self, ip: str) -> Optional[dict]:
         """Keyless IP geolocation (ip-api / freeipapi / ipwho.is). None if all fail/offline."""

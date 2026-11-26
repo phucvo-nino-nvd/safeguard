@@ -90,6 +90,14 @@ class EvidenceSummary(Model):
     score: Optional[float] = Field(None, description="That evidence alone, 0-100; None = could not analyse")
 
 
+class Check(Model):
+    target: str
+    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link'")
+    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand'")
+    status: str = Field(..., description="'hit' | 'no_match' | 'not_checked' | 'tool_error'")
+    detail: Optional[str] = None
+
+
 class CaseAssessment(Model):
     session_id: str
     verdict: CaseVerdict
@@ -103,3 +111,4 @@ class CaseAssessment(Model):
     evidence: list[EvidenceSummary] = Field(default_factory=list, description="Per-evidence scores, upload order")
     missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")
+    checks: list[Check] = Field(default_factory=list, description="Each phone/domain seen and what each lookup found")

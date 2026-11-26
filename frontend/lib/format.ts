@@ -1,4 +1,4 @@
-import type { Severity, Verdict } from '@/shared/api/client';
+import type { Check, Severity, Verdict } from '@/shared/api/client';
 
 export const VERDICT: Record<Verdict, { label: string; sev: Severity }> = {
 	high_risk: { label: 'Rủi ro cao', sev: 'critical' },
@@ -29,6 +29,36 @@ export const NOT_CHECKED: Record<string, { long: string; short: string }> = {
 	reverse_image: { long: 'Ảnh sản phẩm chưa được tìm ngược nguồn.', short: 'ảnh sản phẩm' },
 };
 
-export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const ONLINE: Record<string, string> = { safe_browsing: 'Google Safe Browsing', urlhaus: 'URLhaus', virustotal: 'VirusTotal' };
+const STATUS = { hit: 'báo nguy hiểm', no_match: 'không có', not_checked: 'chưa tra', tool_error: 'lỗi' };
+
+export const checkText = (c: Check) => {
+	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[c.status]}${c.detail ? ` (${c.detail})` : ''}`;
+	if (c.check === 'expand')
+		return {
+			hit: `dẫn tới ${c.detail}`,
+			no_match: `dẫn tới ${c.detail} (chỉ hỏi dịch vụ rút gọn, không mở trang)`,
+			not_checked: 'chưa mở link rút gọn (bật 🌐 Mạng)',
+			tool_error: `không mở được link rút gọn${c.detail ? ` (${c.detail})` : ''}`,
+		}[c.status];
+	if (c.check === 'blacklist')
+		return {
+			hit: 'có trong danh sách lừa đảo',
+			no_match: 'không có trong danh sách lừa đảo đã biết',
+			not_checked:
+				c.kind === 'domain' ? 'chưa tra danh sách lừa đảo' : `chưa tra được: chưa có dữ liệu ${c.kind === 'phone' ? 'SĐT' : 'email'} lừa đảo, hỏi trợ lý để tìm trên web`,
+			tool_error: 'lỗi khi tra danh sách lừa đảo',
+		}[c.status];
+	return {
+		hit: `tên miền mới đăng ký${c.detail ? ` ngày ${c.detail}` : ''}`,
+		no_match: `tên miền đăng ký từ ${c.detail}`,
+		not_checked: 'chưa tra tuổi tên miền (bật 🌐 Mạng)',
+		tool_error: 'không lấy được ngày đăng ký tên miền',
+	}[c.status];
+};
+
+export const URLISH = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
+export const isQuestion = (text: string) => !!text && !text.includes('\n') && text.length < 160 && !URLISH.test(text);
+export const errorText =(e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');

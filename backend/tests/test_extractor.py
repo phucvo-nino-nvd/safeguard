@@ -127,12 +127,14 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
     monkeypatch.setattr(ex, "make_client", lambda cfg: _client(reply))
     r1 = api.post("/extract", json={"session_id": sid}).json()
     assert r1["version"] == 1 and r1["facts"]["product"]["value"] == "MacBook Air M1"
+    st = _store(); assert st.get_session(sid)["title"] == "MacBook Air M1"; st.rename_session(sid, "Vụ của tôi"); st.close()
 
     st = _store(); st.add_attachment(sid, "e2", "shot.png", "image", text=EVIDENCE["e2"]); st.close()
     r2 = api.post("/extract", json={"session_id": sid}).json()
     assert r2["version"] == 2 and r2["facts"]["based_on"] == ["e1", "e2"]  # re-reads ALL evidence
     assert [v["version"] for v in api.get(f"/extract/{sid}").json()] == [1, 2]
     assert r2["findings"] == []  # product only: no transaction rule fires
+    st = _store(); assert st.get_session(sid)["title"] == "Vụ của tôi"; st.close()
 
 
 def test_evidence_text_tags_every_screenshot_line_by_side():

@@ -14,6 +14,7 @@ type Reason = {
 	advice: string | null;
 	where: Location[];
 };
+export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error'; detail?: string | null };
 type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null };
 export type Assessment = {
 	verdict: Verdict;
@@ -25,6 +26,7 @@ export type Assessment = {
 	evidence: EvidenceSummary[];
 	missing: string[];
 	not_checked: string[];
+	checks?: Check[];
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };
@@ -90,8 +92,8 @@ export const addEvidence = (caseId: string, form: FormData) =>
 	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
-export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
-	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message }), signal });
+export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {
+	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message, edit_turn: editTurn }), signal });
 	if (!res.ok || !res.body) {
 		const detail = (await res.json().catch(() => null))?.detail;
 		throw new Error(`${res.status} · ${detail || res.statusText}`);

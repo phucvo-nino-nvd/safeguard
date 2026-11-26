@@ -150,3 +150,71 @@ def test_one_sentence_two_signals_are_both_kept(tmp_path):
     cfg, st, sid = _case(tmp_path, facts, texts=(f"[left] {q}",))
     ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
     assert {"TXN_DEPOSIT_BEFORE_INSPECTION", "TXN_PRESSURE"} <= ids  # different kinds: not merged
+
+
+JEE = ("Jee's Portfolio: https://jeeagency.vn/\njee.talent@gmail.com\n0707 011 995\n"
+       "Cảnh báo cho các bạn thực tập vào đây bị bào nhé.\n373 6 1 44")
+
+
+def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
+    cfg, st, sid = _case(tmp_path, texts=(JEE,))
+    cfg.assistant.allow_network = False
+    off = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
+    assert off == {("0707 011 995", "blacklist"): "not_checked", ("jeeagency.vn", "blacklist"): "no_match",
+                   ("jee.talent@gmail.com", "blacklist"): "not_checked",
+                   ("jeeagency.vn", "domain_age"): "not_checked", ("jeeagency.vn", "safe_browsing"): "not_checked",
+                   ("jeeagency.vn", "urlhaus"): "not_checked", ("jeeagency.vn", "virustotal"): "not_checked"}
+
+    cfg.assistant.allow_network = True
+    on = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
+    assert on[("jeeagency.vn", "domain_age")] == "tool_error"
+
+
+def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
+    from intake.main import _url_item, ingest_text
+
+    cfg, st, sid = _case(tmp_path, texts=())
+    cfg.assistant.allow_network = False
+    old = ingest_text(JEE, am.SourceType.CHAT)
+    old.urls.append(_url_item("jee.talent", "ocr"))
+    old.phones.append("373 6 1 44")
+    st.add_attachment(sid, "old1", "old.png", "image", text=JEE, artifact_json=old.model_dump_json())
+    targets = {c.target for c in am.assess_case(st, sid, cfg).checks}
+    assert targets == {"jeeagency.vn", "0707 011 995", "jee.talent@gmail.com"}
+
+
+def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(tmp_path, monkeypatch):
+    from verifiers import live_intel
+
+    calls = []
+    monkeypatch.setattr(live_intel, "expand_shortlink", lambda url, cfg: calls.append(url) or ("no_match", "https://shopee-hoantien.top/x"))
+    monkeypatch.setattr(live_intel, "safe_browsing",
+                        lambda url: ("hit", "social_engineering") if "shopee-hoantien" in url else ("no_match", None))
+    monkeypatch.setattr(live_intel, "urlhaus", lambda url, host: ("not_checked", "thiếu URLHAUS_AUTH_KEY"))
+    monkeypatch.setattr(live_intel, "virustotal", lambda url, dom: ("tool_error", "hết quota miễn phí"))
+    cfg, st, sid = _case(tmp_path, texts=("Nhận hoàn tiền tại https://bit.ly/abc123",))
+    a = am.assess_case(st, sid, cfg)
+    got = {(c.target, c.check): (c.status, c.detail) for c in a.checks}
+    assert calls == ["https://bit.ly/abc123"]
+    assert got[("bit.ly/abc123", "expand")] == ("no_match", "https://shopee-hoantien.top/x")
+    assert got[("shopee-hoantien.top", "safe_browsing")] == ("hit", "social_engineering")
+    assert got[("shopee-hoantien.top", "urlhaus")][0] == "not_checked"
+    assert got[("shopee-hoantien.top", "virustotal")][0] == "tool_error"
+    assert a.verdict == CaseVerdict.HIGH_RISK
+
+
+def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
+    import requests
+
+    from detectors.analyzers.url_analyzer import UrlAnalyzer
+    from verifiers import live_intel
+
+    asked = []
+
+    class R:
+        status_code, headers = 301, {"Location": "https://evil.example/claim?id=victim42"}
+
+    monkeypatch.setattr(UrlAnalyzer, "_host_is_internal", staticmethod(lambda h: False))
+    monkeypatch.setattr(requests, "head", lambda url, **k: asked.append(url) or R())
+    assert live_intel.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
+    assert asked == ["https://bit.ly/x"]

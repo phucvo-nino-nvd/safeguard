@@ -221,7 +221,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         cfg = config.web_live
-        if not cfg.allow_network:
+        if not (cfg.allow_network or config.assistant.allow_network):
             return [self._skip(
                 id="WEB_LIVE_SKIPPED",
                 title="Live web analysis skipped (network off)",
@@ -250,6 +250,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 out.extend(self._rdap_findings(domain, cfg))
             if cfg.enable_crtsh:
                 out.extend(self._crtsh_findings(domain, cfg))
+            if not cfg.allow_network:
+                continue
             if cfg.enable_tls:
                 out.extend(self._tls_findings(host, cfg))
             if cfg.enable_fetch:

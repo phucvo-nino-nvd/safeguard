@@ -57,6 +57,8 @@ _URL_RE = re.compile(
 MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
 _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
+_EMAIL_RE = re.compile(r"(?<![/\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE_START = re.compile(r"\+|0|84|1[89]00")
 
 # OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
@@ -90,7 +92,7 @@ def extract_entities(text: str) -> dict:
     text = (text or "")[:MAX_INGEST_CHARS]  # bound work on huge OCR/paste blobs
     urls: list[str] = []
     seen: set[str] = set()
-    for m in _URL_RE.finditer(text):
+    for m in _URL_RE.finditer(_EMAIL_RE.sub(lambda e: " " * len(e.group()), text)):
         raw = m.group(1).rstrip(".,;:!?)")
         host = raw.split("//", 1)[-1].split("/", 1)[0].lower()
         for cand in (raw, _fix_url(raw, host)):
@@ -98,9 +100,11 @@ def extract_entities(text: str) -> dict:
                 seen.add(cand)
                 urls.append(cand)
     phones = [m.group(0).strip() for m in _PHONE_RE.finditer(text)
-              if 6 <= len(re.sub(r"\D", "", m.group(0))) <= 15]
+              if 6 <= len(re.sub(r"\D", "", m.group(0))) <= 15 and _PHONE_START.match(m.group(0))]
     handles = [f"@{m.group(1)}" for m in _HANDLE_RE.finditer(text)]
-    return {"urls": urls, "phones": list(dict.fromkeys(phones)), "handles": list(dict.fromkeys(handles))}
+    emails = [m.group(0) for m in _EMAIL_RE.finditer(text)]
+    return {"urls": urls, "phones": list(dict.fromkeys(phones)), "handles": list(dict.fromkeys(handles)),
+            "emails": list(dict.fromkeys(emails))}
 
 
 def _url_item(url: str, source: str) -> UrlItem:
@@ -133,6 +137,7 @@ def _artifact_from_text(
         urls=[_url_item(u, "ocr") for u in ent["urls"]],
         phones=ent["phones"],
         handles=ent["handles"],
+        emails=ent["emails"],
         image_sha256=image_sha256,
         ocr_engine=ocr_engine,
         ocr_confidence=ocr_confidence,
@@ -212,6 +217,16 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
             added += 1
     if added:
         artifact.parse_warnings.append(f"{added} URL(s) recovered from QR code(s)")
+
+
+def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:
+    if artifact.source_format in ("image", "text") and artifact.body_text:
+        ent = extract_entities(artifact.body_text)
+        artifact.urls = [u for u in artifact.urls if u.source != "ocr"] + [_url_item(u, "ocr") for u in ent["urls"]]
+        artifact.phones = ent["phones"]
+        artifact.emails = ent["emails"]
+        _merge_sender(artifact, artifact.sender_hint)
+    return artifact
 
 
 def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
@@ -377,7 +392,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(status_code=413, detail=f"file exceeds {MAX_UPLOAD} bytes")
     try:
-        artifact, result = analyze_bytes(raw, settings_store.CONFIG, source_path=file.filename)
+        artifact, result = analyze_bytes(raw, settings_store.effective(), source_path=file.filename)
     except Exception as exc:  # noqa: BLE001
         log.exception("analysis failed")
         raise HTTPException(status_code=422, detail=f"could not analyze: {exc}") from exc
@@ -391,7 +406,7 @@ async def scan_url(url: str = Form(...)) -> JSONResponse:
         raise HTTPException(status_code=400, detail="empty url")
     try:
         artifact = ingest_url(url)
-        result = analyze_artifact(artifact, settings_store.CONFIG)
+        result = analyze_artifact(artifact, settings_store.effective())
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"could not analyze url: {exc}") from exc
     return _respond(artifact, result)
@@ -405,12 +420,12 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
     if len(raw) > MAX_UPLOAD:
         raise HTTPException(status_code=413, detail=f"file exceeds {MAX_UPLOAD} bytes")
     try:
-        artifact = ingest_image(raw, SourceType.CHAT, settings_store.CONFIG)
+        artifact = ingest_image(raw, SourceType.CHAT, settings_store.effective())
     except RuntimeError as exc:  # no OCR engine installed — actionable, not a 500
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"could not OCR image: {exc}") from exc
-    return _respond(artifact, analyze_artifact(artifact, settings_store.CONFIG))
+    return _respond(artifact, analyze_artifact(artifact, settings_store.effective()))
 
 
 @router.post("/cases/{session_id}/evidence")

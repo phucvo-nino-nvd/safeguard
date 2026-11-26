@@ -9,13 +9,24 @@ as clean. Optional keyed APIs and geo-IP enrich but are never required.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import domain_of_email, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
+from verifiers import live_intel
 from verifiers.threat_intel import ThreatIntelStore
+
+_LIVE = {
+    "safe_browsing": lambda d: (Severity.CRITICAL, "Google Safe Browsing báo link này nguy hiểm"),
+    "urlhaus": lambda d: (Severity.HIGH, "URLhaus ghi nhận link/host này phát tán mã độc"),
+    "virustotal": lambda d: (Severity.HIGH if int(d.split("/")[0]) >= 3 else Severity.MEDIUM,
+                             "VirusTotal có engine đánh dấu link này độc hại"),
+}
 
 
 class ThreatIntelAnalyzer(BaseAnalyzer):
@@ -81,19 +92,58 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         out: list[Finding] = []
         for u in artifact.urls:
             rep = store.lookup_url(u.href)
-            live = None
-            if config.threat_intel.enable_urlhaus or config.threat_intel.enable_virustotal:
-                live = store.live_url_reputation(u.href)
-            best = live if (live and live["reputation"] == "malicious") else rep
-            if best["reputation"] == "malicious" and rep["reputation"] != "malicious":
-                # url-specific (not just domain) hit or live hit
+            dom = store.lookup_domain(u.host)
+            if rep["reputation"] == "malicious" and dom["reputation"] != "malicious":
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_URL", severity=Severity.HIGH,
                     title="URL flagged by threat intelligence",
-                    description=f"The link is flagged malicious ({best.get('detail','listed')}).",
-                    evidence={"href": defang(u.href), "sources": best["sources"]},
+                    description=f"The link is flagged malicious ({rep.get('detail') or 'listed'}).",
+                    evidence={"href": defang(u.href), "sources": rep["sources"]},
                     confidence=0.85, tags=["intel", "reputation", "url"],
                     attack_technique="T1566.002", defense_ref="D3-URLA",
+                ))
+        return out + self._live(artifact, config)
+
+    def _live(self, artifact, config) -> list[Finding]:
+        hrefs = list(dict.fromkeys(u.href for u in artifact.urls if u.host))
+        if not hrefs:
+            return []
+
+        def run(task):
+            href, src = task
+            host = (urlsplit(href).hostname or "").lower()
+            if not config.assistant.allow_network:
+                return "not_checked", "tắt mạng"
+            if src == "safe_browsing":
+                return live_intel.safe_browsing(href)
+            if src == "urlhaus":
+                return live_intel.urlhaus(href, host)
+            return live_intel.virustotal(href, registered_domain(host) or host)
+
+        tasks = [(h, s) for h in hrefs for s in _LIVE]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = dict(zip(tasks, pool.map(run, tasks)))
+        out: list[Finding] = []
+        for href in hrefs:
+            host = (urlsplit(href).hostname or "").lower()
+            checks = {s: list(results[(href, s)]) for s in _LIVE}
+            out.append(self.finding(
+                id="INTEL_LIVE", severity=Severity.INFO,
+                title=f"Online reputation for {defang(href)}",
+                description="Google Safe Browsing, URLhaus and VirusTotal lookups (the site itself is never visited).",
+                evidence={"href": defang(href), "domain": registered_domain(host) or host, "checks": checks},
+                confidence=1.0, tags=["intel", "online"], defense_ref="D3-URLA",
+            ))
+            for src, (status, detail) in checks.items():
+                if status != "hit":
+                    continue
+                severity, title = _LIVE[src](detail)
+                out.append(self.finding(
+                    id=f"INTEL_{src.upper()}", severity=severity, title=title,
+                    description=f"{title}: {detail}.",
+                    evidence={"href": defang(href), "host": host, "detail": detail},
+                    confidence=0.95, recommendation="Không mở link này, không nhập thông tin hay chuyển tiền.",
+                    tags=["intel", "online", src], attack_technique="T1566.002", defense_ref="D3-URLA",
                 ))
         return out
 

@@ -34,7 +34,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from core.config import Config
 from core.logging import get_logger
 from assessor.report import CSP, render_report
-from assessor.schema import (AnalysisResult, CaseAssessment, CaseVerdict, EvidenceSummary, Location, Reason,
+from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, Location, Reason,
                              SignalContribution, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
@@ -194,7 +194,7 @@ def feature_vector(findings: list[Finding], config: Config) -> dict[str, float]:
 # --------------------------------------------------------------------------- #
 def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
     """Run every enabled analyzer over an artifact and fold the findings into a verdict."""
-    config = config or settings_store.CONFIG
+    config = config or settings_store.effective()
     findings, status, authorship = detect(artifact, config)
 
     ml_score = None
@@ -274,14 +274,15 @@ def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
     """Per-evidence analysis: cached upload-time result, else re-run on the stored structured artifact
     (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
-    from intake.main import ingest_text  # local: intake.main imports this module
+    from intake.main import ingest_text, refresh_entities  # local: intake.main imports this module
 
     hit = get_artifact(att["artifact_id"])
-    if hit is not None:
+    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
+    if hit is not None and not (live_skipped and config.assistant.allow_network):
         return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     if raw:
-        artifact = EmailArtifact.model_validate_json(raw)
+        artifact = refresh_entities(EmailArtifact.model_validate_json(raw))
     elif att.get("text"):
         artifact = ingest_text(att["text"], SourceType.CHAT)
     else:
@@ -321,6 +322,49 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
     return [Reason(finding_id=f.id, severity=f.severity, title=f.title, explanation=f.description,
                    advice=f.recommendation, where=_unique(where.get(f.id, [])))
             for f in shown]
+
+
+_RANK = {"hit": 3, "no_match": 2, "tool_error": 1, "not_checked": 0}
+_AGE = {"WEB_DOMAIN_YOUNG": "hit", "WEB_DOMAIN_AGE": "no_match",
+        "WEB_RDAP_NODATA": "tool_error", "WEB_RDAP_NODATE": "tool_error"}
+
+
+def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[Check]:
+    out: dict[tuple[str, str], Check] = {}
+
+    def put(c: Check) -> None:
+        k = (c.target.lower(), c.check)
+        if k not in out or _RANK[c.status] > _RANK[out[k].status]:
+            out[k] = c
+
+    for _, res in per_evidence:
+        if res is None:
+            continue
+        skipped = res.analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
+        for i in res.iocs:
+            if i.type in ("phone", "email"):
+                put(Check(target=i.value, kind=i.type, check="blacklist", status="not_checked"))
+            elif i.type == "domain":
+                status = ("tool_error" if i.reputation is None
+                          else "no_match" if i.reputation in ("unknown", "clean") else "hit")
+                put(Check(target=i.value, kind="domain", check="blacklist", status=status))
+                if skipped:
+                    put(Check(target=i.value, kind="domain", check="domain_age", status="not_checked"))
+        for f in res.findings:
+            ev = f.evidence or {}
+            if f.id in _AGE:
+                put(Check(target=ev["domain"], kind="domain", check="domain_age", status=_AGE[f.id],
+                          detail=(ev.get("registered") or "")[:10] or None))
+            elif f.id == "INTEL_LIVE":
+                for src, (status, detail) in ev["checks"].items():
+                    put(Check(target=ev["domain"], kind="domain", check=src, status=status, detail=detail))
+            elif f.id in ("URL_EXPANDED", "URL_EXPAND_FAILED"):
+                put(Check(target=ev["link"], kind="link", check="expand", status=ev.get("status", "no_match"),
+                          detail=ev.get("landing") or ev.get("error")))
+            elif f.id == "WEB_FETCH_FAILED" and ev.get("probe") == "RDAP":
+                put(Check(target=ev["target"], kind="domain", check="domain_age", status="tool_error",
+                          detail=ev.get("error")))
+    return list(out.values())
 
 
 def _norm(s: str) -> str:
@@ -407,7 +451,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
                                   score=res.score if res else None) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
-        missing=missing, not_checked=list(NOT_CHECKED),
+        missing=missing, not_checked=list(NOT_CHECKED), checks=_checks(per_evidence),
     )
 
 

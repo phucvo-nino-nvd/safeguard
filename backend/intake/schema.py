@@ -192,6 +192,7 @@ class EmailArtifact(Model):
 
     # --- multichannel (OCR / chat / social); empty for plain email ---
     phones: list[str] = Field(default_factory=list, description="Phone numbers / short-codes extracted")
+    emails: list[str] = Field(default_factory=list, description="Email addresses written in the text")
     handles: list[str] = Field(default_factory=list, description="@handles / usernames extracted")
     image_sha256: Optional[str] = Field(None, description="SHA-256 of the source screenshot, if any")
     ocr_engine: Optional[str] = Field(None, description="OCR engine used, e.g. 'datalab'")

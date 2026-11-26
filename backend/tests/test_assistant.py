@@ -110,7 +110,7 @@ def test_no_tools_path_streams(tmp):
 
 # -- permissions -------------------------------------------------------------
 def test_permission_denied_then_enabled(tmp):
-    cfg = _cfg(tmp, allowed_tools=["analyze_content", "web_search"])
+    cfg = _cfg(tmp, allowed_tools=["analyze_content", "web_search"], allow_web_search=False)
     assert not _permitted(REGISTRY["web_search"], cfg)
     assert "web_search" not in [t["name"] for t in enabled_tools(cfg)]
     assert "denied" in call_tool("web_search", {"query": "x"}, cfg)["error"]
@@ -500,3 +500,15 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
     finally:
         a.db_path, a.settings_path = orig
         S.reload()
+
+
+def test_truncate_turn_drops_that_question_and_everything_after(tmp):
+    store = SessionStore(_cfg(tmp))
+    sid = store.create_session()["id"]
+    for role, text in [("user", "q1"), ("assistant", "a1"), ("user", "q2"), ("tool", "{}"), ("assistant", "a2 sai")]:
+        store.add_message(sid, role, text)
+    store.truncate_turn(sid, 1)
+    assert [m["content"] for m in store.get_messages(sid)] == ["q1", "a1"]
+    store.truncate_turn(sid, 5)
+    assert len(store.get_messages(sid)) == 2
+    store.close()

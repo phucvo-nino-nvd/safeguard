@@ -64,6 +64,8 @@ class SessionStore:
         for col in ("text", "artifact"):  # DBs created before these columns existed
             if col not in have:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
+        if "titled" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
+            conn.execute("ALTER TABLE sessions ADD COLUMN titled INTEGER NOT NULL DEFAULT 0")
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
@@ -117,9 +119,16 @@ class SessionStore:
         if not title:
             return False
         conn = self.connect()
-        cur = conn.execute("UPDATE sessions SET title=?, updated=? WHERE id=?", (title, _now(), sid))
+        cur = conn.execute("UPDATE sessions SET title=?, titled=1, updated=? WHERE id=?", (title, _now(), sid))
         conn.commit()
         return cur.rowcount > 0
+
+    def auto_title(self, sid: str, title: str) -> None:
+        title = " ".join((title or "").split())[:80]
+        if title:
+            conn = self.connect()
+            conn.execute("UPDATE sessions SET title=? WHERE id=? AND titled=0", (title, sid))
+            conn.commit()
 
     def _maybe_autotitle(self, conn: sqlite3.Connection, sid: str, role: str, content: Optional[str]) -> None:
         """Name a still-default session after its first user message."""
@@ -140,6 +149,14 @@ class SessionStore:
         self._maybe_autotitle(conn, sid, role, content)
         self._touch(sid)
         conn.commit()
+
+    def truncate_turn(self, sid: str, turn: int) -> None:
+        conn = self.connect()
+        row = conn.execute("SELECT id FROM messages WHERE session_id=? AND role='user' ORDER BY id LIMIT 1 OFFSET ?",
+                           (sid, turn)).fetchone()
+        if row:
+            conn.execute("DELETE FROM messages WHERE session_id=? AND id>=?", (sid, row[0]))
+            conn.commit()
 
     def get_messages(self, sid: str) -> list[dict]:
         rows = self.connect().execute(

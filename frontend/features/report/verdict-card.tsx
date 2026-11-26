@@ -1,4 +1,4 @@
-import { MISSING, NOT_CHECKED, VERDICT, cx } from '@/lib/format';
+import { MISSING, NOT_CHECKED, VERDICT, checkText, cx } from '@/lib/format';
 import { evidenceImageUrl, staticReportUrl, type Assessment, type Attachment } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
@@ -22,6 +22,8 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 	const unboxed = a.reasons.filter((r) => !r.where.length || r.where.some((w) => !w.quote || !boxed.has(`${w.evidence_id}|${r.finding_id}|${w.quote}`)));
 	const gaps = a.missing.map((m) => MISSING[m] || m);
 	if (a.facts_stale) gaps.push('Có bằng chứng mới chưa được trích xuất lại.');
+	const checks = a.checks ?? [];
+	const targets = [...new Set(checks.map((c) => c.target))];
 	const filled = Math.round((Math.min(100, Math.max(0, a.score)) / 100) * CELLS);
 	const shots = attachments.flatMap((att) => {
 		const own = marks[att.artifact_id] ?? [];
@@ -45,6 +47,24 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 				</ul>
 			) : (
 				<p>Không thiếu dữ kiện chính.</p>
+			)}
+			{targets.length > 0 && (
+				<>
+					<div className={s.lbl}>Đã tra cứu</div>
+					<ul>
+						{targets.map((t) => {
+							const cs = checks.filter((c) => c.target === t);
+							return (
+								<li key={t} className={cs.some((c) => c.status === 'hit') ? 's-high' : undefined}>
+									<span>
+										{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link rút gọn' }[cs[0].kind]} <b className={s.tgt}>{t}</b>: {cs.map(checkText).join(' · ')}
+									</span>
+								</li>
+							);
+						})}
+					</ul>
+					<span className={s.hint}>Không có trong danh sách chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
+				</>
 			)}
 			{a.not_checked.length > 0 && (
 				<>

@@ -151,9 +151,6 @@ class ThreatIntelConfig(BaseModel):
         "openphish", "phishing_database", "phishunt", "phishstats", "tranco",
     ])
     sync_timeout: float = 30.0
-    # Keyed APIs — OFF by default, graceful degradation when key absent.
-    enable_urlhaus: bool = False
-    enable_virustotal: bool = False
     # Keyless IP geolocation providers (tried in order).
     geoip_providers: list[str] = Field(default_factory=lambda: [
         "ip-api.com", "freeipapi.com", "ipwho.is",
@@ -180,12 +177,12 @@ class AssistantConfig(BaseModel):
     memory_enabled: bool = True
     # --- permissions (network-touching tools also require allow_network) ---
     allow_network: bool = True              # master egress gate for the assistant's tools
-    allow_web_search: bool = False
+    allow_web_search: bool = True
     allow_web_fetch: bool = False
     allow_vision: bool = False
     allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
     allowed_tools: list[str] = Field(default_factory=lambda: [
-        "analyze_content", "lookup_reputation", "check_brand", "geoip", "generate_typosquats",
+        "analyze_content", "lookup_reputation", "check_brand", "geoip", "generate_typosquats", "web_search",
     ])
     # --- web search (keyless) ---
     searxng_url: str = ""                    # '' -> DuckDuckGo HTML

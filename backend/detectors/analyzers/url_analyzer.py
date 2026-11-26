@@ -88,7 +88,7 @@ class UrlAnalyzer(BaseAnalyzer):
     category = Category.URL
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
-        findings: list[Finding] = []
+        findings: list[Finding] = self._expand_shortlinks(artifact, config)
         brands = [b.lower() for b in config.brands]
 
         for url in self._dedupe(artifact.urls):
@@ -97,6 +97,42 @@ class UrlAnalyzer(BaseAnalyzer):
         # Redirect resolution is a per-run capability, gated on explicit opt-in.
         findings.extend(self._resolve_redirects(artifact, config))
         return findings
+
+    def _expand_shortlinks(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
+        from verifiers.live_intel import expand_shortlink
+
+        shorteners = {s.lower() for s in config.url.shorteners}
+        out: list[Finding] = []
+        for url in self._dedupe(list(artifact.urls)):
+            reg = registered_domain((url.host or "").lower())
+            if url.source == "expanded" or reg not in shorteners:
+                continue
+            link = url.href.split("://", 1)[-1]
+            if not config.assistant.allow_network:
+                status, landing = "not_checked", None
+            else:
+                status, landing = expand_shortlink(url.href, config)
+            if status == "no_match":
+                if landing not in {u.href for u in artifact.urls}:
+                    parts = urlsplit(landing)
+                    artifact.urls.append(UrlItem(href=landing, source="expanded",
+                                                 host=(parts.hostname or "").lower(), scheme=parts.scheme))
+                out.append(self.finding(
+                    id="URL_EXPANDED", severity=Severity.INFO,
+                    title=f"Short link {link} leads to {urlsplit(landing).hostname}",
+                    description="Only the shortener was asked; the destination was not visited.",
+                    evidence={"link": link, "landing": landing, "host": reg}, confidence=1.0,
+                    tags=["url", "shortener", "expanded"],
+                ))
+            else:
+                out.append(self.finding(
+                    id="URL_EXPAND_FAILED", severity=Severity.INFO,
+                    title=f"Could not expand short link {link}",
+                    description=landing or "Network off.",
+                    evidence={"link": link, "status": status, "error": landing}, confidence=1.0,
+                    tags=["url", "shortener", "degraded"],
+                ))
+        return out
 
     # ------------------------------------------------------------------ #
     # Dedup

@@ -99,8 +99,6 @@ threat_intel:               # offline-first: local SQLite always; keyed APIs opt
   db_path: data/scop3_intel.sqlite
   snapshot_path: data/feeds_snapshot.jsonl
   feeds: [openphish, phishing_database, phishunt, phishstats, tranco]
-  enable_urlhaus: false     # abuse.ch Auth-Key (free) required since 2025-06-30
-  enable_virustotal: false
   geoip_providers: [ip-api.com, freeipapi.com, ipwho.is]
 
 assistant:
@@ -113,11 +111,11 @@ assistant:
   max_iterations: 6
   memory_enabled: true
   allow_network: true       # master egress gate for the assistant's tools
-  allow_web_search: false
+  allow_web_search: true
   allow_web_fetch: false
   allow_vision: false
   allow_cloud_ocr: true     # upload screenshots to Datalab (also needs allow_network + DATALAB_API_KEY)
-  allowed_tools: [analyze_content, lookup_reputation, check_brand, geoip, generate_typosquats]
+  allowed_tools: [analyze_content, lookup_reputation, check_brand, geoip, generate_typosquats, web_search]
   searxng_url: ""           # '' -> DuckDuckGo HTML; else a SearXNG JSON endpoint
   web_search_provider: duckduckgo
   # Secrets (e.g. OpenAI key) are read ONLY from environment variables, never here.

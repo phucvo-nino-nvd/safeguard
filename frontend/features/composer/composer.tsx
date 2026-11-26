@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
-import { cx, errorText } from '@/lib/format';
+import { cx, errorText, isQuestion } from '@/lib/format';
 import { saveSettings } from '@/shared/api/client';
 import s from './composer.module.css';
 
@@ -23,6 +23,16 @@ type Props = {
 	placeholder?: string;
 	autoFocus?: boolean;
 };
+
+function Thumb({ file }: { file: File }) {
+	const [url, setUrl] = useState<string>();
+	useEffect(() => {
+		const u = URL.createObjectURL(file);
+		setUrl(u);
+		return () => URL.revokeObjectURL(u);
+	}, [file]);
+	return url ? <img src={url} alt={file.name} /> : null;
+}
 
 export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi bất cứ điều gì…', autoFocus }: Props) {
 	const { status, reloadStatus } = useShell();
@@ -55,6 +65,8 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 		e?.preventDefault();
 		if (busy) return onStop?.();
 		if (empty) return;
+		if (status && !status.available && isQuestion(text.trim()))
+			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
 		onSend(text.trim(), files);
 		setText('');
 		setFiles([]);
@@ -87,8 +99,8 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 				{files.length > 0 && (
 					<div className={s.pending}>
 						{files.map((f, i) => (
-							<span key={`${f.name}-${i}`}>
-								{f.name}
+							<span key={`${f.name}-${i}`} className={f.type.startsWith('image/') ? s.thumb : undefined} title={f.name}>
+								{f.type.startsWith('image/') ? <Thumb file={f} /> : f.name}
 								<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
 									<Icon name="x" />
 								</button>
@@ -104,6 +116,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 					placeholder={placeholder}
 					aria-label="Tin nhắn"
 					onChange={(e) => setText(e.target.value)}
+					onPaste={(e) => add(e.clipboardData.files)}
 					onKeyDown={(e) => {
 						if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
 							e.preventDefault();

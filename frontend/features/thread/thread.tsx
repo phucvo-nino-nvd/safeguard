@@ -8,7 +8,7 @@ import { buildGraph, inputKind, type InputKind, type Run } from '@/features/pipe
 import { Pipeline } from '@/features/pipeline/pipeline';
 import { VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
-import { VERDICT, cx, errorText } from '@/lib/format';
+import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, deleteEvidence, extract, getCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type ChatEvent,
@@ -17,7 +17,6 @@ import { takeHandoff } from './handoff';
 import { Markdown } from './markdown';
 import s from './thread.module.css';
 
-const URLISH = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
 const STAGE: Record<string, string> = {
 	extracting: 'Đang trích dữ kiện từ bằng chứng mới…',
@@ -26,11 +25,12 @@ const STAGE: Record<string, string> = {
 };
 const KIND_ICON: Record<InputKind, IconName> = { image: 'image', url: 'link', text: 'chat-text', eml: 'envelope' };
 const EXTRACTED = 'giá, cọc, cách trả, người bán';
+const OFFLINE = 'Bật kết nối mạng để gửi lại';
 
 type Evidence = { name: string; kind: InputKind; id?: string };
-type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[] };
+type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
 type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; seconds: number | null; shown: boolean; restored: boolean };
-type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; status?: string; tools: string[]; error?: string; stopped?: boolean; done: boolean };
+type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; turn?: number; status?: string; tools: string[]; error?: string; stopped?: boolean; done: boolean };
 type Item = MeItem | CheckItem | BotItem;
 type Upload = { label: Evidence; form: FormData };
 
@@ -80,6 +80,9 @@ export function Thread({ caseId }: { caseId: string }) {
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [failed, setFailed] = useState('');
 	const [busy, setBusy] = useState(false);
+	const [speaking, setSpeaking] = useState<number | null>(null);
+	const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
 	const waiters = useRef(new Map<number, () => void>());
@@ -119,9 +122,14 @@ export function Thread({ caseId }: { caseId: string }) {
 				list.push({ kind: 'me', id: newId(), evidence: detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id })) });
 				if (a) list.push({ kind: 'check', id: newId(), run: restoredRun(detail.attachments, a), running: false, seconds: loadSecs(caseId), shown: true, restored: true });
 			}
+			let turn = 0;
+			let asked = '';
 			for (const m of detail.messages)
-				if (m.role === 'user') list.push({ kind: 'me', id: newId(), text: m.content, evidence: [] });
-				else if (m.role === 'assistant') list.push({ kind: 'bot', id: newId(), text: m.content, tools: [], done: true });
+				if (m.role === 'user') {
+					asked = m.content;
+					list.push({ kind: 'me', id: newId(), text: m.content, evidence: [], turn: turn++ });
+				} else if (m.role === 'assistant' && m.content) list.push({ kind: 'bot', id: newId(), text: m.content, ask: asked, turn: turn - 1, tools: [], done: true });
+			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
 			const handoff = takeHandoff(caseId);
@@ -207,12 +215,16 @@ export function Thread({ caseId }: { caseId: string }) {
 		await settled;
 	}
 
-	async function chat(message: string) {
+	async function chat(message: string, edit?: number) {
 		const bid = newId();
-		add({ kind: 'bot', id: bid, text: '', ask: message, status: STAGE.thinking, tools: [], done: false });
+		const turn = edit ?? turns.current;
+		turns.current = turn + 1;
+		add({ kind: 'bot', id: bid, text: '', ask: message, turn, status: STAGE.thinking, tools: [], done: false });
 		const ctl = new AbortController();
 		abort.current = ctl;
+		let heard = false;
 		const handle = (ev: ChatEvent) => {
+			heard = true;
 			if (ev.type === 'case') return applyCase(ev.assessment);
 			if (ev.type === 'status') {
 				const text = ev.stage === 'tool' ? `Đang dùng công cụ ${ev.name ?? ''}…` : ev.stage === 'extract_failed' ? `Trích dữ kiện thất bại: ${ev.detail ?? ''}` : STAGE[ev.stage];
@@ -225,8 +237,9 @@ export function Thread({ caseId }: { caseId: string }) {
 			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
 		};
 		try {
-			await streamChat(caseId, message, handle, ctl.signal);
+			await streamChat(caseId, message, handle, ctl.signal, edit);
 		} catch (e) {
+			if (!heard && !ctl.signal.aborted) turns.current = turn;
 			patchBot(bid, () => (ctl.signal.aborted ? { stopped: true } : { error: errorText(e) }));
 		} finally {
 			abort.current = null;
@@ -247,7 +260,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			message = '';
 		}
 		follow.current = true;
-		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label) });
+		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
 		setBusy(true);
 		try {
 			if (uploads.length) await check(uploads);
@@ -258,12 +271,25 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 	}
 
-	async function ask(message: string) {
+	async function resend(turn: number, text: string) {
+		if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+		setSpeaking(null);
+		setEditing(null);
+		follow.current = true;
+		setItems((list) =>
+			(list ?? []).flatMap((x): Item[] => {
+				if (x.kind === 'bot' && x.turn != null && x.turn >= turn) return [];
+				if (x.kind !== 'me' || x.turn == null || x.turn < turn) return [x];
+				if (x.turn === turn) return [{ ...x, text }];
+				return x.evidence.length ? [{ ...x, text: undefined, turn: undefined }] : [];
+			}),
+		);
 		setBusy(true);
 		try {
-			await chat(message);
+			await chat(text, turn);
 		} finally {
 			setBusy(false);
+			reloadCases();
 		}
 	}
 
@@ -294,6 +320,18 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 	}
 
+	useEffect(() => () => void (typeof speechSynthesis !== 'undefined' && speechSynthesis.cancel()), []);
+
+	function speak(id: number, text: string) {
+		speechSynthesis.cancel();
+		if (speaking === id) return setSpeaking(null);
+		const u = new SpeechSynthesisUtterance(text.replace(/[*#`|>]/g, ''));
+		u.lang = 'vi-VN';
+		u.onend = u.onerror = () => setSpeaking((v) => (v === id ? null : v));
+		setSpeaking(id);
+		speechSynthesis.speak(u);
+	}
+
 	async function copy(text: string) {
 		try {
 			await navigator.clipboard.writeText(text);
@@ -322,6 +360,9 @@ export function Thread({ caseId }: { caseId: string }) {
 	const verdict = items?.findLast((it): it is CheckItem => it.kind === 'check' && it.shown && !!it.run.a)?.run.a;
 	const v = verdict ? VERDICT[verdict.verdict] : undefined;
 
+	const lastBot = items?.findLast((x) => x.kind === 'bot')?.id;
+	const offline = !status?.available;
+
 	return (
 		<>
 			<Header pill={v && <span className={`pill s-${v.sev}`}>{v.label}</span>} exportHref={verdict ? staticReportUrl(caseId) : undefined} />
@@ -330,7 +371,7 @@ export function Thread({ caseId }: { caseId: string }) {
 					{items?.map((it) => {
 						if (it.kind === 'me')
 							return (
-								<div key={it.id} className={s.me}>
+								<div key={it.id} className={cx(s.me, editing?.id === it.id && s.wide)}>
 									{it.evidence.map((ev, i) => (
 										<div key={ev.id ?? i} className={s.att}>
 											<span className={cx(s.attIc, ev.kind === 'image' && s.image)}>
@@ -344,7 +385,50 @@ export function Thread({ caseId }: { caseId: string }) {
 											)}
 										</div>
 									))}
-									{it.text && <p>{it.text}</p>}
+									{editing?.id === it.id ? (
+										<form
+											className={s.edit}
+											onSubmit={(e) => {
+												e.preventDefault();
+												if (editing.text.trim()) void resend(it.turn!, editing.text.trim());
+											}}
+										>
+											<textarea
+												autoFocus
+												aria-label="Sửa tin nhắn"
+												value={editing.text}
+												rows={Math.min(8, editing.text.split('\n').length + 1)}
+												onChange={(e) => setEditing({ id: it.id, text: e.target.value })}
+												onKeyDown={(e) => {
+													if (e.key === 'Escape') setEditing(null);
+													if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+														e.preventDefault();
+														e.currentTarget.form?.requestSubmit();
+													}
+												}}
+											/>
+											<div>
+												<button className="btn" type="button" onClick={() => setEditing(null)}>
+													Huỷ
+												</button>
+												<button className="btn primary" type="submit" disabled={!editing.text.trim()}>
+													Gửi
+												</button>
+											</div>
+										</form>
+									) : (
+										it.text && <p>{it.text}</p>
+									)}
+									{it.text && it.turn != null && editing?.id !== it.id && (
+										<div className={cx(s.acts, s.meActs)}>
+											<button type="button" aria-label="Sao chép" title="Sao chép" onClick={() => copy(it.text!)}>
+												<Icon name="copy" />
+											</button>
+											<button type="button" aria-label="Sửa" title={offline ? OFFLINE : 'Sửa'} disabled={busy || offline} onClick={() => setEditing({ id: it.id, text: it.text! })}>
+												<Icon name="pencil-simple" />
+											</button>
+										</div>
+									)}
 								</div>
 							);
 						if (it.kind === 'check')
@@ -391,7 +475,7 @@ export function Thread({ caseId }: { caseId: string }) {
 										<b>Trợ lý gặp lỗi</b>
 										<span>{it.error}</span>
 										{it.ask && (
-											<button className="btn" type="button" disabled={busy} onClick={() => ask(it.ask!)}>
+											<button className="btn" type="button" disabled={busy} onClick={() => resend(it.turn!, it.ask!)}>
 												Thử lại
 											</button>
 										)}
@@ -402,6 +486,16 @@ export function Thread({ caseId }: { caseId: string }) {
 										<button type="button" aria-label="Sao chép" title="Sao chép" onClick={() => copy(it.text)}>
 											<Icon name="copy" />
 										</button>
+										{typeof speechSynthesis !== 'undefined' && (
+											<button type="button" aria-label={speaking === it.id ? 'Dừng đọc' : 'Đọc to'} title={speaking === it.id ? 'Dừng đọc' : 'Đọc to'} aria-pressed={speaking === it.id} onClick={() => speak(it.id, it.text)}>
+												<Icon name={speaking === it.id ? 'stop-fill' : 'speaker-high'} />
+											</button>
+										)}
+										{it.ask && it.turn != null && it.id === lastBot && (
+											<button type="button" aria-label="Hỏi lại" title={offline ? OFFLINE : 'Hỏi lại'} disabled={busy || offline} onClick={() => resend(it.turn!, it.ask!)}>
+												<Icon name="arrows-clockwise" />
+											</button>
+										)}
 									</div>
 								)}
 							</div>
