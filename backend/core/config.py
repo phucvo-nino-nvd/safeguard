@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 from dotenv import load_dotenv
@@ -110,13 +110,9 @@ class LlmJudgeConfig(BaseModel):
 class OcrConfig(BaseModel):
     """OCR ingest for chat / social / web screenshots. Engines are optional (heavy)."""
 
-    engine_order: list[str] = Field(default_factory=lambda: ["datalab", "easyocr", "paddleocr", "tesseract"])
-    languages: list[str] = Field(default_factory=lambda: ["vi", "en"])
     preprocess: bool = True          # OpenCV/Pillow: upscale, denoise, contrast, deskew
-    min_confidence: float = 0.3      # drop OCR tokens below this per-token confidence
     enable_qr: bool = True           # decode QR codes in the image (quishing)
     decode_qr_lib: str = "opencv"    # 'opencv' (no extra dep) | 'pyzbar' (needs zbar system lib)
-    tesseract_cmd: Optional[str] = None  # explicit path to tesseract.exe (Windows); else PATH
     dark_luminance_threshold: int = 110  # mean luminance below this -> treat as dark theme, invert
     low_ocr_threshold: float = 0.45  # below this mean confidence -> emit OCR_LOW_CONFIDENCE
     confidence_floor: float = 0.6    # lowest multiplier applied to findings on very poor OCR

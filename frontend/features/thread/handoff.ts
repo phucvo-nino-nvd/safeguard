@@ -1,0 +1,14 @@
+type Pending = { caseId: string; text: string; files: File[] };
+
+let pending: Pending | null = null;
+
+export function handOff(next: Pending) {
+	pending = next;
+}
+
+export function takeHandoff(caseId: string) {
+	if (pending?.caseId !== caseId) return null;
+	const taken = pending;
+	pending = null;
+	return taken;
+}

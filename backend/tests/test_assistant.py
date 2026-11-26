@@ -472,13 +472,14 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
     monkeypatch.setattr(intake_main, "MEDIA_DIR", store_main.MEDIA_DIR)
     monkeypatch.setattr(intake_main, "_preprocess", lambda data, cfg: (data, "light"))
     monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (w, h))
-    monkeypatch.setattr(intake_main, "_tesseract_tokens",
-                        lambda image, langs, cfg: [OcrToken(text="cọc trc 40", bbox=(20, 10, 100, 20), conf=0.9)])
+    monkeypatch.setenv("DATALAB_API_KEY", "k")
+    monkeypatch.setattr(intake_main, "_datalab_tokens",
+                        lambda raw, size: [OcrToken(text="cọc trc 40", bbox=(20, 10, 100, 20), conf=0.9)])
     a = S.CONFIG.assistant
     orig = (a.db_path, a.settings_path)
     a.db_path, a.settings_path = os.path.join(tmp, "img.sqlite"), os.path.join(tmp, "img.json")
     S.reload()
-    S.CONFIG.ocr.engine_order = ["tesseract"]
+    S.CONFIG.assistant.allow_network = S.CONFIG.assistant.allow_cloud_ocr = True
     try:
         api = TestClient(app)
         sid = api.post("/assistant/sessions").json()["id"]
@@ -489,6 +490,11 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
         img = api.get(f"/assistant/session/{sid}/evidence/{att['id']}/image")
         assert img.status_code == 200 and img.headers["content-type"] == "image/png" and img.content == png
         assert api.get(f"/assistant/session/{sid}/evidence/nope/image").status_code == 404
+        assert api.delete(f"/assistant/session/{sid}/evidence/{att['id']}").status_code == 200
+        assert api.get(f"/assistant/session/{sid}").json()["attachments"] == []
+        assert not list(store_main.MEDIA_DIR.iterdir())
+        assert api.delete(f"/assistant/session/{sid}/evidence/{att['id']}").status_code == 404
+        api.post(f"/cases/{sid}/evidence", files={"file": ("chat.png", png, "image/png")})
         api.delete(f"/assistant/session/{sid}")
         assert not list(store_main.MEDIA_DIR.iterdir())
     finally:

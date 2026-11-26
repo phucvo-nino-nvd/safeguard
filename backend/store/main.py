@@ -97,6 +97,18 @@ class SessionStore:
         conn.commit()
         return cur.rowcount > 0
 
+    def delete_attachment(self, sid: str, aid: str) -> bool:
+        conn = self.connect()
+        row = conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND id=?", (sid, aid)).fetchone()
+        if not row:
+            return False
+        if row[0]:
+            Path(row[0]).unlink(missing_ok=True)
+        conn.execute("DELETE FROM attachments WHERE session_id=? AND id=?", (sid, aid))
+        self._touch(sid)
+        conn.commit()
+        return True
+
     def _touch(self, sid: str) -> None:
         self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (_now(), sid))
 
@@ -263,6 +275,17 @@ def assistant_get_session(session_id: str) -> JSONResponse:
             raise HTTPException(status_code=404, detail="unknown session")
         return JSONResponse({"session": s, "messages": store.get_messages(session_id),
                              "attachments": store.get_attachments(session_id)})
+    finally:
+        store.close()
+
+
+@router.delete("/assistant/session/{session_id}/evidence/{attachment_id}")
+def delete_evidence(session_id: str, attachment_id: str) -> JSONResponse:
+    store = open_session_store()
+    try:
+        if not store.delete_attachment(session_id, attachment_id):
+            raise HTTPException(status_code=404, detail="unknown evidence")
+        return JSONResponse({"deleted": attachment_id})
     finally:
         store.close()
 

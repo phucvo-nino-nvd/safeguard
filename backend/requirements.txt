@@ -15,7 +15,7 @@ httpx>=0.27
 datalab-python-sdk>=0.5   # cloud OCR (opt-in in Settings; reads DATALAB_API_KEY)
 
 # Optional extras (each analyzer degrades gracefully without them) — uncomment as needed:
-# OCR of screenshots:      easyocr>=1.7 opencv-python-headless>=4.8 pillow>=10.0 pytesseract>=0.3.10
+# Screenshot preprocess/QR: opencv-python-headless>=4.8 pillow>=10.0
 # Email auth revalidation: dnspython>=2.4 pyspf>=2.0.14 dkimpy>=1.1
 # Rich URL intel:          tldextract>=5.1 python-whois>=0.9 confusable-homoglyphs>=3.3 python-Levenshtein>=0.25 beautifulsoup4>=4.12
 # Attachments:             oletools>=0.60 python-magic>=0.4.27

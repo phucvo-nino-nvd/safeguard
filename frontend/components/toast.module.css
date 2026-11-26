@@ -1,5 +1,6 @@
-.toast { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: 420px; padding: 12px 16px; background: var(--ink-850);
-	border: 1px solid var(--line); border-left: 4px solid var(--blood-bright); box-shadow: var(--hard); font-size: 15px;
-	opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none; }
-.show { opacity: 1; transform: none; }
-.ok { border-left-color: var(--toxic); }
+.toast { position: fixed; left: 50%; bottom: 28px; z-index: 40; max-width: min(440px, calc(100vw - 32px)); padding: 11px 16px; border-radius: 14px; font-size: 14px;
+	background: var(--pop); -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
+	border: 1px solid color-mix(in srgb, var(--crit) 35%, var(--gbd)); box-shadow: var(--gtop), 0 24px 48px -12px #000c;
+	opacity: 0; transform: translate(-50%, 8px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.show { opacity: 1; transform: translate(-50%, 0); }
+.ok { border-color: var(--gbd); }

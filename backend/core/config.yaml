@@ -72,13 +72,9 @@ llm_judge:
   timeout: 60.0
 
 ocr:                        # screenshot ingest (chat/social/web) — engines optional
-  engine_order: [datalab, easyocr, paddleocr, tesseract]  # datalab = cloud, only when allowed in Settings
-  languages: [vi, en]   # vi first: paddleocr only uses languages[0]
   preprocess: true
-  min_confidence: 0.3       # drop OCR tokens below this confidence
   enable_qr: true           # decode QR codes (quishing) — uses OpenCV, no extra dep
   decode_qr_lib: opencv     # 'opencv' | 'pyzbar' (pyzbar needs the zbar system lib on Windows)
-  tesseract_cmd: null       # e.g. C:\Program Files\Tesseract-OCR\tesseract.exe (else uses PATH)
   dark_luminance_threshold: 110   # mean luminance below this -> dark theme, auto-invert
   low_ocr_threshold: 0.45   # below this mean confidence -> OCR_LOW_CONFIDENCE + damp findings
   confidence_floor: 0.6     # lowest finding-confidence multiplier on very poor OCR

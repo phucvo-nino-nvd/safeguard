@@ -194,60 +194,56 @@ def detect_transaction(facts: TransactionFacts) -> list[Finding]:
 
     otp = _hits(facts.seller_requests, _OTP)
     if otp:
-        out.append(_txn("TXN_OTP_REQUEST", Severity.CRITICAL, "Seller asks for an OTP / password",
-                        "Buying an item never requires the buyer's one-time code or password; sharing it "
-                        "hands over the bank or account.", otp, confidence=0.9,
-                        recommendation="Never send OTP codes or passwords to a seller. Stop the transaction."))
+        out.append(_txn("TXN_OTP_REQUEST", Severity.CRITICAL, "Người bán xin mã OTP / mật khẩu",
+                        "Mua hàng không bao giờ cần mã OTP hay mật khẩu của người mua; đưa ra là mất tài khoản.", otp, confidence=0.9,
+                        recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
 
     prepay = ([facts.deposit] if facts.deposit else []) + _hits(facts.seller_requests + [facts.payment_method], _PREPAY)
     safe = _hits([facts.payment_method] + facts.seller_requests, _SAFE_PAYMENT)
     avoid = _hits(seller_said + [facts.payment_method], _AVOID_MEETING)
     if prepay:
         sev = Severity.MEDIUM if safe else Severity.HIGH
-        out.append(_txn("TXN_DEPOSIT_BEFORE_INSPECTION", sev, "Pay / deposit before seeing the item",
-                        "The seller wants money before the buyer can inspect the item"
-                        + (" (a deposit even with COD/meeting is still a common 'phí giữ hàng' trick)." if safe
-                           else " and offers no COD or in-person handover — the core deposit-scam script."),
+        out.append(_txn("TXN_DEPOSIT_BEFORE_INSPECTION", sev, "Đòi cọc trước khi xem hàng",
+                        "Người bán đòi tiền trước khi bạn xem hàng"
+                        + (" — dù có COD/gặp mặt, cọc 'giữ hàng' vẫn là chiêu quen thuộc." if safe
+                           else ", không COD, không gặp mặt — đúng kịch bản lừa cọc."),
                         prepay + safe, confidence=0.6 if safe else 0.8,
-                        recommendation="Only pay after inspecting the item in person or via COD with inspection."))
+                        recommendation="Chỉ trả tiền sau khi xem hàng tận nơi hoặc nhận COD có kiểm hàng."))
     if avoid:
         out.append(_txn("TXN_AVOIDS_MEETING", Severity.HIGH if prepay else Severity.MEDIUM,
-                        "Seller avoids meeting / inspection",
-                        "The seller says they cannot meet or let you see the item"
-                        + (" while asking for money first." if prepay else "."),
+                        "Người bán né gặp mặt / xem hàng",
+                        "Người bán nói không gặp được hoặc không cho xem hàng"
+                        + (" mà vẫn đòi tiền trước." if prepay else "."),
                         avoid, confidence=0.7,
-                        recommendation="Insist on inspecting the item (in person, video call with a fresh "
-                                       "detail, or COD with inspection) before any payment."))
+                        recommendation="Đòi xem hàng (gặp trực tiếp, gọi video, hoặc COD có kiểm hàng) trước khi trả tiền."))
 
     if facts.deposit_vnd and facts.asking_price_vnd and facts.deposit_vnd > HIGH_DEPOSIT_RATIO * facts.asking_price_vnd:
         ratio = facts.deposit_vnd / facts.asking_price_vnd
-        out.append(_txn("TXN_HIGH_DEPOSIT_RATIO", Severity.MEDIUM, f"Deposit is {ratio:.0%} of the price",
-                        f"A deposit above {HIGH_DEPOSIT_RATIO:.0%} of the asking price is unusual for a "
-                        "second-hand sale.", [f for f in (facts.deposit, facts.asking_price) if f],
-                        confidence=0.7, recommendation="Do not pay a large deposit; negotiate payment on handover.",
+        out.append(_txn("TXN_HIGH_DEPOSIT_RATIO", Severity.MEDIUM, f"Tiền cọc bằng {ratio:.0%} giá bán",
+                        f"Cọc trên {HIGH_DEPOSIT_RATIO:.0%} giá bán là bất thường với hàng cũ.", [f for f in (facts.deposit, facts.asking_price) if f],
+                        confidence=0.7, recommendation="Đừng cọc nhiều; thoả thuận trả tiền khi nhận hàng.",
                         deposit_vnd=facts.deposit_vnd, asking_price_vnd=facts.asking_price_vnd,
                         ratio=round(ratio, 3)))
 
     if facts.account_holder and facts.seller_name and not _names_match(facts.account_holder.value,
                                                                          facts.seller_name.value):
         out.append(_txn("TXN_ACCOUNT_NAME_MISMATCH", Severity.MEDIUM,
-                        "Receiving account name differs from the seller's name",
-                        "Money would go to an account under another name — possibly a rented/mule account "
-                        "(it can also be a relative's).", [facts.account_holder, facts.seller_name],
+                        "Tên chủ tài khoản khác tên người bán",
+                        "Tiền sẽ vào tài khoản đứng tên người khác — có thể là tài khoản thuê, cũng có thể là người nhà.", [facts.account_holder, facts.seller_name],
                         confidence=0.5,
-                        recommendation="Ask why the account is under another name; verify the account holder."))
+                        recommendation="Hỏi vì sao tài khoản đứng tên người khác và kiểm tra chủ tài khoản."))
 
     off = _hits(facts.seller_requests, _OFF_PLATFORM)
     if off:
-        out.append(_txn("TXN_OFF_PLATFORM", Severity.MEDIUM, "Seller moves the deal off the platform",
-                        "Moving to Zalo/Telegram or paying outside the marketplace removes its buyer protection.",
+        out.append(_txn("TXN_OFF_PLATFORM", Severity.MEDIUM, "Người bán kéo giao dịch ra ngoài sàn",
+                        "Chuyển sang Zalo/Telegram hay trả tiền ngoài sàn là mất bảo vệ người mua.",
                         off, confidence=0.7,
-                        recommendation="Keep the conversation and the payment on the marketplace."))
+                        recommendation="Giữ trao đổi và thanh toán trên sàn."))
 
     pressure = _hits(seller_said, _PRESSURE)
     if pressure:
-        out.append(_txn("TXN_PRESSURE", Severity.LOW, "Time pressure",
-                        "The seller pushes for a quick decision ('kẻo người khác mua', 'chốt nhanh').",
+        out.append(_txn("TXN_PRESSURE", Severity.LOW, "Hối thúc chốt nhanh",
+                        "Người bán ép quyết định gấp ('kẻo người khác mua', 'chốt nhanh').",
                         pressure, confidence=0.6,
-                        recommendation="Take your time; a genuine seller can wait for you to verify."))
+                        recommendation="Cứ từ từ; người bán thật sẽ chờ bạn kiểm tra."))
     return out

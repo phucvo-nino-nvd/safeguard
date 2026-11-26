@@ -15,13 +15,6 @@ export const SEV: Record<Severity, string> = {
 	info: 'Thông tin',
 };
 
-export const KIND: Record<string, { label: string; row: string; cls: string }> = {
-	image: { label: 'Ảnh', row: 'Ảnh chụp', cls: 's-info' },
-	url: { label: 'URL', row: 'Link', cls: 's-high' },
-	text: { label: 'Văn bản', row: 'Chữ dán vào', cls: 'muted' },
-	email: { label: 'Email', row: 'Email', cls: 's-medium' },
-};
-
 export const MISSING: Record<string, string> = {
 	facts_not_extracted: 'Chưa trích xuất dữ kiện từ bằng chứng (bật trợ lý rồi kiểm tra lại, hoặc hỏi trợ lý).',
 	product: 'Chưa rõ món hàng: model, cấu hình, tình trạng.',
@@ -38,10 +31,4 @@ export const NOT_CHECKED: Record<string, { long: string; short: string }> = {
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export const scoreSev = (s: number | null) =>
-	s == null ? 'none' : s >= 70 ? 'critical' : s >= 40 ? 'high' : s >= 20 ? 'medium' : 'none';
-
-export const time = (iso: string) => {
-	const d = new Date(iso);
-	return isNaN(d.getTime()) ? '' : d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-};
+export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');

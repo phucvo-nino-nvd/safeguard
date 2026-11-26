@@ -194,7 +194,7 @@ class EmailArtifact(Model):
     phones: list[str] = Field(default_factory=list, description="Phone numbers / short-codes extracted")
     handles: list[str] = Field(default_factory=list, description="@handles / usernames extracted")
     image_sha256: Optional[str] = Field(None, description="SHA-256 of the source screenshot, if any")
-    ocr_engine: Optional[str] = Field(None, description="OCR engine used, e.g. 'easyocr'")
+    ocr_engine: Optional[str] = Field(None, description="OCR engine used, e.g. 'datalab'")
     ocr_confidence: Optional[float] = Field(None, description="Median OCR confidence 0..1")
     ocr_theme: Optional[str] = Field(None, description="Detected screenshot theme: 'light'|'dark'")
     sender_hint: Optional[str] = Field(None, description="Sender inferred from a chat header (@handle/phone)")

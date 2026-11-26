@@ -24,7 +24,7 @@ const nextConfig = {
 		return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: csp }] }];
 	},
 	async redirects() {
-		return [{ source: '/', destination: '/check', permanent: false }];
+		return ['/check', '/report', '/assistant', '/history'].map((source) => ({ source, destination: '/', permanent: false }));
 	},
 	async rewrites() {
 		// The FastAPI backend stays on loopback; the browser only ever talks to this origin.

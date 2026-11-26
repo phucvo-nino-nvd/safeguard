@@ -2,7 +2,7 @@
 
 Most run on the BASE install: every new helper takes plain Python inputs (token lists, floats,
 synthetic artifacts), so we exercise reading-order, sender attribution, confidence filtering +
-propagation, QR merge, and graceful degradation without opencv/easyocr. A few end-to-end image
+propagation, QR merge, and graceful degradation without opencv. A few end-to-end image
 tests are gated on the ``ocr`` extra via ``importorskip``.
 """
 
@@ -39,22 +39,6 @@ def test_sender_hint_prefers_header_handle_then_phone():
     assert sender_hint(phone_hdr, 800) == "+84 912 345 678"
     # nothing in the header region
     assert sender_hint([_tok("body", 30, 700)], 800) is None
-
-
-# --------------------------------------------------------------------------- #
-# Confidence: filter, median, pipeline propagation (pure, base)
-# --------------------------------------------------------------------------- #
-def test_run_ocr_filters_low_conf_and_keeps_none(monkeypatch):
-    toks = [_tok("keep", 0, 0, conf=0.9), _tok("drop", 0, 30, conf=0.1), _tok("none", 0, 60, conf=None)]
-    monkeypatch.setattr(ocr_ingest, "_easyocr_tokens", lambda image, langs: toks)
-    cfg = load_config()
-    cfg.ocr.engine_order = ["easyocr"]
-    cfg.ocr.min_confidence = 0.3
-    res = ocr_ingest._run_ocr(b"fake", cfg, "light", b"fake")
-    assert res.engine == "easyocr"
-    assert "keep" in res.text and "drop" not in res.text  # low-confidence token dropped
-    assert "none" in res.text                              # None-confidence token kept
-    assert res.mean_confidence == 0.9                      # median of retained [0.9]
 
 
 def test_pipeline_damps_low_ocr_and_flags():
@@ -106,7 +90,7 @@ def test_fuzzy_correction_validates_registrable():
 
 def test_ingest_image_no_engine_raises():
     cfg = load_config()
-    cfg.ocr.engine_order = []  # no engines configured -> deterministic RuntimeError on any machine
+    cfg.assistant.allow_cloud_ocr = False
     with pytest.raises(RuntimeError):
         ocr_ingest.ingest_image(b"\x89PNG\r\n\x1a\n not-a-real-image", SourceType.CHAT, cfg)
 
@@ -114,7 +98,7 @@ def test_ingest_image_no_engine_raises():
 def test_ocr_artifact_round_trip_new_fields():
     art = ocr_ingest._artifact_from_text(
         "visit paypa1.com now", SourceType.CHAT, image_sha256="abc",
-        ocr_engine="easyocr", ocr_confidence=0.82, ocr_theme="dark", sender="@scammer")
+        ocr_engine="datalab", ocr_confidence=0.82, ocr_theme="dark", sender="@scammer")
     assert art.ocr_theme == "dark" and art.sender_hint == "@scammer"
     assert EmailArtifact.model_validate_json(art.model_dump_json()) == art
 
@@ -162,10 +146,11 @@ def test_chat_turns_split_by_side_and_merge_consecutive_lines():
 def test_ingest_image_fills_turns(monkeypatch):
     W, toks = _chat_tokens()
     cfg = load_config()
-    cfg.ocr.engine_order = ["easyocr"]
     cfg.ocr.preprocess = False
     cfg.ocr.enable_qr = False
-    monkeypatch.setattr(ocr_ingest, "_easyocr_tokens", lambda image, langs: toks)
+    cfg.assistant.allow_network = cfg.assistant.allow_cloud_ocr = True
+    monkeypatch.setenv("DATALAB_API_KEY", "k")
+    monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: toks)
     monkeypatch.setattr(ocr_ingest, "_image_size", lambda image, data: (W, 800))
     art = ocr_ingest.ingest_image(b"fake-png", SourceType.CHAT, cfg)
     assert [(t.side, t.text) for t in art.turns][1:3] == [("left", "Shop MacBook\ncọc trước 2tr"),
@@ -180,7 +165,6 @@ def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
     sent = []
     monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: sent.append(raw) or [_tok("hi", 0, 0)])
     cfg = load_config()
-    cfg.ocr.engine_order = ["datalab"]
     monkeypatch.setenv("DATALAB_API_KEY", "k")
     for net, cloud in ((False, False), (True, False), (False, True)):
         cfg.assistant.allow_network, cfg.assistant.allow_cloud_ocr = net, cloud

@@ -33,7 +33,7 @@ type Message = { role: string; content: string };
 export type CaseSummary = { id: string; title: string; updated: string };
 export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
 
-export type AssistantStatus = { available: boolean; datalab_key?: boolean };
+export type AssistantStatus = { available: boolean; datalab_key?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
 
 export type ChatEvent =
@@ -69,6 +69,9 @@ export const getStatus = () => request<AssistantStatus>('/assistant/status');
 export const listCases = () => request<{ sessions: CaseSummary[] }>('/assistant/sessions').then((r) => r.sessions);
 export const getCase = (caseId: string) => request<CaseDetail>(`/assistant/session/${id(caseId)}`);
 export const deleteCase = (caseId: string) => request<unknown>(`/assistant/session/${id(caseId)}`, { method: 'DELETE' });
+export const renameCase = (caseId: string, title: string) => request<CaseSummary>(`/assistant/session/${id(caseId)}`, json('PATCH', { title }));
+export const deleteEvidence = (caseId: string, attachmentId: string) =>
+	request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' });
 export const assess = (caseId: string) => request<Assessment>(`/assess/${id(caseId)}`);
 export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BASE}/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}/image`;
 export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
@@ -82,12 +85,13 @@ export function createCase(title: string) {
 	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form });
 }
 
+export type Added = { artifact_id: string; kind: string; verdict: string; score: number };
 export const addEvidence = (caseId: string, form: FormData) =>
-	request<unknown>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
+	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
-export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void) {
-	const res = await fetch(`${BASE}/assistant/chat`, json('POST', { session_id: caseId, message }));
+export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) {
+	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message }), signal });
 	if (!res.ok || !res.body) {
 		const detail = (await res.json().catch(() => null))?.detail;
 		throw new Error(`${res.status} · ${detail || res.statusText}`);

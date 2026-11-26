@@ -28,7 +28,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from statistics import median
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -61,7 +60,6 @@ _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
 
 # OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
-_TESS_LANG = {"vi": "vie", "en": "eng"}
 MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB
 _IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 
@@ -173,8 +171,8 @@ def ingest_image(data: bytes, source_type: SourceType, config: Config) -> EmailA
     ocr = _run_ocr(image, config, theme, data)
     if ocr.engine is None:
         raise RuntimeError(
-            "OCR needs an engine: enable Datalab OCR in Settings (network + DATALAB_API_KEY), "
-            "or install a local one (pytesseract + Tesseract, or EasyOCR). Pasted text works without OCR."
+            "OCR needs Datalab: turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY. "
+            "Pasted text works without OCR."
         )
 
     width, height = _image_size(image, data)
@@ -271,61 +269,10 @@ def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
 
 
 def _run_ocr(image, config: Config, theme: str, raw: bytes) -> OcrResult:
-    """Try OCR engines in order, keep structured tokens, filter low-confidence, rebuild text."""
-    langs = config.ocr.languages
-    first_engine: Optional[str] = None
-    for engine in config.ocr.engine_order:
-        try:
-            if engine == "datalab":
-                if not config.cloud_ocr_allowed():
-                    continue
-                tokens = _datalab_tokens(raw, _image_size(image, raw))
-            elif engine == "easyocr":
-                tokens = _easyocr_tokens(image, langs)
-            elif engine == "paddleocr":
-                tokens = _paddle_tokens(image, langs)
-            elif engine == "tesseract":
-                tokens = _tesseract_tokens(image, langs, config)
-            else:
-                continue
-        except ImportError:
-            continue
-        except Exception as exc:  # noqa: BLE001 — try the next engine
-            log.warning("OCR engine %s failed: %s", engine, exc)
-            continue
-
-        if first_engine is None:
-            first_engine = engine  # an engine actually executed
-        kept = [t for t in tokens if t.conf is None or t.conf >= config.ocr.min_confidence]
-        text = reading_order(kept)
-        if text:
-            confs = [t.conf for t in kept if t.conf is not None]
-            return OcrResult(tokens=kept, text=text, mean_confidence=median(confs) if confs else None,
-                             engine=engine, theme=theme)
-    # An engine ran but found no usable text -> valid (empty) result, not "no engine".
-    return OcrResult(engine=first_engine, theme=theme)
-
-
-def _easyocr_tokens(image, langs: list[str]) -> list[OcrToken]:
-    import easyocr  # type: ignore
-
-    reader = easyocr.Reader(langs, gpu=False, verbose=False)
-    out: list[OcrToken] = []
-    for bbox, text, conf in reader.readtext(_as_ndarray(image)):
-        out.append(OcrToken(text=text, bbox=_poly_to_box(bbox), conf=float(conf)))
-    return out
-
-
-def _paddle_tokens(image, langs: list[str]) -> list[OcrToken]:
-    from paddleocr import PaddleOCR  # type: ignore
-
-    ocr = PaddleOCR(use_angle_cls=True, lang=langs[0], show_log=False)
-    out: list[OcrToken] = []
-    for page in (ocr.ocr(_as_ndarray(image), cls=True) or []):
-        for line in (page or []):
-            bbox, (text, conf) = line[0], line[1]
-            out.append(OcrToken(text=text, bbox=_poly_to_box(bbox), conf=float(conf)))
-    return out
+    if not config.cloud_ocr_allowed():
+        return OcrResult(theme=theme)
+    tokens = _datalab_tokens(raw, _image_size(image, raw))
+    return OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
 
 
 def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
@@ -378,39 +325,6 @@ def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> lis
     return out
 
 
-def _tesseract_tokens(image, langs: list[str], config: Config) -> list[OcrToken]:
-    import pytesseract  # type: ignore
-    from pytesseract import Output  # type: ignore
-
-    cmd = config.ocr.tesseract_cmd or os.environ.get("SCOP3_TESSERACT_CMD")
-    if cmd:
-        pytesseract.pytesseract.tesseract_cmd = cmd
-    data = pytesseract.image_to_data(
-        _as_pil(image), lang="+".join(_TESS_LANG.get(l, l) for l in langs), output_type=Output.DICT)
-    out: list[OcrToken] = []
-    for i in range(len(data.get("text", []))):
-        text = (data["text"][i] or "").strip()
-        if not text:
-            continue
-        try:
-            c = float(data["conf"][i])
-        except (ValueError, TypeError):
-            c = -1.0
-        out.append(OcrToken(
-            text=text,
-            bbox=(int(data["left"][i]), int(data["top"][i]), int(data["width"][i]), int(data["height"][i])),
-            conf=None if c < 0 else c / 100.0,
-        ))
-    return out
-
-
-def _poly_to_box(poly) -> tuple[int, int, int, int]:
-    xs = [p[0] for p in poly]
-    ys = [p[1] for p in poly]
-    x, y = int(min(xs)), int(min(ys))
-    return x, y, int(max(xs) - min(xs)), int(max(ys) - min(ys))
-
-
 def _decode_qr(data: bytes, config: Config) -> list[str]:
     """Decode QR codes from the ORIGINAL colour image (thresholding destroys finder patterns)."""
     if config.ocr.decode_qr_lib == "pyzbar":
@@ -438,27 +352,6 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
         return []
 
 
-def _as_ndarray(image):
-    try:
-        import numpy as np  # type: ignore
-        if isinstance(image, (bytes, bytearray)):
-            import cv2  # type: ignore
-            return cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR)
-        return image
-    except Exception:  # noqa: BLE001
-        return image
-
-
-def _as_pil(image):
-    from io import BytesIO
-
-    from PIL import Image  # type: ignore
-    if isinstance(image, (bytes, bytearray)):
-        return Image.open(BytesIO(image))
-    try:
-        return Image.fromarray(image)
-    except Exception:  # noqa: BLE001
-        return image
 
 
 # --------------------------------------------------------------------------- #
