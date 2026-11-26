@@ -407,3 +407,90 @@ def test_case_evidence_upload_works_without_the_assistant(tmp):
     finally:
         a.db_path, a.settings_path, a.enable_assistant = orig
         S.reload()
+
+
+# --------------------------------------------------------------------------- #
+# OpenRouter / OpenAI-compatible backend (requests.post stubbed — no network)
+# --------------------------------------------------------------------------- #
+def test_openrouter_needs_network_and_key_and_sends_openai_wire_format(monkeypatch):
+    import requests
+    from core.config import load_config
+    from investigator.client import LlmClient
+
+    sent = []
+
+    class _R:
+        def raise_for_status(self): pass
+        def json(self): return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr(requests, "post", lambda url, **kw: sent.append((url, kw)) or _R())
+    cfg = load_config()
+    cfg.assistant.backend, cfg.assistant.model = "openrouter", "qwen/qwen-2.5-72b-instruct"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    history = [
+        {"role": "user", "content": "check"},
+        {"role": "assistant", "content": "", "tool_calls": [{"name": "check_brand", "arguments": {"d": "x.vn"}, "id": "c1"}]},
+        {"role": "tool", "content": "{}"},  # stored history carries no id
+    ]
+
+    cfg.assistant.allow_network = False
+    assert LlmClient(cfg).chat(history).error and sent == []  # nothing leaves without the opt-in
+    cfg.assistant.allow_network = True
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert LlmClient(cfg).chat(history).error and sent == []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+
+    assert LlmClient(cfg).chat(history).content == "ok"
+    url, kw = sent[0]
+    assert url == "https://openrouter.ai/api/v1/chat/completions"
+    assert kw["headers"]["Authorization"] == "Bearer sk-or-test"
+    asst, tool = kw["json"]["messages"][1], kw["json"]["messages"][2]
+    assert asst["tool_calls"] == [{"id": "c1", "type": "function",
+                                   "function": {"name": "check_brand", "arguments": '{"d": "x.vn"}'}}]
+    assert tool["tool_call_id"] == "c1"
+    assert history[1]["tool_calls"][0]["name"] == "check_brand"  # caller's history untouched
+
+
+def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
+    import zlib, struct
+
+    from fastapi.testclient import TestClient
+
+    import store.main as store_main
+    from api.main import app
+    from core import settings_store as S
+    from intake import main as intake_main
+    from intake.schema import OcrToken
+
+    w, h = 200, 100
+    raw = b"".join(b"\x00" + b"\xff\xff\xff" * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)  # noqa: E731
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+    monkeypatch.setattr(store_main, "MEDIA_DIR", __import__("pathlib").Path(tmp) / "media")
+    monkeypatch.setattr(intake_main, "MEDIA_DIR", store_main.MEDIA_DIR)
+    monkeypatch.setattr(intake_main, "_preprocess", lambda data, cfg: (data, "light"))
+    monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (w, h))
+    monkeypatch.setattr(intake_main, "_tesseract_tokens",
+                        lambda image, langs, cfg: [OcrToken(text="cọc trc 40", bbox=(20, 10, 100, 20), conf=0.9)])
+    a = S.CONFIG.assistant
+    orig = (a.db_path, a.settings_path)
+    a.db_path, a.settings_path = os.path.join(tmp, "img.sqlite"), os.path.join(tmp, "img.json")
+    S.reload()
+    S.CONFIG.ocr.engine_order = ["tesseract"]
+    try:
+        api = TestClient(app)
+        sid = api.post("/assistant/sessions").json()["id"]
+        assert api.post(f"/cases/{sid}/evidence", files={"file": ("chat.png", png, "image/png")}).status_code == 200
+        att = api.get(f"/assistant/session/{sid}").json()["attachments"][0]
+        assert att["image"] is True
+        assert att["boxes"] == [{"text": "cọc trc 40", "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.2}]
+        img = api.get(f"/assistant/session/{sid}/evidence/{att['id']}/image")
+        assert img.status_code == 200 and img.headers["content-type"] == "image/png" and img.content == png
+        assert api.get(f"/assistant/session/{sid}/evidence/nope/image").status_code == 404
+        api.delete(f"/assistant/session/{sid}")
+        assert not list(store_main.MEDIA_DIR.iterdir())
+    finally:
+        a.db_path, a.settings_path = orig
+        S.reload()

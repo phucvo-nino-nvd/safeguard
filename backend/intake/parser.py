@@ -42,6 +42,23 @@ _URL_RE = re.compile(
     )""",
 )
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_AR_METHOD_RE = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
+_RECV_FROM_RE = re.compile(r"from\s+([^\s;]+)", re.IGNORECASE)
+_RECV_BY_RE = re.compile(r"\bby\s+([^\s;]+)", re.IGNORECASE)
+_RECV_WITH_RE = re.compile(r"\bwith\s+([^\s;]+)", re.IGNORECASE)
+_RECV_ID_RE = re.compile(r"\bid\s+([^\s;]+)", re.IGNORECASE)
+_RECV_IP_RE = re.compile(r"[\[(]((?:\d{1,3}\.){3}\d{1,3}|[0-9a-f:]{3,})[\])]", re.IGNORECASE)
+_RECV_HELO_RE = re.compile(r"helo=([^\s;)\]]+)", re.IGNORECASE)
+_AUTH_CHECKS = {
+    "pass": AuthCheck.PASS,
+    "fail": AuthCheck.FAIL,
+    "softfail": AuthCheck.SOFTFAIL,
+    "neutral": AuthCheck.NEUTRAL,
+    "none": AuthCheck.NONE,
+    "temperror": AuthCheck.TEMPERROR,
+    "permerror": AuthCheck.PERMERROR,
+    "hardfail": AuthCheck.FAIL,
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -59,31 +76,7 @@ def _decode(value: Optional[str]) -> str:
 
 def _addr_list(raw_values: Iterable[str]) -> list[str]:
     """Return normalised ``local@domain`` addresses from header values."""
-    pairs = getaddresses(list(raw_values))
-    out: list[str] = []
-    for name, addr in pairs:  # noqa: B007 (name kept for clarity)
-        addr = addr.strip()
-        if addr and "@" in addr:
-            out.append(addr.lower())
-    return out
-
-
-def _parse_auth_check(token: str) -> AuthCheck:
-    token = (token or "").strip().lower()
-    mapping = {
-        "pass": AuthCheck.PASS,
-        "fail": AuthCheck.FAIL,
-        "softfail": AuthCheck.SOFTFAIL,
-        "neutral": AuthCheck.NEUTRAL,
-        "none": AuthCheck.NONE,
-        "temperror": AuthCheck.TEMPERROR,
-        "permerror": AuthCheck.PERMERROR,
-        "hardfail": AuthCheck.FAIL,
-    }
-    return mapping.get(token, AuthCheck.NOT_CHECKED)
-
-
-_AR_METHOD_RE = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
+    return [addr.strip().lower() for _, addr in getaddresses(list(raw_values)) if "@" in addr]
 
 
 def _parse_authentication_results(values: list[str]) -> dict[str, AuthCheck]:
@@ -93,16 +86,8 @@ def _parse_authentication_results(values: list[str]) -> dict[str, AuthCheck]:
         for method, result in _AR_METHOD_RE.findall(value):
             method = method.lower()
             if method not in found:  # keep the first (topmost/most-trusted) result
-                found[method] = _parse_auth_check(result)
+                found[method] = _AUTH_CHECKS.get(result.lower(), AuthCheck.NOT_CHECKED)
     return found
-
-
-_RECV_FROM_RE = re.compile(r"from\s+([^\s;]+)", re.IGNORECASE)
-_RECV_BY_RE = re.compile(r"\bby\s+([^\s;]+)", re.IGNORECASE)
-_RECV_WITH_RE = re.compile(r"\bwith\s+([^\s;]+)", re.IGNORECASE)
-_RECV_ID_RE = re.compile(r"\bid\s+([^\s;]+)", re.IGNORECASE)
-_RECV_IP_RE = re.compile(r"[\[(]((?:\d{1,3}\.){3}\d{1,3}|[0-9a-f:]{3,})[\])]", re.IGNORECASE)
-_RECV_HELO_RE = re.compile(r"helo=([^\s;)\]]+)", re.IGNORECASE)
 
 
 def _parse_received(values: list[str]) -> list[ReceivedHop]:
@@ -158,12 +143,11 @@ def _parse_received(values: list[str]) -> list[ReceivedHop]:
 # HTML link extraction (stdlib, no bs4 dependency)
 # --------------------------------------------------------------------------- #
 class _LinkExtractor(HTMLParser):
-    """Collect (href, displayed-text) pairs and visible text from an HTML body."""
+    """Collect (href, displayed-text) pairs from an HTML body."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.links: list[tuple[str, str]] = []
-        self.text_chunks: list[str] = []
         self._href_stack: list[str] = []
         self._text_stack: list[list[str]] = []
         self._hidden_depth = 0
@@ -192,25 +176,18 @@ class _LinkExtractor(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._hidden_depth:
             return
-        if data.strip():
-            self.text_chunks.append(data)
         if self._text_stack:
             self._text_stack[-1].append(data)
 
 
-def _extract_html(html: str) -> tuple[list[tuple[str, str]], str]:
+def _extract_html(html: str) -> list[tuple[str, str]]:
     parser = _LinkExtractor()
     try:
         parser.feed(html)
         parser.close()
     except Exception as exc:  # malformed HTML — keep whatever we gathered
         log.debug("HTML parse degraded: %s", exc)
-    visible = " ".join(" ".join(parser.text_chunks).split())
-    return parser.links, visible
-
-
-def _extract_text_urls(text: str) -> list[str]:
-    return [m.group(1).rstrip(".,;:!?") for m in _URL_RE.finditer(text or "")]
+    return parser.links
 
 
 def _url_parts(href: str) -> tuple[Optional[str], Optional[str]]:
@@ -271,11 +248,10 @@ def _collect_urls(text_body: str, html_body: str) -> list[UrlItem]:
                              scheme=scheme, host=host))
 
     if html_body:
-        links, _ = _extract_html(html_body)
-        for href, text in links:
+        for href, text in _extract_html(html_body):
             add(href, text, "html")
-    for url in _extract_text_urls(text_body):
-        add(url, "", "text")
+    for m in _URL_RE.finditer(text_body):
+        add(m.group(1).rstrip(".,;:!?"), "", "text")
     return items
 
 

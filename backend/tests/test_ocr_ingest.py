@@ -15,8 +15,6 @@ from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact, SourceType, UrlItem
 from intake import main as ocr_ingest
 
-CFG = load_config()
-
 
 # --------------------------------------------------------------------------- #
 # Layout: reading order + sender attribution (pure, base)
@@ -52,16 +50,11 @@ def test_run_ocr_filters_low_conf_and_keeps_none(monkeypatch):
     cfg = load_config()
     cfg.ocr.engine_order = ["easyocr"]
     cfg.ocr.min_confidence = 0.3
-    res = ocr_ingest._run_ocr(b"fake", cfg, "light")
+    res = ocr_ingest._run_ocr(b"fake", cfg, "light", b"fake")
     assert res.engine == "easyocr"
     assert "keep" in res.text and "drop" not in res.text  # low-confidence token dropped
     assert "none" in res.text                              # None-confidence token kept
     assert res.mean_confidence == 0.9                      # median of retained [0.9]
-
-
-def test_median_helper():
-    assert ocr_ingest._median([0.9, 0.4, 0.92, 0.88]) == 0.89
-    assert ocr_ingest._median([]) is None
 
 
 def test_pipeline_damps_low_ocr_and_flags():
@@ -178,3 +171,61 @@ def test_ingest_image_fills_turns(monkeypatch):
     assert [(t.side, t.text) for t in art.turns][1:3] == [("left", "Shop MacBook\ncọc trước 2tr"),
                                                           ("right", "ok")]
     assert "cọc trước 2tr" in art.body_text  # detectors still see the plain reading-order text
+
+
+# --------------------------------------------------------------------------- #
+# Datalab cloud OCR: opt-in gate + JSON block parsing (no network)
+# --------------------------------------------------------------------------- #
+def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: sent.append(raw) or [_tok("hi", 0, 0)])
+    cfg = load_config()
+    cfg.ocr.engine_order = ["datalab"]
+    monkeypatch.setenv("DATALAB_API_KEY", "k")
+    for net, cloud in ((False, False), (True, False), (False, True)):
+        cfg.assistant.allow_network, cfg.assistant.allow_cloud_ocr = net, cloud
+        assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
+    monkeypatch.delenv("DATALAB_API_KEY")
+    cfg.assistant.allow_network = cfg.assistant.allow_cloud_ocr = True
+    assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
+    assert sent == []  # nothing left the machine without both opt-ins and a key
+    monkeypatch.setenv("DATALAB_API_KEY", "k")
+    assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine == "datalab"
+    assert sent == [b"img"]
+
+
+def test_datalab_blocks_flatten_strip_html_and_rescale():
+    doc = {"children": [{"block_type": "Page", "bbox": [0, 0, 500, 1000], "children": [
+        {"block_type": "PageHeader", "html": "", "bbox": [0, 0, 500, 40]},
+        {"block_type": "Text", "html": "<p>Cọc trước <b>500k</b> &amp; ship</p>", "bbox": [300, 100, 480, 140]},
+        {"block_type": "ListGroup", "bbox": [20, 200, 200, 300], "children": [
+            {"block_type": "ListItem", "html": "<li>stk 0123</li>", "bbox": [20, 200, 200, 240]}]},
+    ]}]}
+    toks = ocr_ingest._datalab_blocks(doc, (1000, 2000))  # image is 2x the page space
+    assert [t.text for t in toks] == ["Cọc trước 500k & ship", "stk 0123"]
+    assert toks[0].bbox == (600, 200, 360, 80) and toks[0].conf is None
+
+
+def test_datalab_works_when_called_from_async_endpoint(monkeypatch):
+    import asyncio
+    import sys
+    from types import SimpleNamespace as NS
+
+    class Client:
+        def __init__(self, api_key):
+            pass
+
+        def convert(self, file_path, options):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return NS(json={"children": [{"bbox": [0, 0, 10, 10], "children": [
+                    {"html": "<p>cọc trc 40</p>", "bbox": [1, 1, 5, 5]}]}]})
+            raise RuntimeError("DatalabClient cannot run inside an active event loop")
+
+    monkeypatch.setitem(sys.modules, "datalab_sdk", NS(DatalabClient=Client, ConvertOptions=lambda **kw: kw))
+
+    async def endpoint():
+        return ocr_ingest._datalab_tokens(b"img", (10, 10))
+
+    assert [t.text for t in asyncio.run(endpoint())] == ["cọc trc 40"]

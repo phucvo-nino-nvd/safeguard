@@ -4,7 +4,7 @@
 small JSON overlay (``data/scop3_settings.json``) that is applied on top of the loaded
 :class:`~core.config.Config` at runtime. Only a whitelist of assistant fields is editable;
 **secrets are never stored here and cannot be set from the UI** (the openai backend still reads
-its key from the environment via ``Config.openai_key()``).
+its key from the environment).
 """
 
 from __future__ import annotations
@@ -17,24 +17,19 @@ from core.config import ROOT, AssistantConfig, Config, load_config
 from core.logging import get_logger
 
 log = get_logger("settings")
-_REPO_ROOT = ROOT  # backend/core (data/ lives there)
 
 # UI-editable assistant fields. Storage paths and anything secret are deliberately excluded.
 EDITABLE_KEYS: frozenset[str] = frozenset({
     "enable_assistant", "backend", "model", "vision_model", "base_url", "temperature", "timeout",
-    "num_ctx", "max_iterations", "memory_enabled", "stream", "allow_network", "allow_web_search",
-    "allow_web_fetch", "allow_vision", "allowed_tools", "searxng_url", "web_search_provider",
+    "num_ctx", "max_iterations", "memory_enabled", "allow_network", "allow_web_search",
+    "allow_web_fetch", "allow_vision", "allow_cloud_ocr", "allowed_tools", "searxng_url", "web_search_provider",
     "max_search_results", "max_upload_bytes",
 })
-
-# UI-editable top-level (non-assistant) fields, stored flat in the same overlay JSON.
-EDITABLE_TOP_LEVEL: frozenset[str] = frozenset({"language"})
 _VALID_LANGS = ("vi", "en")
 
 
 def _settings_file(config: Config) -> Path:
-    p = Path(config.assistant.settings_path)
-    return p if p.is_absolute() else _REPO_ROOT / p
+    return ROOT / config.assistant.settings_path
 
 
 def load_overrides(config: Config) -> dict[str, Any]:
@@ -47,7 +42,7 @@ def load_overrides(config: Config) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001 — a corrupt overlay must never break startup
         log.warning("ignoring corrupt settings overlay %s: %s", path, exc)
         return {}
-    allowed = EDITABLE_KEYS | EDITABLE_TOP_LEVEL
+    allowed = EDITABLE_KEYS | {"language"}
     return {k: v for k, v in data.items() if k in allowed} if isinstance(data, dict) else {}
 
 
@@ -74,10 +69,6 @@ def effective_assistant(config: Config) -> dict[str, Any]:
     """UI-editable subset of the (already-overlaid) assistant config. Contains no secrets."""
     data = config.assistant.model_dump()
     return {k: data[k] for k in EDITABLE_KEYS if k in data}
-
-
-def effective_language(config: Config) -> str:
-    return config.language if config.language in _VALID_LANGS else "vi"
 
 
 def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:

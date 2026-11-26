@@ -63,3 +63,9 @@ def test_benign_phrases_do_not_trigger():
     facts = TransactionFacts(seller_claims=[F("hẹn gặp lại bạn"), F("mình gặp được chiều nay")],
                              seller_requests=[F("nhắn mình khi tới nơi")])
     assert detect_transaction(facts) == []
+
+
+def test_teencode_trc_counts_as_truoc():
+    for quote in ("giữ cho b qua lấy thì cọc trc mình nữa ạ", "b ck trc giúp mình nha", "chuyển khoản trc nhé"):
+        facts = TransactionFacts(seller_requests=[F(quote)])
+        assert "TXN_DEPOSIT_BEFORE_INSPECTION" in _ids(facts), quote

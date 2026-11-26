@@ -35,7 +35,7 @@ finding is purely informational and never lowers risk — structure still rules.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 import yaml
 
@@ -52,9 +52,6 @@ from core.domains import (
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import ascii_skeleton, defang, levenshtein
-
-# Data paths resolve against backend/core (see core/config.py ROOT).
-_REPO_ROOT = ROOT  # backend/core (data/ lives there)
 
 # Homoglyph / leet swaps used in typosquat generation (both directions).
 _HOMOGLYPHS = {
@@ -158,7 +155,14 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         dataset = self._load_dataset(config)
         if dataset is None:
-            return [self._dataset_missing(config)]
+            return [self.finding(
+                id="BRAND_DATASET_MISSING", severity=Severity.INFO,
+                title="Official-domains dataset unavailable",
+                description="Could not load the official-domains dataset, so brand-impersonation and "
+                            "typosquat checks were skipped.",
+                evidence={"expected_path": str(self._resolve_path(config))},
+                confidence=1.0, tags=["brand", "degraded"], defense_ref="D3-HD",
+            )]
         brand_domains, official_set = dataset
 
         out: list[Finding] = []
@@ -172,14 +176,13 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
 
         # Never raise, never go silent: say we ran and found nothing brand-related.
         if not out:
-            out.append(self._make(
+            out.append(self.finding(
                 id="BRAND_NO_MATCH", severity=Severity.INFO,
                 title="No tracked-brand impersonation detected",
                 description="No URL or sender domain evoked a tracked brand or matched a typosquat "
                             "permutation of an official domain.",
                 evidence={"brands_tracked": len(brand_domains)},
                 confidence=1.0, tags=["brand"], defense_ref="D3-HD",
-                i18n_key="brand.no_match",
             ))
         return out
 
@@ -189,7 +192,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
     def _resolve_path(self, config: Config) -> Path:
         raw = config.platform_verify.official_domains_path
         p = Path(raw)
-        return p if p.is_absolute() else (_REPO_ROOT / p)
+        return p if p.is_absolute() else (ROOT / p)
 
     def _load_dataset(
         self, config: Config
@@ -250,7 +253,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         # (a) The registrable domain is genuinely official -> informational only.
         if reg in official_set:
             owner = next((b for b, ds in brand_domains.items() if reg in ds), None)
-            return [self._make(
+            return [self.finding(
                 id="BRAND_VERIFIED_OFFICIAL", severity=Severity.INFO,
                 title=f"Official domain confirmed: {reg}",
                 description=f"'{reg}' is a registrable domain officially owned by "
@@ -258,8 +261,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 evidence={"host": host, "registrable_domain": reg, "brand": owner,
                           "url": defang(host)},
                 confidence=1.0, tags=["brand", "verified"], defense_ref="D3-HD",
-                i18n_key="brand.verified_official" if owner else "brand.verified_official_unknown",
-                i18n_params={"reg": reg, **({"owner": owner} if owner else {})},
             )]
 
         # (b) Which tracked brand, if any, does this host evoke?
@@ -267,7 +268,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         out: list[Finding] = []
         if evoked:
             brand, why = evoked
-            out.append(self._make(
+            out.append(self.finding(
                 id="BRAND_IMPERSONATION", severity=Severity.HIGH,
                 title=f"Brand impersonation: host evokes '{brand}' but domain is not official",
                 description=(
@@ -288,8 +289,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                                "domain, typed by hand — never via this link.",
                 tags=["brand", "impersonation", "lookalike"],
                 attack_technique="T1656", defense_ref="D3-HD",
-                i18n_key="brand.impersonation",
-                i18n_params={"host": host, "brand": brand, "why": why, "reg": reg},
             ))
 
         # (c) Typosquat: does reg match a generated permutation of an official domain?
@@ -297,8 +296,8 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         if typo:
             brand, target, live_note = typo
             # Don't double-fire noise: only add if it contributes the specific typo insight.
-            if not (evoked and evoked[0] == brand and target in _impersonation_covers(host, target)):
-                out.append(self._make(
+            if not (evoked and evoked[0] == brand and _split_domain(target)[0] in host.split(".")):
+                out.append(self.finding(
                     id="BRAND_TYPOSQUAT", severity=Severity.HIGH,
                     title=f"Typosquat of official domain '{target}'",
                     description=(
@@ -319,11 +318,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                                    "by hand.",
                     tags=["brand", "typosquat", "lookalike"],
                     attack_technique="T1656", defense_ref="D3-HD",
-                    i18n_key="brand.typosquat_live" if live_note else "brand.typosquat",
-                    i18n_params={
-                        "reg": reg, "brand": brand, "target": target,
-                        **({"live_note": live_note} if live_note else {}),
-                    },
                 ))
         return out
 
@@ -401,54 +395,3 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
             return "confirmed registered (has an A record)"
         except Exception:  # noqa: BLE001 — NXDOMAIN / timeout / any resolver error
             return "not currently resolvable (may be parked or unregistered)"
-
-    # ------------------------------------------------------------------ #
-    # Finding construction
-    # ------------------------------------------------------------------ #
-    def _make(
-        self,
-        *,
-        id: str,
-        severity: Severity,
-        title: str,
-        description: str,
-        evidence: dict[str, Any],
-        confidence: float = 1.0,
-        recommendation: Optional[str] = None,
-        tags: Optional[list[str]] = None,
-        attack_technique: Optional[str] = None,
-        defense_ref: Optional[str] = None,
-        i18n_key: Optional[str] = None,
-        i18n_params: Optional[dict[str, Any]] = None,
-    ) -> Finding:
-        """Build a Finding directly so we can carry ATT&CK/D3FEND refs (the frozen base
-        ``self.finding`` predates those kwargs)."""
-        return Finding(
-            id=id, analyzer=self.name, category=self.category, severity=severity,
-            title=title, description=description, evidence=evidence, confidence=confidence,
-            recommendation=recommendation, tags=tags or [],
-            attack_technique=attack_technique, defense_ref=defense_ref,
-            i18n_key=i18n_key, i18n_params=i18n_params or {},
-        )
-
-    def _dataset_missing(self, config: Config) -> Finding:
-        return self._make(
-            id="BRAND_DATASET_MISSING", severity=Severity.INFO,
-            title="Official-domains dataset unavailable",
-            description="Could not load the official-domains dataset, so brand-impersonation and "
-                        "typosquat checks were skipped.",
-            evidence={"expected_path": str(self._resolve_path(config))},
-            confidence=1.0, tags=["brand", "degraded"], defense_ref="D3-HD",
-            i18n_key="brand.dataset_missing",
-        )
-
-
-def _impersonation_covers(host: str, target: str) -> set[str]:
-    """Targets whose insight a BRAND_IMPERSONATION on ``host`` already conveys.
-
-    If the impersonation finding evoked the same brand and the host literally contains the
-    official label, the typosquat finding would just restate it — so we suppress that overlap.
-    """
-    label = _split_domain(target)[0]
-    labels = {lbl for lbl in host.split(".") if lbl}
-    return {target} if label in labels else set()

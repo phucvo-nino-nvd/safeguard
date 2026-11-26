@@ -21,8 +21,8 @@ But an LLM judge is the least trustworthy signal we have, for three reasons:
 So the analyzer weights the judge *modestly* and only when it is actually
 reachable. This module's contract is deliberately small and defensive:
 
-    Judge().available(config) -> bool          # is a backend reachable at all?
-    Judge().judge(text, config) -> dict | None # {p_ai, phishing_intent, reasoning}
+    available(config) -> bool          # is a backend reachable at all?
+    judge(text, config) -> dict | None # {p_ai, phishing_intent, reasoning}
 
 Every network call and every optional import is guarded; on any failure the
 methods return ``False`` / ``None`` and the ensemble simply proceeds without
@@ -32,8 +32,11 @@ this vote. We never raise into ``analyze()``.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Optional
+
+import requests
 
 from core.config import Config
 from core.logging import get_logger
@@ -58,117 +61,100 @@ _SYSTEM_PROMPT = (
 )
 
 
-class Judge:
-    """Thin, backend-agnostic client for an LLM stylistic/intent verdict."""
+def available(config: Config) -> bool:
+    """True if a backend *looks* usable. Cheap checks only — no network I/O."""
+    backend = (config.llm_judge.backend or "").lower()
+    if backend == "openai":
+        return bool(os.environ.get("OPENAI_API_KEY"))
+    if backend == "ollama":
+        return bool(config.llm_judge.base_url)
+    return False
 
-    # -- capability probe ----------------------------------------------------
-    def available(self, config: Config) -> bool:
-        """True if a backend *looks* usable. Cheap checks only — no network I/O.
 
-        For OpenAI we require an API key in the configured env var. For Ollama we
-        only require ``requests`` to be importable and a base_url configured; the
-        actual daemon reachability is discovered (and handled) at ``judge`` time.
-        """
-        backend = (config.llm_judge.backend or "").lower()
+def judge(text: str, config: Config) -> Optional[dict[str, Any]]:
+    """Return ``{p_ai, phishing_intent, reasoning}`` or ``None`` on any failure."""
+    if not text or not text.strip():
+        return None
+    snippet = text.strip()[:_MAX_CHARS]
+    backend = (config.llm_judge.backend or "").lower()
+    try:
         if backend == "openai":
-            return bool(config.openai_key())
-        if backend == "ollama":
+            raw = _ask_openai(snippet, config)
+        elif backend == "ollama":
+            raw = _ask_ollama(snippet, config)
+        else:
+            return None
+    except Exception as exc:  # noqa: BLE001 — never let the judge break analysis
+        log.debug("LLM judge unavailable/failed: %s", exc)
+        return None
+    return _coerce(raw)
+
+
+def _ask_ollama(text: str, config: Config) -> Optional[str]:
+    url = config.llm_judge.base_url.rstrip("/") + "/api/generate"
+    prompt = f"{_SYSTEM_PROMPT}\n\n---EMAIL BODY---\n{text}\n---END---"
+    payload = {
+        "model": config.llm_judge.model,
+        "prompt": prompt,
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": config.llm_judge.temperature},
+    }
+    resp = requests.post(url, json=payload, timeout=config.llm_judge.timeout)
+    resp.raise_for_status()
+    return resp.json().get("response")
+
+
+def _ask_openai(text: str, config: Config) -> Optional[str]:
+    key = os.environ.get("OPENAI_API_KEY")
+    if not key:
+        return None
+    url = "https://api.openai.com/v1/chat/completions"
+    payload = {
+        "model": config.llm_judge.model,
+        "temperature": config.llm_judge.temperature,
+        "messages": [
+            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "user", "content": text},
+        ],
+        "response_format": {"type": "json_object"},
+    }
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    resp = requests.post(url, json=payload, headers=headers, timeout=config.llm_judge.timeout)
+    resp.raise_for_status()
+    data = resp.json()
+    return data["choices"][0]["message"]["content"]
+
+
+def _coerce(raw: Optional[str]) -> Optional[dict[str, Any]]:
+    """Parse a model's JSON reply defensively; clamp probabilities to [0,1]."""
+    if not raw:
+        return None
+    obj: Optional[dict[str, Any]] = None
+    try:
+        obj = json.loads(raw)
+    except (ValueError, TypeError):
+        # Some models wrap JSON in prose/markdown — grab the first {...} block.
+        m = re.search(r"\{.*\}", raw, re.DOTALL)
+        if m:
             try:
-                import requests  # noqa: F401
-            except ImportError:
-                return False
-            return bool(config.llm_judge.base_url)
-        return False
+                obj = json.loads(m.group(0))
+            except (ValueError, TypeError):
+                obj = None
+    if not isinstance(obj, dict):
+        return None
 
-    # -- verdict -------------------------------------------------------------
-    def judge(self, text: str, config: Config) -> Optional[dict[str, Any]]:
-        """Return ``{p_ai, phishing_intent, reasoning}`` or ``None`` on any failure."""
-        if not text or not text.strip():
-            return None
-        snippet = text.strip()[:_MAX_CHARS]
-        backend = (config.llm_judge.backend or "").lower()
+    def clamp(v: Any) -> Optional[float]:
         try:
-            if backend == "openai":
-                raw = self._ask_openai(snippet, config)
-            elif backend == "ollama":
-                raw = self._ask_ollama(snippet, config)
-            else:
-                return None
-        except Exception as exc:  # noqa: BLE001 — never let the judge break analysis
-            log.debug("LLM judge unavailable/failed: %s", exc)
-            return None
-        return self._coerce(raw)
-
-    # -- backends ------------------------------------------------------------
-    def _ask_ollama(self, text: str, config: Config) -> Optional[str]:
-        import requests  # guarded by available(); import here keeps it optional
-
-        url = config.llm_judge.base_url.rstrip("/") + "/api/generate"
-        prompt = f"{_SYSTEM_PROMPT}\n\n---EMAIL BODY---\n{text}\n---END---"
-        payload = {
-            "model": config.llm_judge.model,
-            "prompt": prompt,
-            "stream": False,
-            "format": "json",
-            "options": {"temperature": config.llm_judge.temperature},
-        }
-        resp = requests.post(url, json=payload, timeout=config.llm_judge.timeout)
-        resp.raise_for_status()
-        return resp.json().get("response")
-
-    def _ask_openai(self, text: str, config: Config) -> Optional[str]:
-        import requests
-
-        key = config.openai_key()
-        if not key:
-            return None
-        url = "https://api.openai.com/v1/chat/completions"
-        payload = {
-            "model": config.llm_judge.model,
-            "temperature": config.llm_judge.temperature,
-            "messages": [
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": text},
-            ],
-            "response_format": {"type": "json_object"},
-        }
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        resp = requests.post(url, json=payload, headers=headers, timeout=config.llm_judge.timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["choices"][0]["message"]["content"]
-
-    # -- parsing -------------------------------------------------------------
-    @staticmethod
-    def _coerce(raw: Optional[str]) -> Optional[dict[str, Any]]:
-        """Parse a model's JSON reply defensively; clamp probabilities to [0,1]."""
-        if not raw:
-            return None
-        obj: Optional[dict[str, Any]] = None
-        try:
-            obj = json.loads(raw)
-        except (ValueError, TypeError):
-            # Some models wrap JSON in prose/markdown — grab the first {...} block.
-            m = re.search(r"\{.*\}", raw, re.DOTALL)
-            if m:
-                try:
-                    obj = json.loads(m.group(0))
-                except (ValueError, TypeError):
-                    obj = None
-        if not isinstance(obj, dict):
+            return max(0.0, min(1.0, float(v)))
+        except (TypeError, ValueError):
             return None
 
-        def clamp(v: Any) -> Optional[float]:
-            try:
-                return max(0.0, min(1.0, float(v)))
-            except (TypeError, ValueError):
-                return None
-
-        p_ai = clamp(obj.get("p_ai"))
-        if p_ai is None:  # a judge reply without a usable p_ai is worthless
-            return None
-        return {
-            "p_ai": p_ai,
-            "phishing_intent": clamp(obj.get("phishing_intent")),
-            "reasoning": str(obj.get("reasoning", ""))[:500] or None,
-        }
+    p_ai = clamp(obj.get("p_ai"))
+    if p_ai is None:  # a judge reply without a usable p_ai is worthless
+        return None
+    return {
+        "p_ai": p_ai,
+        "phishing_intent": clamp(obj.get("phishing_intent")),
+        "reasoning": str(obj.get("reasoning", ""))[:500] or None,
+    }

@@ -8,8 +8,7 @@ is supplied — annotated with reputation. Kept separate from any analyzer so ev
 
 from __future__ import annotations
 
-from typing import Optional, Protocol
-from urllib.parse import urlsplit
+from typing import Optional
 
 from core.domains import domain_of_email, is_ip, registered_domain
 from detectors.schema import IOC
@@ -17,13 +16,7 @@ from intake.schema import EmailArtifact
 from core.textutils import defang
 
 
-class _Reputation(Protocol):  # minimal shape of ThreatIntelStore we rely on
-    def lookup_url(self, value: Optional[str]) -> dict: ...
-    def lookup_domain(self, value: Optional[str]) -> dict: ...
-    def lookup_ip(self, value: Optional[str]) -> dict: ...
-
-
-def extract_iocs(artifact: EmailArtifact, store: Optional[_Reputation] = None) -> list[IOC]:
+def extract_iocs(artifact: EmailArtifact, store=None) -> list[IOC]:
     """Collect + dedupe IOCs from an artifact, optionally annotating reputation."""
     out: list[IOC] = []
     seen: set[tuple[str, str]] = set()

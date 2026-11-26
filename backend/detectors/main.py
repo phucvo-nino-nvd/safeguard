@@ -34,6 +34,31 @@ from intake.schema import EmailArtifact
 
 log = get_logger("detectors")
 
+
+def _rx(*patterns: str) -> list[re.Pattern[str]]:
+    return [re.compile(p, re.IGNORECASE) for p in patterns]
+
+
+_OTP = _rx(r"\botp\b", r"\bma\s+(?:xac\s+thuc|xac\s+nhan|bao\s+mat|giao\s+dich|kich\s+hoat|pin)\b",
+           r"\bmat\s+khau\b", r"\bone[-\s]?time\s+(?:code|password)\b")
+_PREPAY = _rx(r"\b(?:dat|tien)\s+coc\b", r"\bcoc\s+(?:truoc|trc|giu)\b", r"\bchuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)\b",
+              r"\bck\s+(?:truoc|trc)\b", r"\bthanh\s+toan\s+(?:truoc|trc)\b", r"\b(?:pay|deposit)\s+(?:first|upfront|in\s+advance)\b")
+_SAFE_PAYMENT = _rx(r"\bcod\b", r"\bnhan\s+hang\s+(?:roi\s+)?(?:moi\s+)?(?:tra|thanh\s+toan)\b",
+                    r"\bgap\s+(?:truc\s+tiep|mat)\b", r"\b(?:xem|kiem\s+tra)\s+(?:may|hang)\s+truc\s+tiep\b",
+                    r"\bgiao\s+dich\s+truc\s+tiep\b", r"\bcash\s+on\s+delivery\b", r"\bin\s+person\b")
+_AVOID_MEETING = _rx(r"\b(?:dang\s+)?o\s+xa\b", r"\bkhong\s+(?:the\s+)?gap\s+(?:duoc|truc\s+tiep|mat)\b",
+                     r"\bchi\s+(?:ship|gui\s+hang|giao\s+qua)\b", r"\b(?:di\s+cong\s+tac|o\s+nuoc\s+ngoai)\b",
+                     r"\bkhong\s+(?:cho\s+)?xem\s+(?:may|hang)\b", r"\bcan'?t\s+meet\b", r"\bshipping\s+only\b")
+_OFF_PLATFORM = _rx(r"\b(?:qua|sang|ib|inbox|nhan\s+tin|lien\s+he)\s+(?:qua\s+)?(?:zalo|telegram|facebook|fb|messenger)\b",
+                    r"\bngoai\s+(?:san|app)\b", r"\bkhong\s+(?:qua|dung)\s+(?:san|shopee|lazada|cho\s+tot)\b",
+                    r"\bhuy\s+don\b", r"\boutside\s+(?:the\s+)?(?:platform|app)\b")
+_PRESSURE = _rx(r"\bkeo\s+(?:mat|het|nguoi\s+khac)\b", r"\bchot\s+(?:nhanh|ngay|lien)\b", r"\bnhanh\s+(?:len|tay)\b",
+                r"\b(?:chi|con)\s+giu\s+(?:may\s+|hang\s+)?(?:den\s+|toi\s+|trong\s+)?(?:hom\s+nay|toi\s+nay|\d+\s*(?:h|gio|phut|tieng))\b",
+                r"\bnhieu\s+nguoi\s+(?:hoi|dang\s+hoi|muon\s+mua)\b")
+
+HIGH_DEPOSIT_RATIO = 0.3
+
+
 # Fixed analyzer order. Order does not affect scoring (findings are order-independent),
 # but a stable order makes reports and logs reproducible.
 ANALYZER_CLASSES: tuple[type[BaseAnalyzer], ...] = (
@@ -50,17 +75,13 @@ ANALYZER_CLASSES: tuple[type[BaseAnalyzer], ...] = (
 )
 
 
-def default_analyzers() -> list[BaseAnalyzer]:
-    return [cls() for cls in ANALYZER_CLASSES]
-
-
 def detect(
     artifact: EmailArtifact,
     config: Config,
     analyzers: Optional[Sequence[BaseAnalyzer]] = None,
 ) -> tuple[list[Finding], dict[str, str], Optional[AuthorshipResult]]:
     """Run every enabled analyzer -> (findings, analyzer_status, authorship)."""
-    analyzers = list(analyzers) if analyzers is not None else default_analyzers()
+    analyzers = list(analyzers) if analyzers is not None else [cls() for cls in ANALYZER_CLASSES]
 
     findings: list[Finding] = []
     status: dict[str, str] = {}
@@ -88,15 +109,6 @@ def detect(
     return findings, status, authorship
 
 
-def _ocr_damping(conf: float, config: Config) -> float:
-    """1.0 for good OCR; linearly down to ``confidence_floor`` as confidence -> 0. Never boosts."""
-    hi = config.ocr.low_ocr_threshold
-    floor = config.ocr.confidence_floor
-    if conf >= hi:
-        return 1.0
-    return floor + (1.0 - floor) * (conf / hi if hi > 0 else 1.0)
-
-
 def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], config: Config) -> None:
     """When the artifact came from low-confidence OCR, dampen finding confidence and flag it.
 
@@ -107,13 +119,14 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
     if artifact.image_sha256 is None or artifact.ocr_confidence is None:
         return
     conf = artifact.ocr_confidence
-    damp = _ocr_damping(conf, config)
+    hi = config.ocr.low_ocr_threshold
+    floor = config.ocr.confidence_floor
+    damp = 1.0 if conf >= hi else floor + (1.0 - floor) * (conf / hi if hi > 0 else 1.0)
     if damp < 1.0:
         for f in findings:
-            sev = f.severity if isinstance(f.severity, str) else f.severity.value
-            if sev != "info":
+            if f.severity != Severity.INFO:
                 f.confidence = round(f.confidence * damp, 4)
-    if conf < config.ocr.low_ocr_threshold:
+    if conf < hi:
         findings.append(Finding(
             id="OCR_LOW_CONFIDENCE", analyzer="ocr_ingest", category=Category.OTHER,
             severity=Severity.INFO,
@@ -131,7 +144,7 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
 def _status_from_findings(findings) -> str:
     """'ok', or 'degraded:<reason>' if the analyzer emitted a skip/degrade note."""
     for f in findings:
-        if "SKIPPED" in f.id or "DEGRADED" in f.id or "REVALIDATION_SKIPPED" in f.id:
+        if "SKIPPED" in f.id or "DEGRADED" in f.id:
             return "degraded:" + f.id
     return "ok"
 
@@ -150,30 +163,6 @@ def _lift_authorship(findings) -> Optional[AuthorshipResult]:
 # --------------------------------------------------------------------------- #
 # Case-level transaction rules over TransactionFacts (unaccented lexicons, see fold_vi)
 # --------------------------------------------------------------------------- #
-def _rx(*patterns: str) -> list[re.Pattern[str]]:
-    return [re.compile(p, re.IGNORECASE) for p in patterns]
-
-
-_OTP = _rx(r"\botp\b", r"\bma\s+(?:xac\s+thuc|xac\s+nhan|bao\s+mat|giao\s+dich|kich\s+hoat|pin)\b",
-           r"\bmat\s+khau\b", r"\bone[-\s]?time\s+(?:code|password)\b")
-_PREPAY = _rx(r"\b(?:dat|tien)\s+coc\b", r"\bcoc\s+(?:truoc|giu)\b", r"\bchuyen\s+(?:khoan\s+|tien\s+)?truoc\b",
-              r"\bck\s+truoc\b", r"\bthanh\s+toan\s+truoc\b", r"\b(?:pay|deposit)\s+(?:first|upfront|in\s+advance)\b")
-_SAFE_PAYMENT = _rx(r"\bcod\b", r"\bnhan\s+hang\s+(?:roi\s+)?(?:moi\s+)?(?:tra|thanh\s+toan)\b",
-                    r"\bgap\s+(?:truc\s+tiep|mat)\b", r"\b(?:xem|kiem\s+tra)\s+(?:may|hang)\s+truc\s+tiep\b",
-                    r"\bgiao\s+dich\s+truc\s+tiep\b", r"\bcash\s+on\s+delivery\b", r"\bin\s+person\b")
-_AVOID_MEETING = _rx(r"\b(?:dang\s+)?o\s+xa\b", r"\bkhong\s+(?:the\s+)?gap\s+(?:duoc|truc\s+tiep|mat)\b",
-                     r"\bchi\s+(?:ship|gui\s+hang|giao\s+qua)\b", r"\b(?:di\s+cong\s+tac|o\s+nuoc\s+ngoai)\b",
-                     r"\bkhong\s+(?:cho\s+)?xem\s+(?:may|hang)\b", r"\bcan'?t\s+meet\b", r"\bshipping\s+only\b")
-_OFF_PLATFORM = _rx(r"\b(?:qua|sang|ib|inbox|nhan\s+tin|lien\s+he)\s+(?:qua\s+)?(?:zalo|telegram|facebook|fb|messenger)\b",
-                    r"\bngoai\s+(?:san|app)\b", r"\bkhong\s+(?:qua|dung)\s+(?:san|shopee|lazada|cho\s+tot)\b",
-                    r"\bhuy\s+don\b", r"\boutside\s+(?:the\s+)?(?:platform|app)\b")
-_PRESSURE = _rx(r"\bkeo\s+(?:mat|het|nguoi\s+khac)\b", r"\bchot\s+(?:nhanh|ngay|lien)\b", r"\bnhanh\s+(?:len|tay)\b",
-                r"\b(?:chi|con)\s+giu\s+(?:may\s+|hang\s+)?(?:den\s+|toi\s+|trong\s+)?(?:hom\s+nay|toi\s+nay|\d+\s*(?:h|gio|phut|tieng))\b",
-                r"\bnhieu\s+nguoi\s+(?:hoi|dang\s+hoi|muon\s+mua)\b")
-
-HIGH_DEPOSIT_RATIO = 0.3
-
-
 def _hits(facts: list[Optional[Fact]], patterns) -> list[Fact]:
     return [f for f in facts if f is not None and match_phrases(f"{f.value} {f.quote}", patterns)]
 

@@ -1,7 +1,7 @@
 """Multichannel ingest: turn a screenshot (or a bare URL) into a universal artifact.
 
 A screenshot of a WhatsApp smishing message, an Instagram DM, or a fake web page becomes the
-**same** :class:`~scop3.core.models.MessageArtifact` an ``.eml`` produces, so every existing
+**same** :class:`~intake.schema.EmailArtifact` an ``.eml`` produces, so every existing
 analyzer (URL, brand, NLP/pretext, scam-patterns, threat-intel) runs over it unchanged.
 
 The OCR is "intelligent" in a few concrete ways, all best-effort and degrading gracefully:
@@ -28,8 +28,8 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from pathlib import Path
-from typing import Optional, Union
+from statistics import median
+from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
@@ -42,10 +42,11 @@ from core.domains import registered_domain
 from core.logging import get_logger
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
-from intake.schema import ChatTurn, EmailArtifact, OcrResult, OcrToken, SourceType, UrlItem
+from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
 from store.main import MEDIA_DIR, open_session_store, remember
 
 log = get_logger("ocr_ingest")
+router = APIRouter(tags=["intake"])
 
 # Loose enough to catch OCR-mangled hosts (digit-corrupted TLDs like 'c0m'), but the TLD must
 # START with a letter so prices ('1.99') and versions ('18.00') are not mistaken for domains.
@@ -57,24 +58,19 @@ _URL_RE = re.compile(
 MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
 _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
-_TIME_RE = re.compile(r"\b([01]?\d|2[0-3]):[0-5]\d\b")
 
 # OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
+_TESS_LANG = {"vi": "vie", "en": "eng"}
+MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB
+_IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 
 
 # --------------------------------------------------------------------------- #
 # Entity extraction (+ fuzzy URL correction)
 # --------------------------------------------------------------------------- #
-def _looks_like_domain(host: str) -> bool:
-    if "." not in host:
-        return False
-    tld = host.rsplit(".", 1)[-1]
-    return 2 <= len(tld) <= 24 and tld.isalpha()
-
-
-def _fuzzy_fix_host(host: str) -> Optional[str]:
-    """Return an OCR-corrected host that resolves to a real registrable domain, else None.
+def _fix_url(raw: str, host: str) -> Optional[str]:
+    """Return ``raw`` with an OCR-corrected host that resolves to a real registrable domain, else None.
 
     Applied even when the raw host already 'looks like' a domain, because OCR often turns a real
     domain into a *different, still-valid-looking* one (``rnicrosoft.com`` for ``microsoft.com``,
@@ -82,16 +78,17 @@ def _fuzzy_fix_host(host: str) -> Optional[str]:
     score whichever is the real destination — but we only emit the correction when it validates
     to a registrable domain, so noise corrections that resolve to nothing are dropped.
     """
-    candidate = host
+    fixed = host
     for bad, good in _OCR_FIXES:
-        candidate = candidate.replace(bad, good)
-    if candidate == host or not _looks_like_domain(candidate):
+        fixed = fixed.replace(bad, good)
+    tld = fixed.rsplit(".", 1)[-1]
+    if fixed == host or "." not in fixed or not (2 <= len(tld) <= 24 and tld.isalpha()):
         return None
-    return candidate if registered_domain(candidate) else None
+    return raw.replace(host, fixed, 1) if registered_domain(fixed) else None
 
 
 def extract_entities(text: str) -> dict:
-    """Extract URLs (raw + OCR-corrected), phones, handles and timestamps from noisy text."""
+    """Extract URLs (raw + OCR-corrected), phones and handles from noisy text."""
     text = (text or "")[:MAX_INGEST_CHARS]  # bound work on huge OCR/paste blobs
     urls: list[str] = []
     seen: set[str] = set()
@@ -102,45 +99,16 @@ def extract_entities(text: str) -> dict:
             if cand and cand not in seen:
                 seen.add(cand)
                 urls.append(cand)
-    phones = []
-    for m in _PHONE_RE.finditer(text or ""):
-        digits = re.sub(r"\D", "", m.group(0))
-        if 6 <= len(digits) <= 15:
-            phones.append(m.group(0).strip())
-    handles = [f"@{m.group(1)}" for m in _HANDLE_RE.finditer(text or "")]
-    times = _TIME_RE.findall(text or "")
-    return {
-        "urls": urls,
-        "phones": _dedupe(phones),
-        "handles": _dedupe(handles),
-        "timestamps": _dedupe([f"{h}:xx" if isinstance(h, str) else h for h in times]),
-    }
+    phones = [m.group(0).strip() for m in _PHONE_RE.finditer(text)
+              if 6 <= len(re.sub(r"\D", "", m.group(0))) <= 15]
+    handles = [f"@{m.group(1)}" for m in _HANDLE_RE.finditer(text)]
+    return {"urls": urls, "phones": list(dict.fromkeys(phones)), "handles": list(dict.fromkeys(handles))}
 
 
-def _fix_url(raw: str, host: str) -> Optional[str]:
-    fixed_host = _fuzzy_fix_host(host)
-    if not fixed_host:
-        return None
-    return raw.replace(host, fixed_host, 1)
-
-
-def _dedupe(items: list[str]) -> list[str]:
-    out, seen = [], set()
-    for i in items:
-        if i not in seen:
-            seen.add(i)
-            out.append(i)
-    return out
-
-
-def _url_items(urls: list[str], source: str = "ocr") -> list[UrlItem]:
-    items: list[UrlItem] = []
-    for u in urls:
-        href = u if "://" in u else f"http://{u}"
-        host = href.split("://", 1)[-1].split("/", 1)[0].lower()
-        items.append(UrlItem(href=href, display_text=None, source=source, host=host,
-                             scheme=href.split("://", 1)[0]))
-    return items
+def _url_item(url: str, source: str) -> UrlItem:
+    href = url if "://" in url else f"http://{url}"
+    return UrlItem(href=href, source=source, host=href.split("://", 1)[-1].split("/", 1)[0].lower(),
+                   scheme=href.split("://", 1)[0])
 
 
 # --------------------------------------------------------------------------- #
@@ -150,7 +118,6 @@ def _artifact_from_text(
     text: str,
     source_type: SourceType,
     *,
-    source_path: Optional[str] = None,
     image_sha256: Optional[str] = None,
     ocr_engine: Optional[str] = None,
     ocr_confidence: Optional[float] = None,
@@ -162,11 +129,10 @@ def _artifact_from_text(
     seed = (image_sha256 or "") + text
     return EmailArtifact(
         artifact_id=hashlib.sha256(seed.encode("utf-8", "ignore")).hexdigest()[:16],
-        source_path=source_path,
         source_format="image" if image_sha256 else ("url" if source_type == SourceType.URL else "text"),
         source_type=source_type,
         body_text=text or None,
-        urls=_url_items(ent["urls"]),
+        urls=[_url_item(u, "ocr") for u in ent["urls"]],
         phones=ent["phones"],
         handles=ent["handles"],
         image_sha256=image_sha256,
@@ -195,45 +161,34 @@ def ingest_url(url: str) -> EmailArtifact:
     """Build an artifact from a bare URL the user pasted."""
     art = _artifact_from_text(url, SourceType.URL, raw_size=len(url))
     if not art.urls:  # ensure the URL is present even if it didn't match the loose regex
-        href = url if "://" in url else f"http://{url}"
-        host = href.split("://", 1)[-1].split("/", 1)[0].lower()
-        art.urls = [UrlItem(href=href, source="user", host=host, scheme=href.split("://", 1)[0])]
+        art.urls = [_url_item(url, "user")]
     return art
 
 
-def ingest_image(
-    source: Union[str, Path, bytes],
-    source_type: SourceType = SourceType.CHAT,
-    config: Optional[Config] = None,
-) -> EmailArtifact:
+def ingest_image(data: bytes, source_type: SourceType, config: Config) -> EmailArtifact:
     """OCR a screenshot into an artifact. Requires an installed OCR engine (optional extra)."""
-    from core.config import load_config
-
-    config = config or load_config()
-    if isinstance(source, (str, Path)):
-        data = Path(source).read_bytes()
-        source_path = str(source)
-    else:
-        data = bytes(source)
-        source_path = None
     image_sha256 = hashlib.sha256(data).hexdigest()
 
     image, theme = _preprocess(data, config) if config.ocr.preprocess else (data, "unknown")
-    ocr = _run_ocr(image, config, theme)
+    ocr = _run_ocr(image, config, theme, data)
     if ocr.engine is None:
         raise RuntimeError(
-            "OCR needs an optional engine: pip install 'scop3[ocr]' (EasyOCR) or install Tesseract. "
-            "For text you already have, use ingest_text()."
+            "OCR needs an engine: enable Datalab OCR in Settings (network + DATALAB_API_KEY), "
+            "or install a local one (pytesseract + Tesseract, or EasyOCR). Pasted text works without OCR."
         )
 
     width, height = _image_size(image, data)
     sender = sender_hint(ocr.tokens, height)
     artifact = _artifact_from_text(
-        ocr.text, source_type, source_path=source_path, image_sha256=image_sha256,
+        ocr.text, source_type, image_sha256=image_sha256,
         ocr_engine=ocr.engine, ocr_confidence=ocr.mean_confidence, ocr_theme=ocr.theme,
         sender=sender, raw_size=len(data),
     )
     artifact.turns = [ChatTurn(side=s, text=t) for s, t in chat_turns(ocr.tokens, width)]
+    if width and height:
+        artifact.ocr_boxes = [OcrBox(text=t.text, x=round(t.bbox[0] / width, 4), y=round(t.bbox[1] / height, 4),
+                                     w=round(t.bbox[2] / width, 4), h=round(t.bbox[3] / height, 4))
+                              for t in ocr.tokens]
     if config.ocr.enable_qr:
         _merge_qr_urls(artifact, _decode_qr(data, config))
     _merge_sender(artifact, sender)
@@ -251,13 +206,11 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
         if not candidates and ("://" in s or "." in s):
             candidates = [s.strip()]
         for c in candidates:
-            href = c if "://" in c else f"http://{c}"
-            if href in existing:
+            item = _url_item(c, "qr")
+            if item.href in existing:
                 continue
-            host = href.split("://", 1)[-1].split("/", 1)[0].lower()
-            artifact.urls.append(UrlItem(href=href, source="qr", host=host,
-                                         scheme=href.split("://", 1)[0]))
-            existing.add(href)
+            artifact.urls.append(item)
+            existing.add(item.href)
             added += 1
     if added:
         artifact.parse_warnings.append(f"{added} URL(s) recovered from QR code(s)")
@@ -270,7 +223,7 @@ def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
     if sender.startswith("@"):
         if sender not in artifact.handles:
             artifact.handles.append(sender)
-    elif re.search(r"\d{6,}", re.sub(r"\D", "", sender) or ""):
+    elif len(re.sub(r"\D", "", sender)) >= 6:
         if sender not in artifact.phones:
             artifact.phones.append(sender)
 
@@ -278,11 +231,6 @@ def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
 # --------------------------------------------------------------------------- #
 # Preprocessing + OCR engines (all optional, guarded)
 # --------------------------------------------------------------------------- #
-def _is_dark(mean_luminance: float, config: Config) -> bool:
-    """True when the image is predominantly dark (white-on-dark chat theme)."""
-    return mean_luminance < config.ocr.dark_luminance_threshold
-
-
 def _preprocess(data: bytes, config: Config):
     """Upscale / (invert if dark) / denoise / threshold with OpenCV. Returns (image, theme)."""
     try:
@@ -296,7 +244,7 @@ def _preprocess(data: bytes, config: Config):
         if max(h, w) < 1000:  # upscale small mobile screenshots
             scale = 1000 / max(h, w)
             arr = cv2.resize(arr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
-        theme = "dark" if _is_dark(float(arr.mean()), config) else "light"
+        theme = "dark" if float(arr.mean()) < config.ocr.dark_luminance_threshold else "light"
         if theme == "dark":
             arr = cv2.bitwise_not(arr)  # white-on-dark -> dark-on-light for THRESH_BINARY
         arr = cv2.fastNlMeansDenoising(arr, h=10)
@@ -322,22 +270,17 @@ def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
         return None, None
 
 
-def _median(values: list[float]) -> Optional[float]:
-    s = sorted(values)
-    n = len(s)
-    if n == 0:
-        return None
-    mid = n // 2
-    return s[mid] if n % 2 else (s[mid - 1] + s[mid]) / 2.0
-
-
-def _run_ocr(image, config: Config, theme: str) -> OcrResult:
+def _run_ocr(image, config: Config, theme: str, raw: bytes) -> OcrResult:
     """Try OCR engines in order, keep structured tokens, filter low-confidence, rebuild text."""
     langs = config.ocr.languages
     first_engine: Optional[str] = None
     for engine in config.ocr.engine_order:
         try:
-            if engine == "easyocr":
+            if engine == "datalab":
+                if not config.cloud_ocr_allowed():
+                    continue
+                tokens = _datalab_tokens(raw, _image_size(image, raw))
+            elif engine == "easyocr":
                 tokens = _easyocr_tokens(image, langs)
             elif engine == "paddleocr":
                 tokens = _paddle_tokens(image, langs)
@@ -348,7 +291,7 @@ def _run_ocr(image, config: Config, theme: str) -> OcrResult:
         except ImportError:
             continue
         except Exception as exc:  # noqa: BLE001 — try the next engine
-            log.debug("OCR engine %s failed: %s", engine, exc)
+            log.warning("OCR engine %s failed: %s", engine, exc)
             continue
 
         if first_engine is None:
@@ -357,7 +300,7 @@ def _run_ocr(image, config: Config, theme: str) -> OcrResult:
         text = reading_order(kept)
         if text:
             confs = [t.conf for t in kept if t.conf is not None]
-            return OcrResult(tokens=kept, text=text, mean_confidence=_median(confs),
+            return OcrResult(tokens=kept, text=text, mean_confidence=median(confs) if confs else None,
                              engine=engine, theme=theme)
     # An engine ran but found no usable text -> valid (empty) result, not "no engine".
     return OcrResult(engine=first_engine, theme=theme)
@@ -366,7 +309,7 @@ def _run_ocr(image, config: Config, theme: str) -> OcrResult:
 def _easyocr_tokens(image, langs: list[str]) -> list[OcrToken]:
     import easyocr  # type: ignore
 
-    reader = easyocr.Reader([_lang(l, "easyocr") for l in langs], gpu=False, verbose=False)
+    reader = easyocr.Reader(langs, gpu=False, verbose=False)
     out: list[OcrToken] = []
     for bbox, text, conf in reader.readtext(_as_ndarray(image)):
         out.append(OcrToken(text=text, bbox=_poly_to_box(bbox), conf=float(conf)))
@@ -376,12 +319,62 @@ def _easyocr_tokens(image, langs: list[str]) -> list[OcrToken]:
 def _paddle_tokens(image, langs: list[str]) -> list[OcrToken]:
     from paddleocr import PaddleOCR  # type: ignore
 
-    ocr = PaddleOCR(use_angle_cls=True, lang=_lang(langs[0], "paddle"), show_log=False)
+    ocr = PaddleOCR(use_angle_cls=True, lang=langs[0], show_log=False)
     out: list[OcrToken] = []
     for page in (ocr.ocr(_as_ndarray(image), cls=True) or []):
         for line in (page or []):
             bbox, (text, conf) = line[0], line[1]
             out.append(OcrToken(text=text, bbox=_poly_to_box(bbox), conf=float(conf)))
+    return out
+
+
+def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
+    """Datalab cloud OCR (same SDK as master-thpt). Sends the original bytes, not the binarised copy.
+
+    One token per layout block (≈ one chat bubble), rescaled into ``size`` so side attribution works.
+    """
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+
+    from datalab_sdk import ConvertOptions, DatalabClient  # type: ignore
+
+    with tempfile.NamedTemporaryFile(suffix=".png") as f, ThreadPoolExecutor(1) as pool:
+        f.write(raw)
+        f.flush()
+        result = pool.submit(
+            DatalabClient(api_key=os.environ.get("DATALAB_API_KEY")).convert,
+            file_path=f.name,
+            options=ConvertOptions(output_format="json", mode="balanced",
+                                   disable_image_extraction=True, disable_image_captions=True),
+        ).result()
+    return _datalab_blocks(result.json or {}, size)
+
+
+def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
+    """Leaf blocks of Datalab JSON -> tokens; bbox ``[x0, y0, x1, y1]`` in page space -> ``(x, y, w, h)``."""
+    import html as _html
+
+    out: list[OcrToken] = []
+    for page in doc.get("children") or []:
+        px0, py0, px1, py1 = page.get("bbox") or (0, 0, 0, 0)
+        sx = size[0] / (px1 - px0) if size[0] and px1 > px0 else 1.0
+        sy = size[1] / (py1 - py0) if size[1] and py1 > py0 else 1.0
+
+        def walk(block: dict) -> None:
+            kids = block.get("children") or []
+            if kids:
+                for k in kids:
+                    walk(k)
+                return
+            text = " ".join(_html.unescape(re.sub(r"<[^>]+>", " ", block.get("html") or "")).split())
+            bbox = block.get("bbox")
+            if text and bbox:
+                x0, y0, x1, y1 = bbox
+                out.append(OcrToken(text=text, conf=None, bbox=(
+                    int((x0 - px0) * sx), int((y0 - py0) * sy), int((x1 - x0) * sx), int((y1 - y0) * sy))))
+
+        for block in page.get("children") or []:
+            walk(block)
     return out
 
 
@@ -393,7 +386,7 @@ def _tesseract_tokens(image, langs: list[str], config: Config) -> list[OcrToken]
     if cmd:
         pytesseract.pytesseract.tesseract_cmd = cmd
     data = pytesseract.image_to_data(
-        _as_pil(image), lang="+".join(_lang(l, "tess") for l in langs), output_type=Output.DICT)
+        _as_pil(image), lang="+".join(_TESS_LANG.get(l, l) for l in langs), output_type=Output.DICT)
     out: list[OcrToken] = []
     for i in range(len(data.get("text", []))):
         text = (data["text"][i] or "").strip()
@@ -445,13 +438,6 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
         return []
 
 
-def _lang(code: str, engine: str) -> str:
-    tess = {"vi": "vie", "en": "eng"}
-    if engine == "tess":
-        return tess.get(code, code)
-    return code  # easyocr/paddle use ISO codes
-
-
 def _as_ndarray(image):
     try:
         import numpy as np  # type: ignore
@@ -478,9 +464,6 @@ def _as_pil(image):
 # --------------------------------------------------------------------------- #
 # Endpoints: upload -> intake -> full static chain (assessor). Ported from scop3/api/app.py.
 # --------------------------------------------------------------------------- #
-MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB
-router = APIRouter(tags=["intake"])
-
 
 def _respond(artifact: EmailArtifact, result: AnalysisResult) -> JSONResponse:
     remember(artifact, result)
@@ -537,9 +520,6 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
     return _respond(artifact, analyze_artifact(artifact, settings_store.CONFIG))
 
 
-_IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
-
-
 @router.post("/cases/{session_id}/evidence")
 async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                        text: Optional[str] = Form(None), url: Optional[str] = Form(None)) -> JSONResponse:
@@ -576,11 +556,10 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 except RuntimeError as exc:  # no OCR engine installed
                     raise HTTPException(status_code=501, detail=str(exc)) from exc
                 kind = "image"
-                if cfg.assistant.allow_vision:
-                    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-                    ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
-                    ref.write_bytes(raw)
-                    bytes_ref = str(ref)
+                MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+                ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
+                ref.write_bytes(raw)
+                bytes_ref = str(ref)
             elif lname.endswith((".eml", ".msg")):
                 artifact, kind = parse_bytes(raw, source_path=name), "eml"
             else:

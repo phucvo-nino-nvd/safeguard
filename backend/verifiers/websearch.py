@@ -21,6 +21,8 @@ from html import unescape
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
+import requests
+
 from core.config import Config
 from core.domains import is_ip, is_private_ip
 from core.logging import get_logger
@@ -32,16 +34,12 @@ _SNIPPET_RE = re.compile(r'result__snippet[^>]*>(.*?)</a>', re.IGNORECASE | re.D
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
-def web_search(query: str, config: Config, limit: Optional[int] = None) -> list[dict]:
+def web_search(query: str, config: Config) -> list[dict]:
     """Return ``[{title, url, snippet}]`` (best effort, never raises)."""
     ac = config.assistant
     query = (query or "").strip()
-    limit = limit or ac.max_search_results
+    limit = ac.max_search_results
     if not query:
-        return []
-    try:
-        import requests  # noqa: F401
-    except ImportError:
         return []
     if ac.web_search_provider == "searxng" and ac.searxng_url:
         return _searxng(query, config, limit)
@@ -69,7 +67,6 @@ def _searxng_host_allowed(host: Optional[str]) -> bool:
 
 
 def _searxng(query: str, config: Config, limit: int) -> list[dict]:
-    import requests
     base = config.assistant.searxng_url.rstrip("/")
     host = urlsplit(base if "://" in base else "http://" + base).hostname
     if not _searxng_host_allowed(host):
@@ -90,20 +87,13 @@ def _searxng(query: str, config: Config, limit: int) -> list[dict]:
 
 
 def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
-    import requests
-
     from detectors.analyzers.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
     _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live, requests)
     if error or not html:
         return []
-    return parse_ddg(html, limit)
-
-
-def parse_ddg(html: str, limit: int) -> list[dict]:
-    """Parse DuckDuckGo HTML results into ``[{title, url, snippet}]`` (pure, testable)."""
-    titles = _RESULT_A_RE.findall(html or "")
-    snippets = _SNIPPET_RE.findall(html or "")
+    titles = _RESULT_A_RE.findall(html)
+    snippets = _SNIPPET_RE.findall(html)
     out: list[dict] = []
     for i, (href, title_html) in enumerate(titles):
         real = _unwrap(href)

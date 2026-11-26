@@ -26,9 +26,8 @@ Weighting rationale (which cues weigh most and why):
     evasion move — text meant for filters, not humans — and is treated as its own finding.
 
 Everything here is bilingual (English + Vietnamese); Vietnamese cues are written unaccented
-and matched on ``fold_vi(text)`` so accent-stripped scam SMS still match. Detection is pure and read-only, needs no network, and runs on the
-standard library alone. An optional embeddings model (sentence-transformers) can be plugged
-in later for template-similarity scoring; when absent we simply skip it and say so.
+and matched on ``fold_vi(text)`` so accent-stripped scam SMS still match. Detection is pure and
+read-only, needs no network, and runs on the standard library alone.
 """
 
 from __future__ import annotations
@@ -193,16 +192,6 @@ def _detect_language(text: str) -> str:
     return best if scores[best] > 0.02 else "unknown"
 
 
-def _strip_html(html: str) -> str:
-    """Crude tag strip for cue matching when no plaintext body exists."""
-    return " ".join(_TAG_RE.sub(" ", html).split())
-
-
-def _match_family(text: str, patterns: list[re.Pattern[str]]) -> list[str]:
-    """Distinct matched phrases for a cue family (accent-insensitive, order-preserving)."""
-    return match_phrases(text, patterns)
-
-
 class ContentNlpAnalyzer(BaseAnalyzer):
     """Score social-engineering / pretext signals in the message body.
 
@@ -223,7 +212,7 @@ class ContentNlpAnalyzer(BaseAnalyzer):
         # Prefer plaintext; fall back to stripped HTML.
         text = artifact.body_text or ""
         if not text.strip() and artifact.body_html:
-            text = _strip_html(artifact.body_html)
+            text = " ".join(_TAG_RE.sub(" ", artifact.body_html).split())
         if not text.strip():
             return findings  # nothing to say about an empty body
 
@@ -231,12 +220,12 @@ class ContentNlpAnalyzer(BaseAnalyzer):
 
         # --- run every cue family ------------------------------------------
         families: dict[str, list[str]] = {
-            "urgency": _match_family(text, _URGENCY),
-            "authority": _match_family(text, _AUTHORITY),
-            "threat": _match_family(text, _THREAT),
-            "financial": _match_family(text, _FINANCIAL),
-            "credential": _match_family(text, _CREDENTIAL),
-            "greeting": _match_family(text, _GENERIC_GREETING),
+            "urgency": match_phrases(text, _URGENCY),
+            "authority": match_phrases(text, _AUTHORITY),
+            "threat": match_phrases(text, _THREAT),
+            "financial": match_phrases(text, _FINANCIAL),
+            "credential": match_phrases(text, _CREDENTIAL),
+            "greeting": match_phrases(text, _GENERIC_GREETING),
         }
         # How many *coercion* families fired (greeting is an amplifier, not coercion).
         coercion_fams = [k for k in ("urgency", "authority", "threat", "credential")
@@ -244,8 +233,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
         n_coercion = len(coercion_fams)
         has_financial = bool(families["financial"])
         has_greeting = bool(families["greeting"])
-        # Total independent families (drives cross-cue escalation).
-        n_indep = sum(1 for v in families.values() if v)
 
         base_evidence = {"language": lang}
 
@@ -268,7 +255,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Do not enter credentials from an emailed link; navigate to "
                                "the provider directly and verify out of band.",
                 tags=["social-engineering", "credential-harvest", f"lang:{lang}"],
-                i18n_key="content.credential_request",
             ))
 
         # --- AUTHORITY impersonation ---------------------------------------
@@ -290,7 +276,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Confirm any account restriction through the provider's real "
                                "site or app, not via the email.",
                 tags=["social-engineering", "impersonation", f"lang:{lang}"],
-                i18n_key="content.authority_impersonation",
             ))
 
         # --- URGENCY -------------------------------------------------------
@@ -311,7 +296,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Treat artificial deadlines as a red flag; slow down and "
                                "verify independently.",
                 tags=["social-engineering", "urgency", f"lang:{lang}"],
-                i18n_key="content.urgency",
             ))
 
         # --- FEAR / THREAT -------------------------------------------------
@@ -331,7 +315,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Do not act on emailed threats; verify account status via "
                                "the provider directly.",
                 tags=["social-engineering", "fear", f"lang:{lang}"],
-                i18n_key="content.threat",
             ))
 
         # --- FINANCIAL lure ------------------------------------------------
@@ -353,7 +336,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Verify any invoice/refund through your account with the "
                                "provider, not through emailed links.",
                 tags=["social-engineering", "financial-lure", f"lang:{lang}"],
-                i18n_key="content.financial_lure",
             ))
 
         # --- GENERIC greeting (amplifier) ----------------------------------
@@ -376,7 +358,6 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Be wary of urgent, impersonal mail claiming to be from a "
                                "provider you have an account with.",
                 tags=["social-engineering", "generic-greeting", f"lang:{lang}"],
-                i18n_key="content.generic_greeting",
             ))
 
         # --- HIDDEN TEXT (HTML evasion) ------------------------------------
@@ -396,13 +377,7 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 recommendation="Inspect the raw HTML source; hidden content often carries "
                                "keyword-stuffing or filter-evasion payloads.",
                 tags=["evasion", "hidden-text", f"lang:{lang}"],
-                i18n_key="content.hidden_text",
             ))
-
-        # --- Optional embeddings similarity (guarded, skipped gracefully) --
-        emb_note = self._maybe_embeddings_note(text)
-        if emb_note is not None:
-            findings.append(emb_note)
 
         return findings
 
@@ -421,33 +396,3 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 if frag.lower() not in {h.lower() for h in hits}:
                     hits.append(frag)
         return hits
-
-    def _maybe_embeddings_note(self, text: str) -> Optional[Finding]:
-        """Optional sentence-transformers template similarity; skip if absent.
-
-        We never let a missing optional dependency raise: if the model is not
-        installed we emit a single INFO finding explaining what was skipped and
-        how to enable it, matching the analyzer contract's degrade-gracefully rule.
-        """
-        try:
-            import sentence_transformers  # type: ignore  # noqa: F401
-        except ImportError:
-            return self.finding(
-                id="CONTENT_EMBEDDINGS_SKIPPED",
-                severity=Severity.INFO,
-                title="Embeddings-based template similarity skipped",
-                description=(
-                    "Optional semantic similarity against known phishing templates was "
-                    "not run because 'sentence-transformers' is not installed. Keyword and "
-                    "structural cues were still evaluated."
-                ),
-                evidence={"missing_dependency": "sentence-transformers"},
-                confidence=1.0,
-                recommendation="Install the optional extra to enable it: "
-                               "pip install 'scop3[embeddings]'.",
-                tags=["degraded", "optional-dependency"],
-                i18n_key="content.embeddings_skipped",
-            )
-        # Model present: we do not ship a template corpus here, so stay silent
-        # rather than fabricate a score. (Hook point for a future corpus.)
-        return None

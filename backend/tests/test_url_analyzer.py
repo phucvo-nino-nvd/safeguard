@@ -105,13 +105,12 @@ def test_benign_stays_quiet():
 def test_no_network_findings_by_default():
     findings = _analyze("spoofed_paypal.eml")
     network_ids = {"URL_REDIRECT_LANDING", "URL_REDIRECT_ERROR",
-                   "URL_REDIRECT_EXCESSIVE", "URL_REDIRECT_SKIPPED"}
+                   "URL_REDIRECT_EXCESSIVE"}
     assert not (_ids(findings) & network_ids), "no network activity should occur by default"
 
 
 def test_redirect_resolution_gated_and_never_dials_without_both_flags(monkeypatch):
     """Even with allow_network, resolve_redirects=False must not touch the network."""
-    import detectors.analyzers.url_analyzer as mod
 
     def _boom(*a, **k):  # any network call is a test failure
         raise AssertionError("network must not be touched")

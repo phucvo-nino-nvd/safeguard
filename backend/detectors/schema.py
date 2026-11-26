@@ -55,10 +55,6 @@ class Finding(Model):
     tags: list[str] = Field(default_factory=list)
     attack_technique: Optional[str] = Field(None, description="MITRE ATT&CK id, e.g. 'T1566.002'")
     defense_ref: Optional[str] = Field(None, description="MITRE D3FEND ref, e.g. 'D3-URLA'")
-    # i18n: analyzers keep English in title/description/recommendation (source of truth + fallback)
-    # and set i18n_key (+ i18n_params for interpolation) so renderers can translate at display time.
-    i18n_key: Optional[str] = Field(None, description="Catalog key 'namespace.slug' for translation")
-    i18n_params: dict[str, Any] = Field(default_factory=dict, description="Interpolation values")
 
 
 class AuthorshipResult(Model):

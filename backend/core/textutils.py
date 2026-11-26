@@ -85,21 +85,6 @@ def defang(url: str) -> str:
     )
 
 
-def refang(url: str) -> str:
-    """Inverse of :func:`defang` — normalise an already-defanged indicator."""
-    if not url:
-        return url
-    return (
-        url.replace("hxxps://", "https://")
-        .replace("hxxp://", "http://")
-        .replace("fxp://", "ftp://")
-        .replace("[.]", ".")
-        .replace("(.)", ".")
-        .replace("[at]", "@")
-        .replace("[dot]", ".")
-    )
-
-
 @lru_cache(maxsize=32)  # analyzers run dozens of patterns over the same text
 def fold_vi(text: str) -> tuple[str, str]:
     """Strip Vietnamese diacritics -> ``(folded, nfc)`` with ``len(folded) == len(nfc)``.

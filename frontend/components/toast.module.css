@@ -1,0 +1,5 @@
+.toast { position: fixed; right: 24px; bottom: 24px; z-index: 20; max-width: 420px; padding: 12px 16px; background: var(--ink-850);
+	border: 1px solid var(--line); border-left: 4px solid var(--blood-bright); box-shadow: var(--hard); font-size: 15px;
+	opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; pointer-events: none; }
+.show { opacity: 1; transform: none; }
+.ok { border-left-color: var(--toxic); }

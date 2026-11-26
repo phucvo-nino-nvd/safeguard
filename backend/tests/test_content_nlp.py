@@ -176,22 +176,6 @@ def test_vietnamese_cues_fire():
     assert cred.evidence["language"] == "vi"
 
 
-# --------------------------------------------------------------------------- #
-# Graceful degradation: embeddings skipped when dep absent
-# --------------------------------------------------------------------------- #
-def test_embeddings_degrades_gracefully():
-    try:
-        import sentence_transformers  # type: ignore  # noqa: F401
-        pytest.skip("sentence-transformers installed; skip-note not expected")
-    except ImportError:
-        pass
-    findings = _run("spoofed_paypal.eml")
-    skip = [f for f in findings if f.id == "CONTENT_EMBEDDINGS_SKIPPED"]
-    assert skip, "expected an INFO note that embeddings were skipped"
-    assert skip[0].severity == Severity.INFO.value
-    assert skip[0].evidence["missing_dependency"] == "sentence-transformers"
-
-
 def test_empty_body_returns_no_findings():
     from intake.schema import EmailArtifact
 

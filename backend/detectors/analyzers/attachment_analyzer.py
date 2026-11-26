@@ -32,9 +32,11 @@ INFO note plus the built-in byte scans, and ``analyze()`` never raises.
 from __future__ import annotations
 
 import io
-import re
+import os
 import zipfile
 from typing import Optional
+
+import requests
 
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
@@ -89,9 +91,6 @@ _VBA_SUSPICIOUS = [b"Shell", b"WScript.Shell", b"URLDownloadToFile", b"powershel
 _PDF_TOKENS = [b"/OpenAction", b"/AA", b"/JavaScript", b"/JS", b"/Launch",
                b"/EmbeddedFile", b"/RichMedia", b"/SubmitForm"]
 
-_OOXML_MACRO_ENTRIES = {"word/vbaProject.bin", "xl/vbaProject.bin",
-                        "ppt/vbaProject.bin", "vbaProject.bin"}
-
 
 def _ext_chain(filename: Optional[str]) -> list[str]:
     """Lower-cased extension chain, e.g. ``invoice.pdf.exe`` -> ``['pdf', 'exe']``."""
@@ -144,7 +143,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     description="The message carries no non-inline attachments.",
                     evidence={"attachment_count": 0},
                     tags=["attachment", "info"],
-                    i18n_key="attach.none",
                 )
             )
             return findings
@@ -152,16 +150,16 @@ class AttachmentAnalyzer(BaseAnalyzer):
         # One-shot note about which optional tools are absent (transparency for the reviewer).
         findings.append(self._capability_note())
 
-        max_bytes = config.attachment.max_scan_bytes
         for att in attachments:
-            findings.extend(self._analyze_one(att, config, max_bytes))
+            findings.extend(self._analyze_one(att, config))
         return findings
 
     # ------------------------------------------------------------------ #
     # Per-attachment pipeline
     # ------------------------------------------------------------------ #
-    def _analyze_one(self, att: Attachment, config: Config, max_bytes: int) -> list[Finding]:
+    def _analyze_one(self, att: Attachment, config: Config) -> list[Finding]:
         out: list[Finding] = []
+        max_bytes = config.attachment.max_scan_bytes
         name = att.filename or "(unnamed)"
         exts = _ext_chain(att.filename)
         magic_type = _detect_magic(att.data)
@@ -190,13 +188,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 ),
                 evidence=base_evidence,
                 tags=["attachment", "inventory"],
-                i18n_key="attach.inventory",
-                i18n_params={
-                    "name": name,
-                    "content_type": att.content_type,
-                    "magic_type": magic_type or "unknown",
-                    "size": att.size,
-                },
             )
         )
 
@@ -212,8 +203,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.6,
                     recommendation="Obtain the original message; a stripped body may hide the real payload.",
                     tags=["attachment", "truncated"],
-                    i18n_key="attach.empty_or_truncated",
-                    i18n_params={"name": name},
                 )
             )
             return out
@@ -230,8 +219,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     evidence={**base_evidence, "max_scan_bytes": max_bytes},
                     recommendation="Raise attachment.max_scan_bytes to inspect large files.",
                     tags=["attachment", "oversized"],
-                    i18n_key="attach.oversized",
-                    i18n_params={"name": name, "size": att.size, "max_bytes": max_bytes},
                 )
             )
             return out
@@ -276,8 +263,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.95,
                     recommendation="Do not open. Treat as executable; block at the gateway.",
                     tags=["attachment", "double-extension", "masquerade"],
-                    i18n_key="attach.double_extension",
-                    i18n_params={"name": name, "final": final, "prev_ext": exts[-2]},
                 )
             )
         elif final in _EXECUTABLE_EXTS:
@@ -291,8 +276,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.85,
                     recommendation="Executables are almost never legitimate email attachments.",
                     tags=["attachment", "executable"],
-                    i18n_key="attach.executable_extension",
-                    i18n_params={"name": name, "final": final},
                 )
             )
         return out
@@ -306,12 +289,10 @@ class AttachmentAnalyzer(BaseAnalyzer):
         expected = _EXT_EXPECTED_MAGIC.get(final)
         if not expected or magic_type in expected:
             return []
-        # A PE hiding under a document/PDF extension is the worst case.
-        severity = Severity.HIGH
         return [
             self.finding(
                 id="ATTACH_TYPE_MISMATCH",
-                severity=severity,
+                severity=Severity.HIGH,
                 title=f"Declared type does not match real bytes: {att.filename}",
                 description=(
                     f"Extension '.{final}' implies {sorted(expected)}, but the leading bytes "
@@ -322,13 +303,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 confidence=0.9,
                 recommendation="Trust the magic bytes, not the extension. Quarantine.",
                 tags=["attachment", "type-mismatch", "masquerade"],
-                i18n_key="attach.type_mismatch",
-                i18n_params={
-                    "filename": att.filename,
-                    "final": final,
-                    "expected": sorted(expected),
-                    "magic_type": magic_type,
-                },
             )
         ]
 
@@ -351,13 +325,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     evidence={**base, "error": str(exc)},
                     confidence=0.5,
                     tags=["attachment", "archive"],
-                    i18n_key="attach.zip_unreadable",
-                    i18n_params={"name": name, "error": str(exc)},
                 )
             )
             return out
 
-        macro_entries = [n for n in names if n in _OOXML_MACRO_ENTRIES or n.endswith("vbaProject.bin")]
+        macro_entries = [n for n in names if n.endswith("vbaProject.bin")]
         if macro_entries:
             out.extend(self._scan_macros(zf, macro_entries, base, name))
         else:
@@ -408,8 +380,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.9,
                     recommendation="Do not enable content. Detonate only in an isolated sandbox.",
                     tags=["attachment", "macro", "autoexec", "vba"],
-                    i18n_key="attach.macro_autoexec_with_primitive",
-                    i18n_params={"name": name, "autoexec": autoexec, "suspicious": suspicious},
                 )
             )
         elif autoexec:
@@ -426,8 +396,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.8,
                     recommendation="Treat macro-enabled documents from email as hostile by default.",
                     tags=["attachment", "macro", "autoexec", "vba"],
-                    i18n_key="attach.macro_autoexec",
-                    i18n_params={"name": name, "autoexec": autoexec},
                 )
             )
         else:
@@ -444,8 +412,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.75,
                     recommendation="Verify the sender; do not enable macros unless certain.",
                     tags=["attachment", "macro", "vba"],
-                    i18n_key="attach.macro_present",
-                    i18n_params={"name": name},
                 )
             )
         return out
@@ -494,12 +460,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 confidence=0.9,
                 recommendation="Do not enable content. Sandbox-detonate to confirm behavior.",
                 tags=["attachment", "macro", "vba", "olevba"],
-                i18n_key="attach.macro_olevba",
-                i18n_params={
-                    "filename": base.get("filename"),
-                    "triggers": triggers or "none",
-                    "keywords": keywords or "none",
-                },
             )
         ]
 
@@ -523,8 +483,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.7,
                     recommendation="Cannot inspect. Treat with suspicion; the password in-body is a tell.",
                     tags=["attachment", "archive", "encrypted"],
-                    i18n_key="attach.archive_encrypted",
-                    i18n_params={"name": name},
                 )
             )
         nested = [n for n in names if n.rsplit(".", 1)[-1].lower() in _ARCHIVE_EXTS]
@@ -532,7 +490,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
         for n in names:
             entry_exts = _ext_chain(n.rsplit("/", 1)[-1])
             final = entry_exts[-1] if entry_exts else None
-            if final in _EXECUTABLE_EXTS or (len(entry_exts) >= 2 and final in _EXECUTABLE_EXTS):
+            if final in _EXECUTABLE_EXTS:
                 bad_entries.append(n)
         if bad_entries:
             out.append(
@@ -548,8 +506,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.85,
                     recommendation="Block. Do not extract or run.",
                     tags=["attachment", "archive", "executable"],
-                    i18n_key="attach.archive_executable_entry",
-                    i18n_params={"name": name, "bad_entries": bad_entries[:10]},
                 )
             )
         if nested:
@@ -565,8 +521,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     evidence={**base, "nested_archives": nested[:20]},
                     confidence=0.6,
                     tags=["attachment", "archive", "nested"],
-                    i18n_key="attach.archive_nested",
-                    i18n_params={"name": name, "nested": nested[:10]},
                 )
             )
         return out
@@ -588,17 +542,12 @@ class AttachmentAnalyzer(BaseAnalyzer):
             sev, fid = Severity.HIGH, "ATTACH_MACRO_AUTOEXEC"
             desc = (f"Legacy OLE document with autoexec trigger(s) {autoexec} in its byte stream — "
                     "runs automatically on open. Detected statically.")
-            i18n_key = "attach.ole_macro_autoexec"
-            i18n_params = {"autoexec": autoexec}
         elif has_vba:
             sev, fid = Severity.MEDIUM, "ATTACH_MACRO_PRESENT"
             desc = ("Legacy OLE document appears to contain VBA macro storage (Office 97-2003 format), "
                     "a classic macro-malware carrier.")
-            i18n_key = "attach.ole_macro_present"
-            i18n_params = {}
         else:
             return []
-        i18n_params["filename"] = att.filename
         return [
             self.finding(
                 id=fid,
@@ -609,8 +558,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 confidence=0.7,
                 recommendation="Do not enable macros. Verify the sender out-of-band.",
                 tags=["attachment", "macro", "ole", "legacy"],
-                i18n_key=i18n_key,
-                i18n_params=i18n_params,
             )
         ]
 
@@ -639,8 +586,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 confidence=0.75 if high else 0.6,
                 recommendation="Open only in a sandboxed viewer with JavaScript disabled.",
                 tags=["attachment", "pdf", "active-content"],
-                i18n_key="attach.pdf_active_content",
-                i18n_params={"filename": att.filename, "found": found},
             )
         ]
 
@@ -650,7 +595,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
     def _virustotal(self, att: Attachment, config: Config, base: dict) -> list[Finding]:
         if not config.attachment.enable_virustotal:
             return []
-        key = config.virustotal_key()
+        key = os.environ.get("VIRUSTOTAL_API_KEY")
         if not key:
             return [
                 self.finding(
@@ -659,19 +604,15 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     title="VirusTotal lookup skipped (no API key)",
                     description=(
                         "attachment.enable_virustotal is on but no API key is set in the "
-                        f"'{config.secrets.virustotal_key_env}' environment variable."
+                        "'VIRUSTOTAL_API_KEY' environment variable."
                     ),
                     evidence={"sha256": att.sha256},
                     tags=["attachment", "virustotal", "skipped"],
-                    i18n_key="attach.vt_skipped",
-                    i18n_params={"key_env": config.secrets.virustotal_key_env},
                 )
             ]
         if not att.sha256:
             return []
         try:
-            import requests  # installed, but guard defensively
-
             resp = requests.get(
                 f"https://www.virustotal.com/api/v3/files/{att.sha256}",
                 headers={"x-apikey": key},
@@ -686,8 +627,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     description=f"Hash lookup errored: {exc}.",
                     evidence={"sha256": att.sha256, "error": str(exc)},
                     tags=["attachment", "virustotal", "error"],
-                    i18n_key="attach.vt_error",
-                    i18n_params={"error": str(exc)},
                 )
             ]
         if resp.status_code == 404:
@@ -699,7 +638,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     description="No prior submission of this file hash was found.",
                     evidence={"sha256": att.sha256},
                     tags=["attachment", "virustotal"],
-                    i18n_key="attach.vt_unknown",
                 )
             ]
         try:
@@ -718,8 +656,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     confidence=0.95,
                     recommendation="Confirmed-bad hash. Block and hunt for other recipients.",
                     tags=["attachment", "virustotal", "malicious"],
-                    i18n_key="attach.vt_malicious",
-                    i18n_params={"malicious": malicious},
                 )
             ]
         return [
@@ -730,7 +666,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 description="Hash is known to VirusTotal and currently flagged by 0 engines.",
                 evidence={"sha256": att.sha256, "vt_malicious": 0},
                 tags=["attachment", "virustotal"],
-                i18n_key="attach.vt_clean",
             )
         ]
 
@@ -752,7 +687,6 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 description="python-magic and oletools are installed; using enhanced static analysis.",
                 evidence={"optional_tools": "all present"},
                 tags=["attachment", "capability"],
-                i18n_key="attach.capabilities",
             )
         return self.finding(
             id="ATTACH_DEGRADED",
@@ -765,6 +699,4 @@ class AttachmentAnalyzer(BaseAnalyzer):
             ),
             evidence={"missing_tools": missing},
             tags=["attachment", "capability", "degraded"],
-            i18n_key="attach.degraded",
-            i18n_params={"missing": ", ".join(missing)},
         )

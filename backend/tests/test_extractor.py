@@ -11,7 +11,6 @@ import extractor.main as ex
 from api.main import app
 from core.config import Config
 from intake.main import evidence_text
-from intake.schema import SourceType
 from investigator.client import MockLlmClient
 from investigator.schema import ChatResult
 from store.main import SessionStore

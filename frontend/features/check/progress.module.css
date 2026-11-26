@@ -1,0 +1,24 @@
+/* Terminal-style progress screen. Fills the page below the top bar. */
+.tui { display: flex; flex-direction: column; gap: 2px; max-width: 1180px; margin: -24px auto -40px;
+	min-height: calc(100vh - var(--top) - 72px); padding: 14px 18px; overflow-x: auto;
+	font: 20px/2.6 var(--term); background: #0a0a0c; border: 1px solid var(--line); }
+.head { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 8px; margin-bottom: 4px;
+	border-bottom: 1px solid var(--line); color: var(--bone-300); }
+.head b { color: var(--bone); font-weight: 500; }
+.group { margin-top: 8px; color: #a8801c; }
+.group.err { color: var(--blood-bright); }
+.row { display: grid; grid-template-columns: 2ch 3ch 19ch 8ch 15ch minmax(0, 1fr); white-space: pre; padding: 0 6px; margin: 0 -6px; color: #5d5a54; }
+.row .gl { color: #a8801c; }
+.row .nt { color: var(--bone-300); overflow: hidden; text-overflow: ellipsis; }
+.row.on { color: var(--bone); }
+.row.sel { background: #1b1b20; color: #fff; }
+.row.sel .cur::before { content: '❯'; color: #ff4655; }
+.bar { color: var(--bone); }
+.bar .e { color: #34343a; }
+.row:not(.on) .bar { color: #5d5a54; }
+.hit .bar, .hit .st, .err .bar, .err .st { color: #ff4655; }
+.done .bar, .done .st { color: #3fbf7f; }
+.clear .bar, .clear .st { color: #77736b; }
+.dim .bar, .dim .st, .warn .bar, .warn .st { color: var(--mustard); }
+.back { align-self: flex-start; margin-top: 12px; }
+@media (max-width: 820px) { .tui { font-size: 13px; margin: -8px -8px -32px; } }

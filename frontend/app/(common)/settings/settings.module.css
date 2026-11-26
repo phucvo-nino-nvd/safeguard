@@ -1,0 +1,15 @@
+.toggle { display: grid; grid-template-columns: 1fr auto; gap: 4px 24px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+.toggle:first-child { border-top: 0; padding-top: 0; }
+.toggle b { font-weight: 600; color: var(--bone-pure); }
+.toggle small { grid-column: 1; font-size: 14px; color: var(--bone-400); line-height: 21px; }
+.sub { padding-left: 28px; }
+.switch { grid-row: 1 / span 2; grid-column: 2; position: relative; width: 74px; height: 30px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.switch span { display: grid; place-items: center; height: 100%; border: 1.5px solid var(--bone-400); color: var(--bone-400);
+	font: 500 12px var(--mono); letter-spacing: .1em; }
+.switch span::before { content: 'TẮT'; }
+.switch input:checked + span { border-color: var(--blood-bright); background: var(--blood); color: var(--bone-pure); }
+.switch input:checked + span::before { content: 'BẬT'; }
+.switch input:disabled + span { opacity: .4; }
+.switch input:focus-visible + span { outline: 2px solid var(--blood-bright); outline-offset: 2px; }
+.field { display: grid; gap: 6px; }

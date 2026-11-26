@@ -77,8 +77,8 @@ def roc_curve(y_true: Sequence[int], y_score: Sequence[float]) -> list[tuple[flo
 # --------------------------------------------------------------------------- #
 # SVG charts (self-contained, brand palette)
 # --------------------------------------------------------------------------- #
-def svg_roc(points: list[tuple[float, float]], auc: float, size: int = 300) -> str:
-    pad = 34
+def svg_roc(points: list[tuple[float, float]], auc: float) -> str:
+    size, pad = 300, 34
     inner = size - 2 * pad
 
     def xy(fpr: float, tpr: float) -> tuple[float, float]:
@@ -102,7 +102,7 @@ def svg_roc(points: list[tuple[float, float]], auc: float, size: int = 300) -> s
 </svg>"""
 
 
-def svg_confusion(tp: int, fp: int, tn: int, fn: int, size: int = 300) -> str:
+def svg_confusion(tp: int, fp: int, tn: int, fn: int) -> str:
     pad, cell = 46, 92
     cells = [
         (0, 0, "TN", tn, TOXIC), (1, 0, "FP", fp, MUSTARD),
@@ -130,8 +130,8 @@ def svg_confusion(tp: int, fp: int, tn: int, fn: int, size: int = 300) -> str:
 </svg>"""
 
 
-def svg_bars(items: list[tuple[str, float]], title: str = "SIGNAL ABLATION (AUC drop)", width: int = 380) -> str:
-    row_h, pad_top, pad_left = 26, 40, 130
+def svg_bars(items: list[tuple[str, float]], title: str = "SIGNAL ABLATION (AUC drop)") -> str:
+    width, row_h, pad_top, pad_left = 380, 26, 40, 130
     height = pad_top + row_h * len(items) + 16
     maxv = max((abs(v) for _, v in items), default=1.0) or 1.0
     bar_area = width - pad_left - 62  # reserve room so value labels never clip

@@ -12,25 +12,24 @@ unresolvable never lowers risk — it is reported as ``unknown``/``unresolvable`
 
 from __future__ import annotations
 
+import base64
+import csv
+import io
 import json
+import os
 import sqlite3
+import zipfile
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Iterable, Optional
+from urllib.parse import urlsplit
+
+import requests
 
 from core.config import ROOT, Config
-from core.domains import domain_of_email, is_ip, is_private_ip, registered_domain
+from core.domains import is_ip, is_private_ip, registered_domain
 from core.logging import get_logger
 
 log = get_logger("threat_intel")
-
-_REPO_ROOT = ROOT  # backend/core (data/ lives there)
-
-
-def _resolve(path: str | Path) -> Path:
-    p = Path(path)
-    return p if p.is_absolute() else _REPO_ROOT / p
-
 
 # Free, no-key feeds. URLs are best-effort; a fetch failure degrades gracefully.
 _FEED_URLS = {
@@ -40,16 +39,16 @@ _FEED_URLS = {
     "phishstats": "https://phishstats.info/phish_score.csv",
     "tranco": "https://tranco-list.eu/top-1m.csv.zip",  # allowlist base (zip of CSV)
 }
+_TRANCO_LIMIT = 100_000
 
 
 class ThreatIntelStore:
     """Local SQLite reputation store with offline-first bootstrap + optional live sync."""
 
     def __init__(self, config: Config):
-        self.config = config
         self.tcfg = config.threat_intel
-        self.db_path = _resolve(self.tcfg.db_path)
-        self.snapshot_path = _resolve(self.tcfg.snapshot_path)
+        self.db_path = ROOT / self.tcfg.db_path
+        self.snapshot_path = ROOT / self.tcfg.snapshot_path
         self._conn: Optional[sqlite3.Connection] = None
 
     # -- lifecycle -----------------------------------------------------------
@@ -90,10 +89,10 @@ class ThreatIntelStore:
     def _is_empty(conn: sqlite3.Connection) -> bool:
         return conn.execute("SELECT COUNT(*) FROM indicators").fetchone()[0] == 0
 
-    def _load_snapshot(self, conn: sqlite3.Connection) -> int:
+    def _load_snapshot(self, conn: sqlite3.Connection) -> None:
         if not self.snapshot_path.is_file():
             log.info("no embedded snapshot at %s", self.snapshot_path)
-            return 0
+            return
         rows = []
         now = _now()
         for line in self.snapshot_path.read_text(encoding="utf-8").splitlines():
@@ -113,7 +112,6 @@ class ThreatIntelStore:
             "INSERT OR REPLACE INTO indicators(value,kind,verdict,source,added) VALUES (?,?,?,?,?)", rows)
         conn.commit()
         log.info("bootstrapped %d indicators from snapshot", len(rows))
-        return len(rows)
 
     # -- lookups (offline) ---------------------------------------------------
     def lookup_domain(self, domain: Optional[str]) -> dict:
@@ -125,7 +123,7 @@ class ThreatIntelStore:
         rows = conn.execute(
             "SELECT verdict, source FROM indicators WHERE kind='domain' AND value IN (?,?)",
             (domain, reg)).fetchall()
-        return self._verdict_from_rows(rows, kind="domain")
+        return self._verdict_from_rows(rows)
 
     def lookup_url(self, url: Optional[str]) -> dict:
         if not url:
@@ -133,10 +131,9 @@ class ThreatIntelStore:
         conn = self.connect()
         rows = conn.execute(
             "SELECT verdict, source FROM indicators WHERE kind='url' AND value=?", (url.lower(),)).fetchall()
-        res = self._verdict_from_rows(rows, kind="url")
+        res = self._verdict_from_rows(rows)
         if res["reputation"] in ("unknown", "clean"):
             # fall back to the URL's domain reputation
-            from urllib.parse import urlsplit
             host = (urlsplit(url).hostname or "")
             dom = self.lookup_domain(host)
             if dom["reputation"] not in ("unknown", "clean"):
@@ -151,10 +148,10 @@ class ThreatIntelStore:
         conn = self.connect()
         rows = conn.execute(
             "SELECT verdict, source FROM indicators WHERE kind='ip' AND value=?", (ip,)).fetchall()
-        return self._verdict_from_rows(rows, kind="ip")
+        return self._verdict_from_rows(rows)
 
     @staticmethod
-    def _verdict_from_rows(rows: list, kind: str) -> dict:
+    def _verdict_from_rows(rows: list) -> dict:
         if not rows:
             return _rep("unknown")
         sources = sorted({r[1] for r in rows})
@@ -174,17 +171,12 @@ class ThreatIntelStore:
                 "db_path": str(self.db_path)}
 
     # -- live sync (opt-in; `scop3 feeds update`) ----------------------------
-    def sync(self, feeds: Optional[Iterable[str]] = None) -> dict:
+    def sync(self) -> dict:
         """Download the configured free/no-key feeds into the local DB. Best-effort."""
-        try:
-            import requests
-        except ImportError:
-            return {"error": "requests not installed"}
-        feeds = list(feeds or self.tcfg.feeds)
         conn = self.connect()
         results: dict[str, object] = {}
         headers = {"User-Agent": self.tcfg.user_agent}
-        for name in feeds:
+        for name in self.tcfg.feeds:
             url = _FEED_URLS.get(name)
             if not url:
                 results[name] = "unknown feed"
@@ -221,7 +213,6 @@ class ThreatIntelStore:
                 elif "." in line:  # a bare domain
                     yield (line.lower(), "domain", "malicious", name, now)
         elif name == "phishstats":
-            import csv
             # Parse as real CSV: phishstats quotes the URL field, which often contains commas —
             # a naive split shatters such URLs and stores a truncated (never-matching) fragment.
             for row in csv.reader(text.splitlines()):
@@ -237,15 +228,13 @@ class ThreatIntelStore:
                 yield (dom, "domain", "allow", "tranco", now)
 
     @staticmethod
-    def _tranco_domains(resp, limit: int = 100_000) -> Iterable[str]:
-        import io
-        import zipfile
+    def _tranco_domains(resp) -> Iterable[str]:
         try:
             zf = zipfile.ZipFile(io.BytesIO(resp.content))
             name = zf.namelist()[0]
             with zf.open(name) as fh:
                 for i, raw in enumerate(fh):
-                    if i >= limit:
+                    if i >= _TRANCO_LIMIT:
                         break
                     parts = raw.decode("utf-8", "ignore").strip().split(",")
                     if len(parts) >= 2:
@@ -256,16 +245,12 @@ class ThreatIntelStore:
     # -- optional keyed live lookups (OFF by default) ------------------------
     def live_url_reputation(self, url: str) -> Optional[dict]:
         """Query keyed APIs if enabled + key present. Returns None when nothing ran."""
-        try:
-            import requests
-        except ImportError:
-            return None
         cfg = self.tcfg
-        if cfg.enable_urlhaus and self.config.urlhaus_key():
+        if cfg.enable_urlhaus and os.environ.get("URLHAUS_AUTH_KEY"):
             try:
                 r = requests.post("https://urlhaus-api.abuse.ch/v1/url/",
                                   data={"url": url}, timeout=cfg.sync_timeout,
-                                  headers={"Auth-Key": self.config.urlhaus_key(),
+                                  headers={"Auth-Key": os.environ.get("URLHAUS_AUTH_KEY"),
                                            "User-Agent": cfg.user_agent})
                 j = r.json()
                 if j.get("query_status") == "ok":
@@ -273,12 +258,11 @@ class ThreatIntelStore:
                                 detail=f"URLhaus: {j.get('threat', 'listed')}")
             except Exception:  # noqa: BLE001
                 pass
-        if cfg.enable_virustotal and self.config.virustotal_key():
+        if cfg.enable_virustotal and os.environ.get("VIRUSTOTAL_API_KEY"):
             try:
-                import base64
                 uid = base64.urlsafe_b64encode(url.encode()).decode().strip("=")
                 r = requests.get(f"https://www.virustotal.com/api/v3/urls/{uid}",
-                                 headers={"x-apikey": self.config.virustotal_key(),
+                                 headers={"x-apikey": os.environ.get("VIRUSTOTAL_API_KEY"),
                                           "User-Agent": cfg.user_agent}, timeout=cfg.sync_timeout)
                 if r.status_code == 200:
                     stats = r.json()["data"]["attributes"]["last_analysis_stats"]
@@ -294,10 +278,6 @@ class ThreatIntelStore:
     def geoip(self, ip: str) -> Optional[dict]:
         """Keyless IP geolocation (ip-api / freeipapi / ipwho.is). None if all fail/offline."""
         if not ip or is_private_ip(ip) or not is_ip(ip):
-            return None
-        try:
-            import requests
-        except ImportError:
             return None
         endpoints = {
             "ip-api.com": f"http://ip-api.com/json/{ip}",
@@ -323,7 +303,6 @@ class ThreatIntelStore:
 
 
 def _host(url: str) -> str:
-    from urllib.parse import urlsplit
     return (urlsplit(url).hostname or "").lower()
 
 

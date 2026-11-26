@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
@@ -30,6 +31,7 @@ from verifiers.main import call_tool, enabled_tools
 
 log = get_logger("llm.assistant")
 
+_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 SYSTEM_PROMPT = (
     "You are SafeGuard, a buyer-protection assistant for second-hand electronics purchases in "
     "Vietnam (Chợ Tốt, Facebook Marketplace, Zalo, Shopee...). You help the BUYER decide whether a "
@@ -54,8 +56,7 @@ SYSTEM_PROMPT = (
 
 def _locale_line(config: Config) -> str:
     """Steer the reply language without editing the frozen system prompt (appended per-run)."""
-    lang = (getattr(config, "language", "vi") or "vi").lower()
-    if lang == "vi":
+    if (config.language or "vi").lower() == "vi":
         return "\nLuôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn."
     return "\nAlways reply in English."
 
@@ -71,10 +72,9 @@ class Assistant:
     def available(self) -> bool:
         return bool(self.config.assistant.enable_assistant and self.client.available())
 
-    def run(self, session_id: str, user_msg: str, attachments: Optional[list[dict]] = None,
-            config: Optional[Config] = None) -> Iterator[dict]:
+    def run(self, session_id: str, user_msg: str, attachments: Optional[list[dict]] = None) -> Iterator[dict]:
         try:
-            yield from self._run(session_id, user_msg, attachments or [], config or self.config)
+            yield from self._run(session_id, user_msg, attachments or [], self.config)
         except Exception as exc:  # noqa: BLE001 — never raise into the SSE stream
             log.debug("assistant run failed: %s", exc)
             yield {"type": "error", "error": type(exc).__name__}
@@ -132,7 +132,7 @@ class Assistant:
                 yield {"type": "tool_result", "name": name, "result": tool_result}
                 content_str = json.dumps(tool_result)[:4000]
                 store.add_message(session_id, "tool", content_str, tool_name=name)
-                messages.append({"role": "tool", "content": content_str})
+                messages.append({"role": "tool", "content": content_str, "tool_call_id": call.get("id")})
             final = content
 
         yield {"type": "done", "content": final or "(reached the tool-iteration limit)"}
@@ -142,7 +142,7 @@ class Assistant:
         """Pure streaming turn (no tools): real token-by-token output."""
         parts: list[str] = []
         result: Optional[ChatResult] = None
-        for kind, payload in self.client.stream(messages, images=images, tools=None):
+        for kind, payload in self.client.stream(messages, images=images):
             if kind == "token":
                 parts.append(payload)
                 yield {"type": "token", "text": payload}
@@ -160,8 +160,6 @@ class Assistant:
         """Replay a pre-computed answer as small token chunks for the typing effect."""
         for i in range(0, len(text or ""), size):
             yield {"type": "token", "text": text[i:i + size]}
-
-    _SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
     def _refresh_case(self, session_id: str, config: Config):
         """Re-extract when the evidence changed since the last facts version, then assess the case.
@@ -188,7 +186,7 @@ class Assistant:
             return f.severity if isinstance(f.severity, str) else f.severity.value
 
         top = sorted((f for f in a.findings if _sev(f) != "info"),
-                     key=lambda f: self._SEV_RANK.get(_sev(f), 0), reverse=True)[:6]
+                     key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)[:6]
         case = {
             "verdict": a.verdict if isinstance(a.verdict, str) else a.verdict.value,
             "score": a.score, "summary": a.summary,
@@ -215,18 +213,6 @@ class Assistant:
 router = APIRouter(tags=["investigator"])
 
 
-def _assistant(store: SessionStore) -> Assistant:
-    return Assistant(settings_store.effective(), store, resolver=get_artifact)
-
-
-def _assistant_available() -> bool:
-    cfg = settings_store.effective()
-    try:
-        return Assistant(cfg, SessionStore(cfg)).available()
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def _vision_attachments(store: SessionStore, session_id: str) -> list:
     """Base64 images for this turn — only when vision is permitted and bytes were kept."""
     if not settings_store.effective().assistant.allow_vision:
@@ -247,12 +233,17 @@ def _vision_attachments(store: SessionStore, session_id: str) -> list:
 def assistant_status() -> JSONResponse:
     cfg = settings_store.effective()
     ac = cfg.assistant
+    try:
+        available = Assistant(cfg, SessionStore(cfg)).available()
+    except Exception:  # noqa: BLE001
+        available = False
     return JSONResponse({
-        "enabled": ac.enable_assistant, "available": _assistant_available(),
+        "enabled": ac.enable_assistant, "available": available,
         "backend": ac.backend, "model": ac.model, "vision_model": ac.vision_model,
         "permissions": {"allow_network": ac.allow_network, "allow_web_search": ac.allow_web_search,
                         "allow_web_fetch": ac.allow_web_fetch, "allow_vision": ac.allow_vision,
-                        "memory_enabled": ac.memory_enabled},
+                        "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},
+        "datalab_key": bool(os.environ.get("DATALAB_API_KEY")),
         "allowed_tools": ac.allowed_tools,
         "effective_tools": [t["name"] for t in enabled_tools(cfg)],
     })
@@ -271,7 +262,7 @@ async def assistant_chat(request: Request):
     if not session_id or not message:
         raise HTTPException(status_code=400, detail="session_id and message required")
     store = open_session_store()
-    assistant = _assistant(store)
+    assistant = Assistant(settings_store.effective(), store, resolver=get_artifact)
     if not assistant.available():
         store.close()
         raise HTTPException(status_code=501, detail="assistant disabled or unavailable")

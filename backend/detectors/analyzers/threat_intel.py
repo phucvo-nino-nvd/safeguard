@@ -9,14 +9,13 @@ as clean. Optional keyed APIs and geo-IP enrich but are never required.
 
 from __future__ import annotations
 
-from typing import Optional
-
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
-from core.domains import domain_of_email, is_private_ip, registered_domain
+from core.domains import domain_of_email, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
+from verifiers.threat_intel import ThreatIntelStore
 
 
 class ThreatIntelAnalyzer(BaseAnalyzer):
@@ -24,22 +23,24 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
     category = Category.INTEL
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
-        try:
-            from verifiers.threat_intel import ThreatIntelStore
-        except Exception as exc:  # noqa: BLE001
-            return [self._skip(f"intel store unavailable: {type(exc).__name__}")]
-
         store = ThreatIntelStore(config)
         out: list[Finding] = []
         try:
             store.connect()
         except Exception as exc:  # noqa: BLE001 — DB issues must not break analysis
-            return [self._skip(f"intel DB error: {type(exc).__name__}")]
+            reason = f"intel DB error: {type(exc).__name__}"
+            return [self.finding(
+                id="INTEL_SKIPPED", severity=Severity.INFO,
+                title="Threat-intel enrichment skipped",
+                description=reason,
+                evidence={"enable": "run `scop3 feeds update` and keep data/scop3_intel.sqlite writable"},
+                confidence=1.0, tags=["intel", "degraded"],
+            )]
 
         try:
-            out.extend(self._check_domains(artifact, store, config))
+            out.extend(self._check_domains(artifact, store))
             out.extend(self._check_urls(artifact, store, config))
-            out.extend(self._check_ips(artifact, store, config))
+            out.extend(self._check_ips(artifact, store))
         finally:
             store.close()
 
@@ -50,12 +51,11 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 description="No extracted indicator matched the local threat-intel feeds.",
                 evidence={}, confidence=1.0, tags=["intel"],
                 defense_ref="D3-DNRA",
-                i18n_key="intel.no_hits",
             ))
         return out
 
     # ------------------------------------------------------------------ #
-    def _check_domains(self, artifact, store, config) -> list[Finding]:
+    def _check_domains(self, artifact, store) -> list[Finding]:
         out: list[Finding] = []
         seen: set[str] = set()
         candidates = [registered_domain(u.host) for u in artifact.urls if u.host]
@@ -74,8 +74,6 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                     confidence=0.85, recommendation="Block and report. Treat any link as hostile.",
                     tags=["intel", "reputation", "domain"], attack_technique="T1566.002",
                     defense_ref="D3-DNRA",
-                    i18n_key="intel.malicious_domain",
-                    i18n_params={"domain": dom, "detail": rep["detail"]},
                 ))
         return out
 
@@ -96,19 +94,12 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                     evidence={"href": defang(u.href), "sources": best["sources"]},
                     confidence=0.85, tags=["intel", "reputation", "url"],
                     attack_technique="T1566.002", defense_ref="D3-URLA",
-                    i18n_key="intel.malicious_url",
-                    i18n_params={"detail": best.get("detail", "listed")},
                 ))
         return out
 
-    def _check_ips(self, artifact, store, config) -> list[Finding]:
+    def _check_ips(self, artifact, store) -> list[Finding]:
         out: list[Finding] = []
-        seen: set[str] = set()
-        ips = [h.from_ip for h in artifact.received_chain if h.from_ip]
-        for ip in ips:
-            if ip in seen:
-                continue
-            seen.add(ip)
+        for ip in dict.fromkeys(h.from_ip for h in artifact.received_chain if h.from_ip):
             rep = store.lookup_ip(ip)
             if rep["reputation"] == "malicious":
                 out.append(self.finding(
@@ -117,19 +108,5 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                     description=f"{ip} is flagged by threat intelligence ({rep['detail']}).",
                     evidence={"ip": ip, "sources": rep["sources"]},
                     confidence=0.8, tags=["intel", "reputation", "ip"], defense_ref="D3-IPR",
-                    i18n_key="intel.malicious_ip",
-                    i18n_params={"ip": ip, "detail": rep["detail"]},
                 ))
-            # geo enrichment (keyless, opt-in via network in web_live/live paths)
         return out
-
-    def _skip(self, reason: str) -> Finding:
-        return self.finding(
-            id="INTEL_SKIPPED", severity=Severity.INFO,
-            title="Threat-intel enrichment skipped",
-            description=reason,
-            evidence={"enable": "run `scop3 feeds update` and keep data/scop3_intel.sqlite writable"},
-            confidence=1.0, tags=["intel", "degraded"],
-            i18n_key="intel.skipped",
-            i18n_params={"reason": reason},
-        )

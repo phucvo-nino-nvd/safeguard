@@ -68,4 +68,4 @@ def test_missing_headers_do_not_crash():
 def test_header_injection_flagged():
     raw = b"From: a@b.com\r\nSubject: hi\r\n\r\nbody\r\n"
     a = parse_bytes(raw)
-    assert a.header("subject") == "hi"
+    assert a.headers["Subject"] == ["hi"]

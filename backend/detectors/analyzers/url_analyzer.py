@@ -52,6 +52,8 @@ import socket
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
 
+import requests
+
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import (
@@ -114,11 +116,9 @@ class UrlAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     def _score_url(self, url: UrlItem, brands: list[str], config: Config) -> list[Finding]:
         out: list[Finding] = []
-        href = url.href
-        fanged = defang(href)
         host = (url.host or "").lower() or None
         scheme = (url.scheme or "").lower() or None
-        base_ev = {"href": fanged, "source": url.source}
+        base_ev = {"href": defang(url.href), "source": url.source}
         if url.display_text:
             base_ev["display_text"] = url.display_text
 
@@ -136,8 +136,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 confidence=0.85,
                 recommendation="Do not open. Inspect the inline payload in a sandbox.",
                 tags=["url", "scheme", scheme],
-                i18n_key="url.dangerous_scheme",
-                i18n_params={"scheme": scheme},
             ))
             return out  # no host to reason about further
 
@@ -150,7 +148,7 @@ class UrlAnalyzer(BaseAnalyzer):
         # Is the registered domain itself brand-owned (e.g. office365.com, amazon.com)?
         # If so, brand tokens under it are legitimate nesting (outlook.office365.com,
         # aws.amazon.com), not impersonation — suppress the brand-spoof heuristics.
-        brand_owned = self._reg_is_brand_owned(reg, brands)
+        brand_owned = bool(reg) and reg.split(".")[0].lower() in brands
 
         # --- href vs displayed text mismatch -------------------------- #
         out.extend(self._display_mismatch(url, host, reg, base_ev))
@@ -173,8 +171,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 confidence=0.9,
                 recommendation=f"Treat as a spoof of {matched_brands[0]}. Do not enter credentials.",
                 tags=["url", "brand-spoof", "credential-capture", matched_brands[0]],
-                i18n_key="url.brand_in_subdomain",
-                i18n_params={"brand": matched_brands[0], "reg": reg},
             ))
 
         # --- punycode / IDN homoglyph --------------------------------- #
@@ -192,13 +188,11 @@ class UrlAnalyzer(BaseAnalyzer):
                 confidence=0.6,
                 recommendation="Decode the IDN and compare it against the brand it imitates.",
                 tags=["url", "idn", "punycode", "homoglyph"],
-                i18n_key="url.punycode_host",
-                i18n_params={"host": host},
             ))
 
         # Homoglyph skeleton that collapses onto a brand (paypа1.com -> paypal).
         if reg and reg_skel and reg_skel != reg and not brand_owned:
-            hit = self._brand_from_skeleton(reg_skel, brands)
+            hit = next((b for b in brands if reg_skel.split(".")[0] == ascii_skeleton(b)), None)
             if hit:
                 out.append(self.finding(
                     id="URL_HOMOGLYPH_BRAND",
@@ -214,8 +208,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     confidence=0.85,
                     recommendation=f"Treat as a spoof of {hit}. Block and report.",
                     tags=["url", "homoglyph", "brand-spoof", hit],
-                    i18n_key="url.homoglyph_brand",
-                    i18n_params={"reg": reg, "reg_skel": reg_skel, "hit": hit},
                 ))
 
         # --- lookalike / typosquat ------------------------------------ #
@@ -239,8 +231,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     "url.resolve_redirects) to reveal the destination."
                 ),
                 tags=["url", "shortener", "wrapper"],
-                i18n_key="url.shortener",
-                i18n_params={"reg": reg},
             ))
 
         # --- suspicious anatomy --------------------------------------- #
@@ -280,9 +270,6 @@ class UrlAnalyzer(BaseAnalyzer):
             confidence=0.95,
             recommendation="Do not click. The link does not go where it claims.",
             tags=["url", "href-mismatch", "deception"],
-            i18n_key="url.display_href_mismatch",
-            i18n_params={"disp_host": disp_host, "disp_reg": disp_reg,
-                         "host": host, "reg": reg},
         )]
 
     def _typosquat(
@@ -315,8 +302,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     confidence=0.8,
                     recommendation=f"Verify against the real {brand} domain before trusting.",
                     tags=["url", "typosquat", "lookalike", brand],
-                    i18n_key="url.typosquat",
-                    i18n_params={"label": label, "dist": dist, "brand": brand},
                 )]
         return []
 
@@ -343,8 +328,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 confidence=0.6,
                 recommendation="Do not trust bare-IP links from external senders.",
                 tags=["url", "ip-host", *(["private-ip"] if priv else [])],
-                i18n_key="url.ip_host_private" if priv else "url.ip_host",
-                i18n_params={"host": host},
             ))
 
         # userinfo "@" in the authority: http://paypal.com@evil.com
@@ -364,8 +347,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 confidence=0.85,
                 recommendation="Read the host to the RIGHT of the '@'. This is a disguise.",
                 tags=["url", "userinfo", "deception"],
-                i18n_key="url.userinfo_authority",
-                i18n_params={"userinfo": userinfo, "host": host},
             ))
 
         # Excessive subdomain depth.
@@ -381,8 +362,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "subdomain_labels": subs},
                 confidence=0.5,
                 tags=["url", "subdomains"],
-                i18n_key="url.excessive_subdomains",
-                i18n_params={"count": len(subs), "labels": ".".join(subs)},
             ))
 
         # Non-standard port.
@@ -400,8 +379,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "port": port, "scheme": scheme},
                 confidence=0.45,
                 tags=["url", "port"],
-                i18n_key="url.nonstandard_port" if scheme else "url.nonstandard_port_no_scheme",
-                i18n_params={"port": port, "scheme": scheme},
             ))
 
         # Percent/hex obfuscation in the host portion of the URL.
@@ -417,8 +394,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host},
                 confidence=0.6,
                 tags=["url", "obfuscation", "encoding"],
-                i18n_key="url.encoded_host",
-                i18n_params={"host": host},
             ))
         return out
 
@@ -448,8 +423,6 @@ class UrlAnalyzer(BaseAnalyzer):
             confidence=0.5,
             recommendation="Treat generic account-verification domains as untrusted.",
             tags=["url", "lure", "credential-capture"],
-            i18n_key="url.lure_domain",
-            i18n_params={"reg": reg, "tokens": ", ".join(tokens)},
         )]
 
     # ------------------------------------------------------------------ #
@@ -471,20 +444,6 @@ class UrlAnalyzer(BaseAnalyzer):
         ucfg = config.url
         if not (ucfg.allow_network and ucfg.resolve_redirects):
             return []  # egress not authorised: emit nothing network-related
-
-        try:
-            import requests  # guarded: 'requests' is in the installed set, but stay safe
-        except ImportError:
-            return [self.finding(
-                id="URL_REDIRECT_SKIPPED",
-                severity=Severity.INFO,
-                title="Redirect resolution skipped (requests unavailable)",
-                description="Network resolution was enabled but 'requests' is not installed.",
-                evidence={"enable": "pip install requests"},
-                confidence=1.0,
-                tags=["url", "degraded"],
-                i18n_key="url.redirect_skipped",
-            )]
 
         allowlist = {h.lower() for h in ucfg.host_allowlist}
         out: list[Finding] = []
@@ -519,8 +478,6 @@ class UrlAnalyzer(BaseAnalyzer):
                         description=f"HEAD request for the link failed: {type(exc).__name__}.",
                         evidence={"href": fanged, "error": type(exc).__name__},
                         confidence=1.0, tags=["url", "redirect", "network-error"],
-                        i18n_key="url.redirect_error",
-                        i18n_params={"error": type(exc).__name__},
                     ))
                     blocked = ("error", host)
                     break
@@ -546,8 +503,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     confidence=0.8,
                     recommendation="Do not resolve this link outside a locked-down sandbox.",
                     tags=["url", "redirect", "ssrf", "blocked"],
-                    i18n_key="url.redirect_blocked_internal",
-                    i18n_params={"blocked_host": blocked[1]},
                 ))
             elif blocked and blocked[0] == "host":
                 out.append(self.finding(
@@ -559,8 +514,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     ),
                     evidence={"href": fanged, "blocked_host": blocked[1]},
                     confidence=0.5, tags=["url", "redirect", "allowlist"],
-                    i18n_key="url.redirect_blocked_host",
-                    i18n_params={"blocked_host": blocked[1]},
                 ))
 
             if excessive:
@@ -570,8 +523,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     description=(f"The link kept redirecting past the cap of {ucfg.max_redirects} hops."),
                     evidence={"href": fanged, "max_redirects": ucfg.max_redirects},
                     confidence=0.6, tags=["url", "redirect"],
-                    i18n_key="url.redirect_excessive",
-                    i18n_params={"max_redirects": ucfg.max_redirects},
                 ))
 
             if final_host and final_host != host0 and not blocked:
@@ -587,8 +538,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     confidence=0.7,
                     recommendation="Score the landing host, not the wrapper.",
                     tags=["url", "redirect", "landing"],
-                    i18n_key="url.redirect_landing",
-                    i18n_params={"host0": host0, "final_host": final_host},
                 ))
         return out
 
@@ -611,26 +560,6 @@ class UrlAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     # Small parsing helpers
     # ------------------------------------------------------------------ #
-    @staticmethod
-    def _reg_is_brand_owned(reg: Optional[str], brands: list[str]) -> bool:
-        """True if the registered domain's own label is a known brand (i.e. brand-owned).
-
-        ``office365.com`` and ``amazon.com`` are brand-owned, so brand tokens nested under
-        them (``outlook.office365.com``, ``aws.amazon.com``) are legitimate, not spoofs.
-        """
-        if not reg:
-            return False
-        return reg.split(".")[0].lower() in brands
-
-    @staticmethod
-    def _brand_from_skeleton(reg_skel: str, brands: list[str]) -> Optional[str]:
-        """Return a brand whose SKELETON equals the skeleton's domain label."""
-        label = reg_skel.split(".")[0]
-        for brand in brands:
-            if label == ascii_skeleton(brand):
-                return brand
-        return None
-
     @staticmethod
     def _host_from_text(text: str) -> Optional[str]:
         """Extract a host from display text that is itself a URL or a bare host."""

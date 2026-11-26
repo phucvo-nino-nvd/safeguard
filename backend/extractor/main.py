@@ -29,6 +29,14 @@ from extractor.schema import ExtractedFacts, ExtractRequest, Fact, FactsVersion,
 from investigator.client import make_client
 from store.main import open_session_store
 
+router = APIRouter(tags=["extractor"])
+
+# 2tr5 / 2,5 triệu / 15 củ  ->  millions;  500k / 500 nghìn  ->  thousands;  15.000.000đ -> plain
+_MILLION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|cu)(?![a-z])(\d{1,3})?(?!\d)")
+_THOUSAND = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:nghin|ngan|k)(?![a-z])")
+_PLAIN = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?![\d.,]\d)")
+_FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
+
 SYSTEM_PROMPT = (
     "You extract facts from a second-hand purchase in Vietnam (chat text, OCR'd screenshots, "
     "listings) for a buyer-protection tool.\n"
@@ -106,12 +114,6 @@ def _grounded(fact: Fact, evidence: dict[str, str]) -> bool:
     return bool(text and fact.quote.strip() and _norm(fact.quote) in _norm(text))
 
 
-# 2tr5 / 2,5 triệu / 15 củ  ->  millions;  500k / 500 nghìn  ->  thousands;  15.000.000đ -> plain
-_MILLION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|cu)(?![a-z])(\d{1,3})?(?!\d)")
-_THOUSAND = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:nghin|ngan|k)(?![a-z])")
-_PLAIN = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?![\d.,]\d)")
-
-
 def parse_vnd(text: str) -> Optional[int]:
     """First Vietnamese money amount in ``text`` as integer VND, or None."""
     s = fold_vi(text or "")[0].lower()
@@ -131,9 +133,6 @@ def account_digits(text: str) -> Optional[str]:
     return max(runs, key=len) if runs else None
 
 
-_FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
-
-
 def _fence(evidence: dict[str, str]) -> str:
     """Wrap each text as an <evidence> block; neutralise tags inside so data cannot close the fence."""
     return "\n\n".join(
@@ -151,9 +150,6 @@ def _json_body(content: str) -> str:
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
-router = APIRouter(tags=["extractor"])
-
-
 def session_evidence(store, session_id: str) -> dict[str, str]:
     """{artifact_id: evidence text} of a session, in upload order."""
     return {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}

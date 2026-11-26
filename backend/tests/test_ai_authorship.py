@@ -16,7 +16,7 @@ from core.config import Config
 from detectors.schema import Category, Severity
 from intake.schema import EmailArtifact
 from intake.parser import parse_file
-from detectors.judge import Judge
+from detectors import judge as llm_judge
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -163,9 +163,7 @@ def test_html_only_body_is_analysable(config: Config) -> None:
 def test_judge_unavailable_by_default(config: Config) -> None:
     # Default backend is 'ollama' with a localhost URL; available() is a cheap
     # probe (requests present) but judge() must return None with nothing listening.
-    judge = Judge()
-    # No network assertion on available(); the real guarantee is judge() is safe.
-    out = judge.judge("some text", config)
+    out = llm_judge.judge("some text", config)
     assert out is None or ("p_ai" in out)
 
 
@@ -177,9 +175,9 @@ def test_judge_disabled_leaves_no_judge_signal(config: Config) -> None:
 
 
 def test_judge_coerce_parses_messy_json() -> None:
-    parsed = Judge._coerce('Here is my verdict: {"p_ai": 1.4, "phishing_intent": "0.9", "reasoning": "x"}')
+    parsed = llm_judge._coerce('Here is my verdict: {"p_ai": 1.4, "phishing_intent": "0.9", "reasoning": "x"}')
     assert parsed is not None
     assert parsed["p_ai"] == 1.0  # clamped
     assert parsed["phishing_intent"] == 0.9
-    assert Judge._coerce("not json at all") is None
-    assert Judge._coerce('{"reasoning": "no p_ai here"}') is None
+    assert llm_judge._coerce("not json at all") is None
+    assert llm_judge._coerce('{"reasoning": "no p_ai here"}') is None

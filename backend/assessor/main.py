@@ -26,7 +26,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from math import prod
 from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Optional, Union
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -38,7 +38,6 @@ from assessor.schema import (AnalysisResult, CaseAssessment, CaseVerdict, Eviden
                              SignalContribution, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
-from detectors.analyzers.base import BaseAnalyzer
 from core.textutils import fold_vi, match_phrases
 from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
 from extractor.schema import TransactionFacts
@@ -47,6 +46,32 @@ from intake.schema import EmailArtifact, SourceType
 from store.main import SessionStore, get_artifact, open_session_store, remember
 
 log = get_logger("risk_engine")
+router = APIRouter(tags=["assessor"])
+
+# Single source of truth for the optional trained-model location (writer in
+# eval/benchmark.py and reader here must agree, regardless of CWD).
+MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
+
+# ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
+# NOT_CHECKED / TOOL_ERROR statuses when they are.
+NOT_CHECKED = ["bank_account_reputation", "market_price", "reverse_image"]
+
+_KEY_FACTS = ("product", "asking_price", "payment_method")
+_SUMMARY = {
+    CaseVerdict.HIGH_RISK: "Rủi ro cao: dừng giao dịch, không chuyển tiền hay gửi mã OTP.",
+    CaseVerdict.SUSPICIOUS: "Có dấu hiệu đáng ngờ: chỉ trả tiền sau khi đã kiểm tra hàng tận tay.",
+    CaseVerdict.VERIFICATION_REQUIRED: "Chưa đủ thông tin để đánh giá: thiếu dữ kiện không có nghĩa là an toàn.",
+    CaseVerdict.LOW_RISK: "Chưa thấy dấu hiệu rủi ro và bạn được kiểm tra hàng trước khi trả tiền. "
+                          "Vẫn kiểm tra kỹ máy khi nhận.",
+}
+
+# Generic analyzer findings that describe the same KIND of signal as a transaction rule (or as each
+# other). Only within a family, and only on the same words, is a finding a duplicate.
+_FAMILY = {
+    "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
+    "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
+    "TXN_PRESSURE": "pressure", "CONTENT_URGENCY": "pressure",
+}
 
 
 class RiskEngine:
@@ -57,8 +82,7 @@ class RiskEngine:
 
     # -- per-finding probability-like weight ---------------------------------
     def _finding_p(self, f: Finding) -> float:
-        sev = f.severity if isinstance(f.severity, str) else f.severity.value
-        points = float(self.sev_points.get(sev, 0.0))
+        points = float(self.sev_points.get(f.severity, 0.0))
         weight = float(self.weights.get(self._cat_value(f.category), 1.0))
         p = points * float(f.confidence) * weight / 100.0
         return max(0.0, min(0.99, p))
@@ -80,21 +104,18 @@ class RiskEngine:
         analyzer_status: Optional[dict[str, str]] = None,
         ml_score: Optional[float] = None,
     ) -> AnalysisResult:
-        scoring = findings  # findings drive the score; INFO ones contribute ~0
-        per_finding = {id(f): self._finding_p(f) for f in scoring}
-        all_ps = list(per_finding.values())
-        total_p = self._noisy_or(all_ps)
-        final_score = round(100.0 * total_p, 1)
+        per_finding = {id(f): self._finding_p(f) for f in findings}
+        final_score = round(100.0 * self._noisy_or(list(per_finding.values())), 1)
 
         # Group by category for attribution.
         by_cat: dict[str, list[Finding]] = {}
-        for f in scoring:
+        for f in findings:
             by_cat.setdefault(self._cat_value(f.category), []).append(f)
 
         contributions: list[SignalContribution] = []
         marginals: dict[str, float] = {}
-        for cat, cat_findings in by_cat.items():
-            others = [per_finding[id(f)] for f in scoring if self._cat_value(f.category) != cat]
+        for cat in by_cat:
+            others = [per_finding[id(f)] for f in findings if self._cat_value(f.category) != cat]
             score_without = 100.0 * self._noisy_or(others)
             marginals[cat] = max(0.0, final_score - score_without)
 
@@ -102,7 +123,7 @@ class RiskEngine:
         for cat, cat_findings in by_cat.items():
             cat_raw = 100.0 * self._noisy_or([per_finding[id(f)] for f in cat_findings])
             contribution = round(final_score * marginals[cat] / marginal_sum, 1)
-            top = max(cat_findings, key=lambda f: self._finding_p(f))
+            top = max(cat_findings, key=self._finding_p)
             contributions.append(
                 SignalContribution(
                     signal=cat,
@@ -117,7 +138,7 @@ class RiskEngine:
         contributions.sort(key=lambda c: c.contribution, reverse=True)
 
         verdict = self._verdict(final_score)
-        result = AnalysisResult(
+        return AnalysisResult(
             artifact_ref=artifact.artifact_id if artifact else "unknown",
             created_at=datetime.now(timezone.utc),
             findings=list(findings),
@@ -129,7 +150,6 @@ class RiskEngine:
             analyzer_status=analyzer_status or {},
             ml_score=ml_score,
         )
-        return result
 
     def _verdict(self, score: float) -> Verdict:
         if score >= self.config.scoring.likely_phishing_threshold:
@@ -145,14 +165,10 @@ class RiskEngine:
         contributions: list[SignalContribution],
         findings: list[Finding],
     ) -> str:
-        n_high = sum(
-            1 for f in findings
-            if (f.severity if isinstance(f.severity, str) else f.severity.value) in ("high", "critical")
-        )
-        verdict_label = verdict.value if isinstance(verdict, Verdict) else verdict
+        n_high = sum(1 for f in findings if f.severity in ("high", "critical"))
         top = contributions[0].signal if contributions else "none"
         return (
-            f"Verdict: {verdict_label.replace('_', ' ')} (score {score}/100). "
+            f"Verdict: {verdict.value.replace('_', ' ')} (score {score}/100). "
             f"{n_high} high/critical finding(s). "
             f"Primary driver: {top}."
         )
@@ -164,40 +180,22 @@ def feature_vector(findings: list[Finding], config: Config) -> dict[str, float]:
     Deliberately simple and interpretable: per-category max severity rank + finding count.
     Reported *alongside* the rules score, never replacing it.
     """
-    cats = [c.value for c in Category]
     feats: dict[str, float] = {}
-    for c in cats:
-        cat_findings = [
-            f for f in findings
-            if (f.category if isinstance(f.category, str) else f.category.value) == c
-        ]
-        max_rank = max(
-            (Severity(f.severity if isinstance(f.severity, str) else f.severity.value).rank
-             for f in cat_findings),
-            default=0,
-        )
+    for c in (c.value for c in Category):
+        cat_findings = [f for f in findings if f.category == c]
+        max_rank = max((Severity(f.severity).rank for f in cat_findings), default=0)
         feats[f"{c}_count"] = float(len(cat_findings))
         feats[f"{c}_maxsev"] = float(max_rank)
     return feats
 
 
-
 # --------------------------------------------------------------------------- #
 # Full static chain (was scop3/pipeline.py)
 # --------------------------------------------------------------------------- #
-# Single source of truth for the optional trained-model location (writer in
-# eval/benchmark.py and reader here must agree, regardless of CWD).
-MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
-
-
-def analyze_artifact(
-    artifact: EmailArtifact,
-    config: Optional[Config] = None,
-    analyzers: Optional[Sequence[BaseAnalyzer]] = None,
-) -> AnalysisResult:
+def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
     """Run every enabled analyzer over an artifact and fold the findings into a verdict."""
     config = config or settings_store.CONFIG
-    findings, status, authorship = detect(artifact, config, analyzers)
+    findings, status, authorship = detect(artifact, config)
 
     ml_score = None
     if config.scoring.enable_ml:
@@ -273,20 +271,6 @@ def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float
 # --------------------------------------------------------------------------- #
 # Case-level assessment (a session = one purchase)
 # --------------------------------------------------------------------------- #
-# ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
-# NOT_CHECKED / TOOL_ERROR statuses when they are.
-NOT_CHECKED = ["bank_account_reputation", "market_price", "reverse_image"]
-
-_KEY_FACTS = ("product", "asking_price", "payment_method")
-_SUMMARY = {
-    CaseVerdict.HIGH_RISK: "Rủi ro cao: dừng giao dịch, không chuyển tiền hay gửi mã OTP.",
-    CaseVerdict.SUSPICIOUS: "Có dấu hiệu đáng ngờ: chỉ trả tiền sau khi đã kiểm tra hàng tận tay.",
-    CaseVerdict.VERIFICATION_REQUIRED: "Chưa đủ thông tin để đánh giá: thiếu dữ kiện không có nghĩa là an toàn.",
-    CaseVerdict.LOW_RISK: "Chưa thấy dấu hiệu rủi ro và bạn được kiểm tra hàng trước khi trả tiền. "
-                          "Vẫn kiểm tra kỹ máy khi nhận.",
-}
-
-
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
     """Per-evidence analysis: cached upload-time result, else re-run on the stored structured artifact
     (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
@@ -305,10 +289,6 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     result = analyze_artifact(artifact, config)
     remember(artifact, result)
     return result
-
-
-def _sev(f: Finding) -> str:
-    return f.severity if isinstance(f.severity, str) else f.severity.value
 
 
 def _quotes(f: Finding) -> list[str]:
@@ -336,20 +316,11 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
         for c in (f.evidence or {}).get("facts", []):
             where.setdefault(f.id, []).append(
                 Location(evidence_id=c["source"], file=files.get(c["source"]), quote=c["quote"]))
-    shown = sorted((f for f in findings if _sev(f) != "info"),
-                   key=lambda f: (Severity(_sev(f)).rank, engine._finding_p(f)), reverse=True)
-    return [Reason(finding_id=f.id, severity=_sev(f), title=f.title, explanation=f.description,
+    shown = sorted((f for f in findings if f.severity != "info"),
+                   key=lambda f: (Severity(f.severity).rank, engine._finding_p(f)), reverse=True)
+    return [Reason(finding_id=f.id, severity=f.severity, title=f.title, explanation=f.description,
                    advice=f.recommendation, where=_unique(where.get(f.id, [])))
             for f in shown]
-
-
-# Generic analyzer findings that describe the same KIND of signal as a transaction rule (or as each
-# other). Only within a family, and only on the same words, is a finding a duplicate.
-_FAMILY = {
-    "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
-    "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
-    "TXN_PRESSURE": "pressure", "CONTENT_URGENCY": "pressure",
-}
 
 
 def _norm(s: str) -> str:
@@ -419,12 +390,12 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     pay_after_inspection = bool(facts and facts.payment_method
                                 and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
                                                   _SAFE_PAYMENT))
-    if any(_sev(f) == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
+    if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
     elif scored.score >= config.scoring.suspicious_threshold:
         verdict = CaseVerdict.SUSPICIOUS
     elif (not missing and not stale and pay_after_inspection
-          and not any(_sev(f) in ("medium", "high") for f in findings)):
+          and not any(f.severity in ("medium", "high") for f in findings)):
         verdict = CaseVerdict.LOW_RISK
     else:
         verdict = CaseVerdict.VERIFICATION_REQUIRED
@@ -443,8 +414,6 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
 # --------------------------------------------------------------------------- #
 # Endpoints
 # --------------------------------------------------------------------------- #
-router = APIRouter(tags=["assessor"])
-
 
 @router.get("/result/{artifact_id}")
 def result(artifact_id: str) -> JSONResponse:

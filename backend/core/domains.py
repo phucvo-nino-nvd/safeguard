@@ -24,6 +24,7 @@ _MULTI_SUFFIXES = {
     "co.za", "co.nz", "co.kr", "co.id", "co.th",
     "com.vn", "net.vn", "org.vn", "gov.vn", "edu.vn", "info.vn", "biz.vn", "name.vn",
 }
+_PUNYCODE_RE = re.compile(r"(^|\.)xn--", re.IGNORECASE)
 
 
 def is_ip(value: Optional[str]) -> bool:
@@ -92,9 +93,6 @@ def subdomain_labels(host: Optional[str]) -> list[str]:
         return []
     prefix = host[: -(len(reg) + 1)] if host.endswith(reg) else host
     return [p for p in prefix.split(".") if p]
-
-
-_PUNYCODE_RE = re.compile(r"(^|\.)xn--", re.IGNORECASE)
 
 
 def is_punycode(host: Optional[str]) -> bool:

@@ -1,6 +1,6 @@
 """Configuration loading for Scop3.
 
-Precedence (low -> high): built-in defaults  <  ``config.yaml``  <  environment.
+Precedence (low -> high): built-in defaults  <  ``config.yaml``.
 
 Secrets (API keys) are **only ever** read from environment variables named in the config;
 they are never stored in ``config.yaml`` and never logged. This keeps the repo safe to
@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
+from dotenv import load_dotenv
 from pydantic import BaseModel, Field
+
+# backend/core: config.yaml lives here and relative data paths (data/...) resolve against it.
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT.parent / ".env")
 
 # --------------------------------------------------------------------------- #
 # Typed config schema
@@ -80,9 +85,6 @@ class UrlAnalyzerConfig(BaseModel):
             "buff.ly", "rebrand.ly", "cutt.ly", "t.ly", "rb.gy", "shorturl.at",
         ]
     )
-    enable_whois: bool = False
-    enable_tls_intel: bool = False
-    newly_registered_days: int = 90
 
 
 class AttachmentConfig(BaseModel):
@@ -103,13 +105,12 @@ class LlmJudgeConfig(BaseModel):
     base_url: str = "http://localhost:11434"
     temperature: float = 0.0
     timeout: float = 60.0
-    openai_key_env: str = "OPENAI_API_KEY"
 
 
 class OcrConfig(BaseModel):
     """OCR ingest for chat / social / web screenshots. Engines are optional (heavy)."""
 
-    engine_order: list[str] = Field(default_factory=lambda: ["easyocr", "paddleocr", "tesseract"])
+    engine_order: list[str] = Field(default_factory=lambda: ["datalab", "easyocr", "paddleocr", "tesseract"])
     languages: list[str] = Field(default_factory=lambda: ["vi", "en"])
     preprocess: bool = True          # OpenCV/Pillow: upscale, denoise, contrast, deskew
     min_confidence: float = 0.3      # drop OCR tokens below this per-token confidence
@@ -157,8 +158,6 @@ class ThreatIntelConfig(BaseModel):
     # Keyed APIs — OFF by default, graceful degradation when key absent.
     enable_urlhaus: bool = False
     enable_virustotal: bool = False
-    enable_safebrowsing: bool = False
-    enable_abuseipdb: bool = False
     # Keyless IP geolocation providers (tried in order).
     geoip_providers: list[str] = Field(default_factory=lambda: [
         "ip-api.com", "freeipapi.com", "ipwho.is",
@@ -169,13 +168,13 @@ class AssistantConfig(BaseModel):
     """Optional local-LLM phishing analyst. Everything OFF by default; egress gated.
 
     A UI settings panel edits a runtime JSON overlay (``settings_path``) applied on top of this
-    — see ``core.settings_store``. Secrets are never stored here (the openai backend reuses
-    ``Config.openai_key()``); the panel cannot set keys.
+    — see ``core.settings_store``. API keys come only from the environment (OPENAI_API_KEY,
+    OPENROUTER_API_KEY); the panel cannot set keys.
     """
 
-    enable_assistant: bool = False          # master switch
-    backend: str = "ollama"                 # 'ollama' | 'openai' | 'mock'
-    model: str = "scop3-phish"              # the shipped Modelfile tag (docs/scop3-phish.Modelfile)
+    enable_assistant: bool = True
+    backend: str = "openrouter"             # 'openrouter' | 'ollama' | 'openai' | 'mock'
+    model: str = "openai/gpt-oss-120b"
     vision_model: str = "llama3.2-vision"
     base_url: str = "http://localhost:11434"
     temperature: float = 0.1
@@ -183,12 +182,12 @@ class AssistantConfig(BaseModel):
     num_ctx: int = 8192
     max_iterations: int = 6
     memory_enabled: bool = True
-    stream: bool = True
-    # --- permissions (all OFF; network-touching tools also require allow_network) ---
-    allow_network: bool = False             # master egress gate for the assistant's tools
+    # --- permissions (network-touching tools also require allow_network) ---
+    allow_network: bool = True              # master egress gate for the assistant's tools
     allow_web_search: bool = False
     allow_web_fetch: bool = False
     allow_vision: bool = False
+    allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "analyze_content", "lookup_reputation", "check_brand", "geoip", "generate_typosquats",
     ])
@@ -200,16 +199,6 @@ class AssistantConfig(BaseModel):
     max_upload_bytes: int = 15 * 1024 * 1024
     db_path: str = "data/scop3_sessions.sqlite"
     settings_path: str = "data/scop3_settings.json"
-
-
-class SecretsConfig(BaseModel):
-    """Names of env vars to read secrets from — never the secrets themselves."""
-
-    virustotal_key_env: str = "VIRUSTOTAL_API_KEY"
-    openai_key_env: str = "OPENAI_API_KEY"
-    urlhaus_key_env: str = "URLHAUS_AUTH_KEY"
-    abuseipdb_key_env: str = "ABUSEIPDB_API_KEY"
-    safebrowsing_key_env: str = "GOOGLE_SAFEBROWSING_KEY"
 
 
 class Config(BaseModel):
@@ -225,7 +214,6 @@ class Config(BaseModel):
     platform_verify: PlatformVerifyConfig = Field(default_factory=PlatformVerifyConfig)
     threat_intel: ThreatIntelConfig = Field(default_factory=ThreatIntelConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
-    secrets: SecretsConfig = Field(default_factory=SecretsConfig)
     brands: list[str] = Field(
         default_factory=lambda: [
             "microsoft", "office365", "outlook", "google", "gmail", "apple", "icloud",
@@ -235,46 +223,20 @@ class Config(BaseModel):
         ],
     )
 
-    # --- secret access helpers (env-only) ---
-    def virustotal_key(self) -> Optional[str]:
-        return os.environ.get(self.secrets.virustotal_key_env) or None
-
-    def openai_key(self) -> Optional[str]:
-        return os.environ.get(self.secrets.openai_key_env) or None
-
-    def urlhaus_key(self) -> Optional[str]:
-        return os.environ.get(self.secrets.urlhaus_key_env) or None
-
-    def abuseipdb_key(self) -> Optional[str]:
-        return os.environ.get(self.secrets.abuseipdb_key_env) or None
-
-    def safebrowsing_key(self) -> Optional[str]:
-        return os.environ.get(self.secrets.safebrowsing_key_env) or None
+    def cloud_ocr_allowed(self) -> bool:
+        """Screenshots leave the machine only with both opt-ins and a key."""
+        a = self.assistant
+        return bool(a.allow_network and a.allow_cloud_ocr and os.environ.get("DATALAB_API_KEY"))
 
 
 # --------------------------------------------------------------------------- #
 # Loading
 # --------------------------------------------------------------------------- #
-# backend/core: config.yaml lives here and relative data paths (data/...) resolve against it.
-ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIG_NAME = "config.yaml"
-
-
-def _find_default_config() -> Optional[Path]:
-    """Look for config.yaml at the repo root (two levels up from this file)."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / DEFAULT_CONFIG_NAME
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def load_config(path: Optional[str | Path] = None) -> Config:
-    """Load config from ``path`` (or the repo's config.yaml, or built-in defaults)."""
+def load_config() -> Config:
+    """Load ``config.yaml`` next to this file (built-in defaults when it is missing)."""
     data: dict[str, Any] = {}
-    cfg_path = Path(path) if path else _find_default_config()
-    if cfg_path and cfg_path.is_file():
+    cfg_path = ROOT / "config.yaml"
+    if cfg_path.is_file():
         with open(cfg_path, "r", encoding="utf-8") as fh:
             loaded = yaml.safe_load(fh) or {}
         if not isinstance(loaded, dict):

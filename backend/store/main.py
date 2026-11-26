@@ -1,7 +1,6 @@
 """Persistent chat sessions + memory for the assistant (local SQLite).
 
-Mirrors :class:`~verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema / repo-root
-``_resolve``). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
+Mirrors :class:`~verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
 a screenshot analysed once can be re-referenced in later turns). ``build_memory`` reconstructs the
 prior conversation for the model, prefixed with a note listing the artifacts it may analyze.
 The DB (``data/scop3_sessions.sqlite``) is auto-gitignored.
@@ -18,7 +17,7 @@ from collections import OrderedDict
 from typing import TYPE_CHECKING, Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from core.config import ROOT, Config
 from core.logging import get_logger
@@ -30,13 +29,9 @@ if TYPE_CHECKING:
     from intake.schema import EmailArtifact
 
 log = get_logger("llm.sessions")
-_REPO_ROOT = ROOT  # backend/core (data/ lives there)
-MEDIA_DIR = ROOT / "data" / "sessions_media"  # screenshot bytes, kept only when vision is allowed
-
-
-def _resolve(path: str | Path) -> Path:
-    p = Path(path)
-    return p if p.is_absolute() else _REPO_ROOT / p
+MEDIA_DIR = ROOT / "data" / "sessions_media"
+CACHE_CAP = 64
+_IMAGE_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"GIF8", "image/gif"), (b"BM", "image/bmp"))
 
 
 def _now() -> str:
@@ -45,8 +40,7 @@ def _now() -> str:
 
 class SessionStore:
     def __init__(self, config: Config):
-        self.config = config
-        self.db_path = _resolve(config.assistant.db_path)
+        self.db_path = ROOT / config.assistant.db_path
         self._conn: Optional[sqlite3.Connection] = None
 
     def connect(self) -> sqlite3.Connection:
@@ -94,6 +88,8 @@ class SessionStore:
 
     def delete_session(self, sid: str) -> bool:
         conn = self.connect()
+        for (ref,) in conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND bytes_ref IS NOT NULL", (sid,)):
+            Path(ref).unlink(missing_ok=True)
         conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
@@ -156,10 +152,12 @@ class SessionStore:
 
     def get_attachments(self, sid: str) -> list[dict]:
         rows = self.connect().execute(
-            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created,text FROM attachments "
+            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact FROM attachments "
             "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()  # upload order (id is a random hex)
         return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
-                 "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7]} for r in rows]
+                 "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7],
+                 "image": bool(r[5]), "boxes": json.loads(r[8]).get("ocr_boxes", []) if r[8] else []}
+                for r in rows]
 
     def get_artifact_json(self, sid: str, artifact_id: str) -> Optional[str]:
         """The stored structured artifact (JSON) of one piece of evidence, if any."""
@@ -186,14 +184,10 @@ class SessionStore:
         return [{"version": i, "created": r[1], "facts": json.loads(r[0])} for i, r in enumerate(rows, 1)]
 
     # -- memory --------------------------------------------------------------
-    def build_memory(self, sid: str, max_messages: int = 40) -> list[dict]:
-        """Reconstruct prior turns as LLM messages, prefixed with an attachment note."""
-        out: list[dict] = []
-        for m in self.get_messages(sid)[-max_messages:]:
-            if m["role"] in ("user", "assistant"):
-                out.append({"role": m["role"], "content": m["content"] or ""})
-            elif m["role"] == "tool":
-                out.append({"role": "tool", "content": m["content"] or ""})
+    def build_memory(self, sid: str) -> list[dict]:
+        """Reconstruct the last 40 turns as LLM messages, prefixed with an attachment note."""
+        out = [{"role": m["role"], "content": m["content"] or ""} for m in self.get_messages(sid)[-40:]
+               if m["role"] in ("user", "assistant", "tool")]
         attachments = self.get_attachments(sid)
         if attachments:
             note = ("Attached artifacts you can analyze via analyze_content(kind='artifact', "
@@ -207,7 +201,6 @@ class SessionStore:
 # Analysed-artifact cache (was api/app.py _cache). In-memory ring, NOT persisted:
 # ponytail: lost on restart; persist AnalysisResult to SQLite when cases need multi-turn memory.
 # --------------------------------------------------------------------------- #
-CACHE_CAP = 64
 _cache: "OrderedDict[str, tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
 
 
@@ -272,6 +265,25 @@ def assistant_get_session(session_id: str) -> JSONResponse:
                              "attachments": store.get_attachments(session_id)})
     finally:
         store.close()
+
+
+@router.get("/assistant/session/{session_id}/evidence/{attachment_id}/image")
+def evidence_image(session_id: str, attachment_id: str) -> FileResponse:
+    store = open_session_store()
+    try:
+        att = next((a for a in store.get_attachments(session_id) if a["id"] == attachment_id), None)
+    finally:
+        store.close()
+    ref = Path(att["bytes_ref"]).resolve() if att and att["bytes_ref"] else None
+    if not ref or not ref.is_relative_to(MEDIA_DIR.resolve()) or not ref.is_file():
+        raise HTTPException(status_code=404, detail="no image for this evidence")
+    head = ref.read_bytes()[:12]
+    media = next((t for m, t in _IMAGE_MAGIC if head.startswith(m)), None)
+    if media is None and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        media = "image/webp"
+    if media is None:
+        raise HTTPException(status_code=415, detail="stored evidence is not an image")
+    return FileResponse(ref, media_type=media, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"})
 
 
 @router.patch("/assistant/session/{session_id}")

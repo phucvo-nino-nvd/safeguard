@@ -46,7 +46,7 @@ from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from intake.schema import EmailArtifact, SourceType
-from detectors.judge import Judge
+from detectors import judge as llm_judge
 
 # --------------------------------------------------------------------------- #
 # Ensemble weights — DELIBERATELY TRANSPARENT.
@@ -126,8 +126,6 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
             "human": "Email body reads as human-written",
         }[result.label]
 
-        # Conditional diagnostic tail: which optional signals actually ran. Captured
-        # as an i18n_param so the translated description keeps the exact English tail.
         signals_clause = (
             (", perplexity" if result.perplexity is not None else "")
             + (", and LLM-judge" if result.judge is not None else "")
@@ -152,18 +150,6 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
                 "on this alone."
             ),
             tags=["ai", "stylometry", "authorship", result.label],
-            i18n_key={
-                "ai": "ai.likely_ai",
-                "uncertain": "ai.likely_uncertain",
-                "human": "ai.likely_human",
-            }[result.label],
-            i18n_params={
-                "p_ai": result.p_ai,
-                "confidence": result.confidence,
-                "label": result.label,
-                "signals_clause": signals_clause,
-                "note": note,
-            },
         )
         return [finding]
 
@@ -214,9 +200,8 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
         # --- Signal 4: LLM-as-judge (optional, guarded, modest weight) -----
         judge_out: Optional[dict[str, Any]] = None
         if cfg.enable_judge:
-            judge = Judge()
-            if judge.available(config):
-                judge_out = judge.judge(text, config)
+            if llm_judge.available(config):
+                judge_out = llm_judge.judge(text, config)
                 if judge_out and judge_out.get("p_ai") is not None:
                     signals.append({"name": "judge", "p_ai": float(judge_out["p_ai"]),
                                     "weight": _WEIGHTS["judge"],

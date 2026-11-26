@@ -13,7 +13,7 @@ one.
 
 Usage:
     python -m eval.benchmark --synthesize            # demo on a seeded synthetic set
-    python -m eval.benchmark --corpus DIR --labels labels.csv
+    python -m eval.benchmark --labels labels.csv
 """
 
 from __future__ import annotations
@@ -24,13 +24,12 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from core.config import Config, load_config
-from core.logging import configure_logging, get_logger
+from core.config import load_config
+from core.logging import get_logger
 from detectors.schema import Category
 from intake.parser import parse_file
 from eval import metrics as M
-from assessor.main import MODEL_PATH, analyze_artifact
-from assessor.main import RiskEngine, feature_vector
+from assessor.main import MODEL_PATH, RiskEngine, analyze_artifact, feature_vector
 
 log = get_logger("benchmark")
 
@@ -50,12 +49,11 @@ def load_labels(labels_csv: str | Path) -> list[tuple[Path, int]]:
 
 def run(
     labels_csv: str | Path,
-    config: Optional[Config] = None,
     out_dir: str | Path = "docs/img",
     threshold: Optional[float] = None,
     train_ml: bool = False,
 ) -> dict:
-    config = config or load_config()
+    config = load_config()
     engine = RiskEngine(config)
     threshold = threshold if threshold is not None else config.scoring.suspicious_threshold
     samples = load_labels(labels_csv)
@@ -115,7 +113,7 @@ def run(
     # Chart is mean per-signal contribution on phishing mail; name it truthfully.
     (out_dir / "contribution.svg").write_text(
         M.svg_bars(contrib_items, title="MEAN SIGNAL CONTRIBUTION · phishing mail"), encoding="utf-8")
-    _maybe_matplotlib(roc, auc, tp, fp, tn, fn, contrib_items, out_dir)
+    _maybe_matplotlib(roc, auc, out_dir)
 
     report = {
         "n_samples": len(y_true),
@@ -138,7 +136,7 @@ def run(
 def _markdown(rep: dict) -> str:
     m, c = rep["metrics"], rep["confusion"]
     lines = [
-        f"| metric | value |", "| --- | --- |",
+        "| metric | value |", "| --- | --- |",
         f"| samples | {rep['n_samples']} |",
         f"| ROC-AUC | **{rep['roc_auc']:.3f}** |",
         f"| precision | {m['precision']:.3f} |",
@@ -180,7 +178,7 @@ def _maybe_train_ml(feats_rows: list[dict]) -> Optional[dict]:
     return {"status": "ok", "cv_auc": round(cv_auc, 4), "features": feat_names}
 
 
-def _maybe_matplotlib(roc, auc, tp, fp, tn, fn, ablation_items, out_dir: Path) -> None:
+def _maybe_matplotlib(roc, auc, out_dir: Path) -> None:
     try:
         import matplotlib  # type: ignore
         matplotlib.use("Agg")
@@ -197,7 +195,6 @@ def _maybe_matplotlib(roc, auc, tp, fp, tn, fn, ablation_items, out_dir: Path) -
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Scop3 evaluation harness")
-    p.add_argument("--corpus", help="directory of .eml (with --labels)")
     p.add_argument("--labels", help="labels.csv (columns: path,label)")
     p.add_argument("--synthesize", action="store_true", help="generate + evaluate a seeded synthetic demo set")
     p.add_argument("--n", type=int, default=25, help="samples per class when synthesizing")
@@ -205,7 +202,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--threshold", type=float, default=None)
     p.add_argument("--train-ml", action="store_true", help="also train an optional ML classifier")
     args = p.parse_args(argv)
-    configure_logging()
 
     if args.synthesize:
         from eval.synth import synthesize
@@ -214,7 +210,6 @@ def main(argv: list[str] | None = None) -> int:
         labels = args.labels
     else:
         p.error("provide --synthesize or --labels")
-        return 2
 
     report = run(labels, out_dir=args.out, threshold=args.threshold, train_ml=args.train_ml)
     print(json.dumps(report, indent=2))

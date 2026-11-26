@@ -24,20 +24,17 @@ class _JsonFormatter(logging.Formatter):
             "logger": record.name,
             "msg": record.getMessage(),
         }
-        extra = getattr(record, "extra_fields", None)
-        if isinstance(extra, dict):
-            payload.update(extra)
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False)
 
 
-def configure_logging(level: str | int | None = None) -> None:
+def configure_logging() -> None:
     """Idempotently configure the root ``scop3`` logger."""
     global _CONFIGURED
     if _CONFIGURED:
         return
-    level = level or os.environ.get("SCOP3_LOG_LEVEL", "INFO")
+    level = os.environ.get("SCOP3_LOG_LEVEL", "INFO")
     fmt = os.environ.get("SCOP3_LOG_FORMAT", "text").lower()
 
     handler = logging.StreamHandler(sys.stderr)
@@ -60,4 +57,4 @@ def get_logger(name: str) -> logging.Logger:
     """Get a child logger under the ``scop3`` namespace, configuring on first use."""
     if not _CONFIGURED:
         configure_logging()
-    return logging.getLogger(f"scop3.{name}" if not name.startswith("scop3") else name)
+    return logging.getLogger(f"scop3.{name}")

@@ -72,7 +72,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
         findings: list[Finding] = []
         findings.extend(self._received_chain(artifact))
         findings.extend(self._declared_auth(artifact, config))
-        findings.extend(self._revalidate(artifact))
+        findings.extend(self._revalidate())
         findings.extend(self._address_mismatches(artifact))
         findings.extend(self._brand_spoofing(artifact, config))
         return findings
@@ -96,8 +96,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 severity=Severity.INFO,
                 title="Reconstructed delivery path",
                 description=f"Message traversed {len(hops)} hop(s), newest first.",
-                i18n_key="header.received_path",
-                i18n_params={"hop_count": len(hops)},
                 evidence={
                     "hop_count": len(hops),
                     "path_newest_first": path,
@@ -130,7 +128,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         "One or more hops carry no parseable date, so inter-hop timing "
                         "cannot be validated for those segments."
                     ),
-                    i18n_key="header.received_missing_timestamp",
                     evidence={"hop_indices": missing_ts},
                     confidence=0.6,
                     recommendation="Treat timing-based conclusions on these hops as unknown.",
@@ -155,8 +152,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             "hop below it. A newer hop cannot precede an older one; a "
                             "Received header was likely forged or reordered."
                         ),
-                        i18n_key="header.received_negative_delay",
-                        i18n_params={"hop_index": h.index, "abs_seconds": f"{abs(d):.0f}"},
                         evidence={"hop_index": h.index, "delay_seconds": d},
                         confidence=0.75,
                         recommendation="Distrust hops at/above this point in the chain.",
@@ -173,8 +168,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             f"Hop {h.index} sat {d / 3600:.1f}h after the previous hop. "
                             "Unusually long dwell can indicate a parked or spliced message."
                         ),
-                        i18n_key="header.received_huge_gap",
-                        i18n_params={"hop_index": h.index, "hours": f"{d / 3600:.1f}"},
                         evidence={"hop_index": h.index, "delay_seconds": d},
                         confidence=0.5,
                         tags=["received", "timing"],
@@ -200,7 +193,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             "transit does not detour through private address space; a "
                             "Received header was likely injected."
                         ),
-                        i18n_key="header.received_private_zigzag",
                         evidence={
                             "middle_hop_index": ip_hops[i].index,
                             "middle_ip": ip_hops[i].from_ip,
@@ -225,8 +217,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         f"The oldest hop presents a private/reserved source IP "
                         f"({oldest.from_ip}) where a public internet sender is expected."
                     ),
-                    i18n_key="header.received_private_origin",
-                    i18n_params={"from_ip": oldest.from_ip},
                     evidence={"hop_index": oldest.index, "from_ip": oldest.from_ip},
                     confidence=0.5,
                     tags=["received", "anomaly"],
@@ -252,7 +242,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     title="Declared SPF fail",
                     description="The receiving MTA reported SPF=fail: the sending IP is not "
                     "authorised for the envelope-from domain.",
-                    i18n_key="header.spf_fail",
                     category=Category.AUTH,
                     evidence={
                         "declared_spf": auth.declared_spf,
@@ -271,7 +260,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     title="Declared SPF softfail",
                     description="SPF=softfail: the domain's policy discourages but does not "
                     "forbid this sending IP (~all).",
-                    i18n_key="header.spf_softfail",
                     category=Category.AUTH,
                     evidence={"declared_spf": auth.declared_spf},
                     confidence=0.6,
@@ -291,8 +279,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         "No valid DKIM signature vouches for this message: it is either "
                         "absent (none) or failed cryptographic verification (fail)."
                     ),
-                    i18n_key="header.dkim_unverified",
-                    i18n_params={"declared_dkim": auth.declared_dkim},
                     category=Category.AUTH,
                     evidence={"declared_dkim": auth.declared_dkim},
                     confidence=0.6 if auth.declared_dkim == AuthCheck.NONE else 0.8,
@@ -319,7 +305,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             else ""
                         )
                     ),
-                    i18n_key="header.dmarc_fail_brandy" if brandy else "header.dmarc_fail",
                     category=Category.AUTH,
                     evidence={
                         "declared_dmarc": auth.declared_dmarc,
@@ -337,57 +322,33 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     # 3. Independent revalidation (all optional, guarded)
     # ------------------------------------------------------------------ #
-    def _revalidate(self, artifact: EmailArtifact) -> list[Finding]:
-        """Recompute SPF/DKIM/DMARC ourselves when the crypto/DNS stack + raw bytes exist.
-
-        In this engine ``EmailArtifact`` carries no raw RFC822 bytes, so full DKIM/SPF
-        verification generally cannot run — we still ship the guarded path and, when it
-        cannot proceed, emit exactly one INFO note explaining how to enable it.
-        """
-        missing: list[str] = []
-        for mod, pkg in (("spf", "pyspf"), ("dkim", "dkimpy"), ("dns", "dnspython")):
-            try:  # optional deps — guarded per the graceful-degradation contract
+    def _revalidate(self) -> list[Finding]:
+        missing = []
+        for mod, pkg in (("dkim", "dkimpy"), ("dns", "dnspython"), ("spf", "pyspf")):
+            try:
                 __import__(mod)
             except ImportError:
                 missing.append(pkg)
-
-        # No raw bytes on the artifact means DKIM (and true SPF w/ HELO) cannot be recomputed.
-        raw_available = bool(getattr(artifact, "raw_bytes", None))
-
-        if missing or not raw_available:
-            reasons = []
-            if missing:
-                reasons.append("missing deps: " + ", ".join(sorted(set(missing))))
-            if not raw_available:
-                reasons.append("no raw RFC822 bytes on artifact")
-            return [
-                self.finding(
-                    id="HEADER_AUTH_REVALIDATION_SKIPPED",
-                    severity=Severity.INFO,
-                    title="Independent auth revalidation skipped",
-                    description=(
-                        "Falling back to the declared SPF/DKIM/DMARC verdicts. Independent "
-                        "revalidation was not possible ("
-                        + "; ".join(reasons)
-                        + "). Install scop3[headers] (pyspf, dkimpy, dnspython) and provide "
-                        "raw message bytes to recompute authentication independently."
-                    ),
-                    i18n_key="header.auth_revalidation_skipped",
-                    i18n_params={"reasons": "; ".join(reasons)},
-                    category=Category.AUTH,
-                    evidence={
-                        "missing_dependencies": sorted(set(missing)),
-                        "raw_bytes_available": raw_available,
-                    },
-                    confidence=1.0,
-                    recommendation="pip install 'scop3[headers]' to enable revalidation.",
-                    tags=["auth", "revalidation", "degraded"],
-                )
-            ]
-
-        # If we ever *do* have both deps and raw bytes, the real recomputation would go here.
-        # We deliberately keep this branch inert (no network) unless explicitly wired up.
-        return []  # pragma: no cover
+        reasons = (["missing deps: " + ", ".join(missing)] if missing else []) + ["no raw RFC822 bytes on artifact"]
+        return [
+            self.finding(
+                id="HEADER_AUTH_REVALIDATION_SKIPPED",
+                severity=Severity.INFO,
+                title="Independent auth revalidation skipped",
+                description=(
+                    "Falling back to the declared SPF/DKIM/DMARC verdicts. Independent "
+                    "revalidation was not possible ("
+                    + "; ".join(reasons)
+                    + "). Install scop3[headers] (pyspf, dkimpy, dnspython) and provide "
+                    "raw message bytes to recompute authentication independently."
+                ),
+                category=Category.AUTH,
+                evidence={"missing_dependencies": missing, "raw_bytes_available": False},
+                confidence=1.0,
+                recommendation="pip install 'scop3[headers]' to enable revalidation.",
+                tags=["auth", "revalidation", "degraded"],
+            )
+        ]
 
     # ------------------------------------------------------------------ #
     # 4. From vs Return-Path vs Reply-To vs Sender mismatches
@@ -410,8 +371,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         f"sender) go to '{rp_dom}'. Legitimate senders normally align these; "
                         "divergence is a common spoofing/relay tell."
                     ),
-                    i18n_key="header.from_returnpath_mismatch",
-                    i18n_params={"from_domain": from_dom, "return_path_domain": rp_dom},
                     evidence={
                         "from_domain": from_dom,
                         "return_path_domain": rp_dom,
@@ -438,8 +397,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             f"domain '{from_dom}'. This silently diverts responses and is a "
                             "frequent BEC / phishing tactic."
                         ),
-                        i18n_key="header.replyto_mismatch",
-                        i18n_params={"reply_to_domain": rt_dom, "from_domain": from_dom},
                         evidence={
                             "from_domain": from_dom,
                             "reply_to_domain": rt_dom,
@@ -463,8 +420,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         f"The Sender header ('{sender_dom}') differs from From ('{from_dom}'). "
                         "Common for mailing lists, but worth noting on unexpected mail."
                     ),
-                    i18n_key="header.sender_mismatch",
-                    i18n_params={"sender_domain": sender_dom, "from_domain": from_dom},
                     evidence={"from_domain": from_dom, "sender_domain": sender_dom},
                     confidence=0.4,
                     tags=["header", "mismatch", "sender"],
@@ -510,12 +465,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             f"'{brand}', but the sending domain '{from_dom}' does not belong "
                             "to it. Classic display-name spoofing."
                         ),
-                        i18n_key="header.display_name_brand_spoof",
-                        i18n_params={
-                            "brand": brand,
-                            "from_name": artifact.from_name,
-                            "from_domain": from_dom,
-                        },
                         evidence={
                             "from_name": artifact.from_name,
                             "from_domain": from_dom,
@@ -559,17 +508,6 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             f"matches the brand '{brand}' via {kind}. Likely a "
                             "typosquat/lookalike impersonation domain."
                         ),
-                        i18n_key=(
-                            "header.lookalike_sender_domain_homoglyph"
-                            if homoglyph
-                            else "header.lookalike_sender_domain_edits"
-                        ),
-                        i18n_params={
-                            "brand": brand,
-                            "from_domain": from_dom,
-                            "matched_label": tok,
-                            "edit_distance": dist,
-                        },
                         evidence={
                             "from_domain": from_dom,
                             "matched_label_skeleton": tok,

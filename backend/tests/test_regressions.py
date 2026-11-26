@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from core.config import load_config
 from intake.schema import EmailArtifact, UrlItem

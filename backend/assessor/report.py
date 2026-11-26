@@ -88,8 +88,7 @@ def _transcript(text: str, marks: list[tuple[str, int, str]]) -> str:
 
 
 def render_report(a: CaseAssessment, attachments: list[dict]) -> str:
-    verdict = a.verdict if isinstance(a.verdict, CaseVerdict) else CaseVerdict(a.verdict)
-    vlabel, vcolor = _VERDICT[verdict]
+    vlabel, vcolor = _VERDICT[CaseVerdict(a.verdict)]
     scores = {e.evidence_id: e for e in a.evidence}
 
     marks: dict[str, list[tuple[str, int, str]]] = {}

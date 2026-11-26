@@ -42,6 +42,8 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
 
+import requests
+
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import is_ip, is_private_ip, registered_domain
@@ -228,19 +230,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     "DNS/RDAP/crt.sh/TLS/page checks (each still individually gated)."
                 ),
                 evidence={"enable": "web_live.allow_network=true"},
-                i18n_key="web.live_skipped_network",
-            )]
-
-        try:
-            import requests  # noqa: F401  (guarded: requests is in the base install)
-        except Exception as exc:  # noqa: BLE001
-            return [self._skip(
-                id="WEB_LIVE_SKIPPED",
-                title="Live web analysis skipped (requests unavailable)",
-                description=f"HTTP client unavailable: {type(exc).__name__}.",
-                evidence={},
-                i18n_key="web.live_skipped_requests",
-                i18n_params={"error_type": type(exc).__name__},
             )]
 
         out: list[Finding] = []
@@ -253,9 +242,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             # Pure, offline signal available regardless of egress: decoded redirect targets.
             out.extend(self._redirect_findings(item.href))
             if is_ip(host):
-                # An IP-literal destination has no domain/RDAP/CT; note and move on safely.
-                if is_private_ip(host):
-                    continue
                 continue
             domain = registered_domain(host) or host
             if cfg.enable_dns:
@@ -277,7 +263,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         decoded = decode_tracking_params(href)
         if not decoded:
             return []
-        return [self._make(
+        return [self.finding(
             id="WEB_REDIRECT_DECODED", severity=Severity.MEDIUM,
             title="Hidden redirect target decoded from URL",
             description=(
@@ -288,7 +274,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             confidence=0.7, recommendation="Treat the decoded destination as the real target.",
             tags=["web", "redirect", "obfuscation"],
             attack_technique="T1566.002", defense_ref="D3-URLA",
-            i18n_key="web.redirect_decoded",
         )]
 
     # ------------------------------------------------------------------ #
@@ -303,7 +288,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title="DNS checks skipped (dnspython absent)",
                 description="Install dnspython to resolve A/AAAA/MX/NS/TXT for destinations.",
                 evidence={"domain": domain},
-                i18n_key="web.dns_skipped",
             )]
         records: dict[str, list[str]] = {}
         for rtype in ("A", "AAAA", "MX", "NS", "TXT"):
@@ -313,29 +297,25 @@ class WebLiveAnalyzer(BaseAnalyzer):
             except Exception:  # noqa: BLE001 — NXDOMAIN / no-record / timeout are all "no data"
                 records[rtype] = []
         if not any(records.values()):
-            return [self._make(
+            return [self.finding(
                 id="WEB_DNS_NXDOMAIN", severity=Severity.INFO,
                 title=f"No DNS records resolved for {domain}",
                 description="The destination domain returned no A/AAAA/MX/NS/TXT records.",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "dns"], defense_ref="D3-DNRA",
-                i18n_key="web.dns_nxdomain", i18n_params={"domain": domain},
             )]
-        return [self._make(
+        return [self.finding(
             id="WEB_DNS_RESOLVED", severity=Severity.INFO,
             title=f"DNS records for {domain}",
             description="Resolved live DNS records for the destination (context, not a verdict).",
             evidence={"domain": domain, "records": records}, confidence=1.0,
             tags=["web", "dns"], defense_ref="D3-DNRA",
-            i18n_key="web.dns_resolved", i18n_params={"domain": domain},
         )]
 
     # ------------------------------------------------------------------ #
     # RDAP domain age
     # ------------------------------------------------------------------ #
     def _rdap_findings(self, domain: str, cfg) -> list[Finding]:
-        import requests
-
         url = f"https://rdap.org/domain/{domain}"
         try:
             resp = requests.get(
@@ -346,14 +326,12 @@ class WebLiveAnalyzer(BaseAnalyzer):
         except Exception as exc:  # noqa: BLE001
             return [self._probe_failed("RDAP", domain, exc)]
         if resp.status_code != 200:
-            return [self._make(
+            return [self.finding(
                 id="WEB_RDAP_NODATA", severity=Severity.INFO,
                 title=f"RDAP returned no data for {domain}",
                 description=f"RDAP responded HTTP {resp.status_code}; domain age unknown (not clean).",
                 evidence={"domain": domain, "status": resp.status_code}, confidence=0.6,
                 tags=["web", "rdap"], defense_ref="D3-DNRA",
-                i18n_key="web.rdap_nodata",
-                i18n_params={"domain": domain, "status": resp.status_code},
             )]
         try:
             data = resp.json()
@@ -361,17 +339,16 @@ class WebLiveAnalyzer(BaseAnalyzer):
             return [self._probe_failed("RDAP", domain, "invalid JSON")]
         reg = _rdap_registration_date(data)
         if reg is None:
-            return [self._make(
+            return [self.finding(
                 id="WEB_RDAP_NODATE", severity=Severity.INFO,
                 title=f"RDAP registration date missing for {domain}",
                 description="RDAP had no registration event; age unknown (not treated as clean).",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "rdap"], defense_ref="D3-DNRA",
-                i18n_key="web.rdap_nodate", i18n_params={"domain": domain},
             )]
         age_days = (datetime.now(timezone.utc) - reg).days
         if age_days < _YOUNG_DOMAIN_DAYS:
-            return [self._make(
+            return [self.finding(
                 id="WEB_DOMAIN_YOUNG", severity=Severity.HIGH,
                 title=f"Destination domain '{domain}' is only {age_days} days old",
                 description=(
@@ -382,27 +359,19 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 confidence=0.85, recommendation="Treat links to this domain as hostile.",
                 tags=["web", "rdap", "domain-age"],
                 attack_technique="T1566.002", defense_ref="D3-DNRA",
-                i18n_key="web.domain_young",
-                i18n_params={"domain": domain, "age_days": age_days,
-                             "registered_date": reg.date().isoformat()},
             )]
-        return [self._make(
+        return [self.finding(
             id="WEB_DOMAIN_AGE", severity=Severity.INFO,
             title=f"Destination domain '{domain}' age: {age_days} days",
             description=f"'{domain}' registered {reg.date().isoformat()} ({age_days}d ago).",
             evidence={"domain": domain, "registered": reg.isoformat(), "age_days": age_days},
             confidence=1.0, tags=["web", "rdap", "domain-age"], defense_ref="D3-DNRA",
-            i18n_key="web.domain_age",
-            i18n_params={"domain": domain, "age_days": age_days,
-                         "registered_date": reg.date().isoformat()},
         )]
 
     # ------------------------------------------------------------------ #
     # crt.sh Certificate Transparency
     # ------------------------------------------------------------------ #
     def _crtsh_findings(self, domain: str, cfg) -> list[Finding]:
-        import requests
-
         url = f"https://crt.sh/?q=%25.{domain}&output=json"
         try:
             resp = requests.get(
@@ -419,13 +388,12 @@ class WebLiveAnalyzer(BaseAnalyzer):
         except Exception:  # noqa: BLE001
             return [self._probe_failed("crt.sh", domain, "invalid JSON")]
         if not isinstance(entries, list) or not entries:
-            return [self._make(
+            return [self.finding(
                 id="WEB_CT_NONE", severity=Severity.INFO,
                 title=f"No Certificate Transparency records for {domain}",
                 description="crt.sh returned no CT entries (context; absence is not innocence).",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "ct"], defense_ref="D3-DNRA",
-                i18n_key="web.ct_none", i18n_params={"domain": domain},
             )]
         subdomains: set[str] = set()
         newest: Optional[datetime] = None
@@ -439,7 +407,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 newest = issued
         recent = newest is not None and (datetime.now(timezone.utc) - newest).days <= _RECENT_CERT_DAYS
         if recent:
-            return [self._make(
+            return [self.finding(
                 id="WEB_CT_RECENT", severity=Severity.MEDIUM,
                 title=f"Very recent TLS certificate for {domain}",
                 description=(
@@ -452,17 +420,13 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.6, tags=["web", "ct", "certificate"],
                 attack_technique="T1566.002", defense_ref="D3-DNRA",
-                i18n_key="web.ct_recent",
-                i18n_params={"domain": domain, "issued_date": newest.date().isoformat()},
             )]
-        return [self._make(
+        return [self.finding(
             id="WEB_CT_HISTORY", severity=Severity.INFO,
             title=f"Certificate Transparency history for {domain}",
             description=f"crt.sh lists {len(entries)} CT entries and {len(subdomains)} subdomains.",
             evidence={"domain": domain, "subdomains": sorted(subdomains)[:20]},
             confidence=1.0, tags=["web", "ct"], defense_ref="D3-DNRA",
-            i18n_key="web.ct_history",
-            i18n_params={"domain": domain, "entries": len(entries), "subdomains": len(subdomains)},
         )]
 
     # ------------------------------------------------------------------ #
@@ -472,12 +436,11 @@ class WebLiveAnalyzer(BaseAnalyzer):
         # SSRF guard: never open a TLS socket to a private/internal address.
         resolved = self._safe_resolve(host)
         if resolved is None:
-            return [self._make(
+            return [self.finding(
                 id="WEB_TLS_SKIPPED", severity=Severity.INFO,
                 title=f"TLS check skipped for {host}",
                 description="Host did not resolve to a public address (or resolution failed).",
                 evidence={"host": host}, confidence=0.6, tags=["web", "tls"],
-                i18n_key="web.tls_skipped", i18n_params={"host": host},
             )]
         ctx = ssl.create_default_context()
         try:
@@ -499,11 +462,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         desc = f"Issuer: {issuer or 'unknown'}."
         if recent:
             desc += f" Certificate issued {not_before.date().isoformat()} — very recent."
-        i18n_key = "web.tls_recent" if recent else "web.tls_cert"
-        i18n_params = {"host": host, "issuer": issuer or "unknown"}
-        if recent:
-            i18n_params["issued_date"] = not_before.date().isoformat()
-        return [self._make(
+        return [self.finding(
             id=fid, severity=sev, title=f"TLS certificate for {host}", description=desc,
             evidence={
                 "host": host, "issuer": issuer,
@@ -513,29 +472,25 @@ class WebLiveAnalyzer(BaseAnalyzer):
             },
             confidence=0.7 if recent else 1.0, tags=["web", "tls", "certificate"],
             defense_ref="D3-DNRA",
-            i18n_key=i18n_key, i18n_params=i18n_params,
         )]
 
     # ------------------------------------------------------------------ #
     # SAFE static fetch (no JS, no form submit, per-hop SSRF guard, size cap)
     # ------------------------------------------------------------------ #
     def _fetch_findings(self, href: str, host: str, cfg) -> list[Finding]:
-        import requests
-
-        final_url, html, err = self._safe_fetch(href, cfg, requests)
+        final_url, html, err = self._safe_fetch(href, cfg)
         if err is not None:
-            return [self._make(
+            return [self.finding(
                 id="WEB_FETCH_FAILED", severity=Severity.INFO,
                 title=f"Static page fetch failed for {host}",
                 description=f"Could not safely retrieve the page: {err}. Not treated as clean.",
                 evidence={"href": defang(href), "error": err}, confidence=0.6,
                 tags=["web", "fetch", "degraded"], defense_ref="D3-URLA",
-                i18n_key="web.fetch_failed", i18n_params={"host": host, "error": err},
             )]
         out: list[Finding] = []
         page_host = _host_of(final_url) or host
         if detect_credential_form(html):
-            out.append(self._make(
+            out.append(self.finding(
                 id="WEB_CREDENTIAL_FORM", severity=Severity.HIGH,
                 title=f"Credential-harvesting form on {page_host}",
                 description=(
@@ -546,11 +501,10 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 recommendation="Do not enter credentials. Report the URL.",
                 tags=["web", "fetch", "credential-form"],
                 attack_technique="T1566.002", defense_ref="D3-URLA",
-                i18n_key="web.credential_form", i18n_params={"page_host": page_host},
             ))
         for action in _form_actions(html):
             if is_external_action(action, page_host):
-                out.append(self._make(
+                out.append(self.finding(
                     id="WEB_EXTERNAL_FORM_ACTION", severity=Severity.HIGH,
                     title=f"Form on {page_host} submits to an external domain",
                     description=(
@@ -560,12 +514,10 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     evidence={"page": defang(final_url), "action": defang(action)},
                     confidence=0.8, tags=["web", "fetch", "form-action"],
                     attack_technique="T1566.002", defense_ref="D3-URLA",
-                    i18n_key="web.external_form_action",
-                    i18n_params={"page_host": page_host, "action_host": _host_of(action)},
                 ))
                 break
         if _OBFUSCATED_JS_RE.search(html):
-            out.append(self._make(
+            out.append(self.finding(
                 id="WEB_OBFUSCATED_JS", severity=Severity.MEDIUM,
                 title=f"Obfuscated JavaScript on {page_host}",
                 description=(
@@ -575,20 +527,18 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 evidence={"href": defang(final_url)}, confidence=0.6,
                 tags=["web", "fetch", "obfuscation"],
                 attack_technique="T1566.002", defense_ref="D3-URLA",
-                i18n_key="web.obfuscated_js", i18n_params={"page_host": page_host},
             ))
         if not out:
-            out.append(self._make(
+            out.append(self.finding(
                 id="WEB_FETCH_OK", severity=Severity.INFO,
                 title=f"Static page fetched for {page_host}",
                 description="Page retrieved safely (no JS executed); no credential form detected.",
                 evidence={"href": defang(final_url), "bytes": len(html)}, confidence=1.0,
                 tags=["web", "fetch"], defense_ref="D3-URLA",
-                i18n_key="web.fetch_ok", i18n_params={"page_host": page_host},
             ))
         return out
 
-    def _safe_fetch(self, href: str, cfg, requests) -> tuple[str, str, Optional[str]]:
+    def _safe_fetch(self, href: str, cfg) -> tuple[str, str, Optional[str]]:
         """Fetch bytes with a manual, per-hop SSRF-guarded redirect chain and a size cap.
 
         Returns ``(final_url, html_text, error)``. Never executes JS and never submits a form.
@@ -660,62 +610,29 @@ class WebLiveAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     # Finding construction / helpers
     # ------------------------------------------------------------------ #
-    def _make(
-        self,
-        *,
-        id: str,
-        severity: Severity,
-        title: str,
-        description: str,
-        evidence: dict[str, Any],
-        confidence: float = 1.0,
-        recommendation: Optional[str] = None,
-        tags: Optional[list[str]] = None,
-        attack_technique: Optional[str] = None,
-        defense_ref: Optional[str] = None,
-        i18n_key: Optional[str] = None,
-        i18n_params: Optional[dict] = None,
-    ) -> Finding:
-        """Build a Finding directly so we can carry ATT&CK/D3FEND refs (the frozen base
-        ``self.finding`` predates those kwargs)."""
-        return Finding(
-            id=id, analyzer=self.name, category=self.category, severity=severity,
-            title=title, description=description, evidence=evidence, confidence=confidence,
-            recommendation=recommendation, tags=tags or [],
-            attack_technique=attack_technique, defense_ref=defense_ref,
-            i18n_key=i18n_key, i18n_params=i18n_params or {},
-        )
-
-    def _skip(
-        self, *, id: str, title: str, description: str, evidence: dict[str, Any],
-        i18n_key: Optional[str] = None, i18n_params: Optional[dict] = None,
-    ) -> Finding:
-        return self._make(
+    def _skip(self, *, id: str, title: str, description: str, evidence: dict[str, Any]) -> Finding:
+        return self.finding(
             id=id, severity=Severity.INFO, title=title, description=description,
             evidence=evidence, confidence=1.0, tags=["web", "degraded"], defense_ref="D3-URLA",
-            i18n_key=i18n_key, i18n_params=i18n_params,
         )
 
     def _probe_failed(self, probe: str, target: str, exc: Any) -> Finding:
         reason = exc if isinstance(exc, str) else type(exc).__name__
-        return self._make(
+        return self.finding(
             id="WEB_FETCH_FAILED", severity=Severity.INFO,
             title=f"{probe} probe failed for {target}",
             description=f"{probe} did not respond ({reason}); result unknown, not clean.",
             evidence={"target": target, "probe": probe, "error": str(reason)},
             confidence=0.6, tags=["web", "degraded", probe.lower()], defense_ref="D3-DNRA",
-            i18n_key="web.probe_failed",
-            i18n_params={"probe": probe, "target": target, "reason": str(reason)},
         )
 
     def _ssrf_blocked(self, host: str, ip: str) -> Finding:
-        return self._make(
+        return self.finding(
             id="WEB_FETCH_FAILED", severity=Severity.INFO,
             title=f"Refused to connect to internal address for {host}",
             description=f"{host} resolved to private/internal {ip}; connection refused (SSRF guard).",
             evidence={"host": host, "ip": ip}, confidence=1.0,
             tags=["web", "ssrf", "degraded"], defense_ref="D3-URLA",
-            i18n_key="web.ssrf_blocked", i18n_params={"host": host, "ip": ip},
         )
 
 

@@ -13,9 +13,6 @@ from detectors.schema import IOC, AuthorshipResult, Category, Finding
 from intake.schema import SourceType
 
 
-SCHEMA_VERSION = "1.0"
-
-
 class Verdict(str, Enum):
     BENIGN = "benign"
     SUSPICIOUS = "suspicious"
@@ -37,7 +34,6 @@ class SignalContribution(Model):
 class AnalysisResult(Model):
     """Terminal artifact of the pipeline: verdict + score + the reasons behind them."""
 
-    schema_version: str = SCHEMA_VERSION
     artifact_ref: str = Field(..., description="EmailArtifact.artifact_id")
     source_type: SourceType = SourceType.EMAIL
     created_at: Optional[datetime] = None
@@ -56,13 +52,6 @@ class AnalysisResult(Model):
     ml_score: Optional[float] = Field(
         None, description="Optional data-driven score, reported *alongside* the rules score"
     )
-
-    def findings_by_category(self, category: Category) -> list[Finding]:
-        cat = category.value if isinstance(category, Category) else category
-        return [f for f in self.findings if f.category == cat]
-
-    def top_contributions(self, n: int = 5) -> list[SignalContribution]:
-        return sorted(self.contributions, key=lambda c: c.contribution, reverse=True)[:n]
 
 
 class CaseVerdict(str, Enum):

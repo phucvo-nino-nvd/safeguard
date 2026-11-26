@@ -1,0 +1,23 @@
+/* Slides in from the right under the top bar; hidden (and out of the tab order) while closed. */
+.pane { position: fixed; top: var(--top); right: 0; bottom: 0; z-index: 4; width: 400px; display: flex; flex-direction: column;
+	background: #0e0e11; border-left: 1px solid var(--line); box-shadow: -12px 0 30px #0008; font: 15px/1.55 var(--sans);
+	transform: translateX(100%); visibility: hidden; transition: transform .45s cubic-bezier(.2, .8, .2, 1), visibility 0s .45s; }
+.pane.open { transform: none; visibility: visible; transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
+.head { display: flex; align-items: baseline; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.head b { font: 600 13px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--bone-pure); }
+.head span { color: var(--bone-400); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.close { margin-left: auto; padding: 2px 6px; border: 0; background: none; cursor: pointer; color: var(--bone-400); font: inherit; }
+.close:hover { color: var(--bone); }
+.msgs { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+.msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.user { align-self: flex-end; max-width: 85%; padding: 8px 12px; background: #1d1d23; border: 1px solid var(--line); }
+.assistant { color: #d6d1c6; }
+.event { padding: 6px 10px; border-left: 3px solid var(--bruise); background: var(--ink-850); font: 13px var(--mono); color: var(--bone-300); }
+.sug { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; }
+.sug button { cursor: pointer; padding: 6px 10px; font: 13px var(--sans); background: transparent; border: 1px dashed #4a4a54; color: var(--bone-400); }
+.sug button:hover:not(:disabled) { color: var(--bone); border-color: var(--bone); }
+.sug button:disabled { cursor: not-allowed; opacity: .5; }
+.form { display: flex; gap: 8px; padding: 14px 20px 20px; border-top: 1px solid var(--line); }
+.form input { flex: 1; min-width: 0; padding: 10px 12px; }
+.off { margin: 0 20px 16px; }
+@media (max-width: 820px) { .pane { width: 100%; } }

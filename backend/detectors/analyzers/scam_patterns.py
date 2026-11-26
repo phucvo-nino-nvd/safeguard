@@ -41,7 +41,6 @@ channel. Defensive ref ``D3-MA`` (Message Analysis).
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
@@ -53,6 +52,11 @@ from core.domains import (
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact, SourceType
 from core.textutils import defang, fold_vi, match_phrases
+
+
+def _rx(*patterns: str) -> list[re.Pattern[str]]:
+    return [re.compile(p, re.IGNORECASE) for p in patterns]
+
 
 # Free webmail providers: a "your bank / a courier" that writes from one of these is an
 # anomalous-sender signal (no real institution uses freemail for customer notices).
@@ -70,11 +74,6 @@ _PARCEL_BRANDS = {
     "dhl", "ups", "fedex", "amazon", "aliexpress", "temu",
 }
 # Banks / e-wallets / authorities abused by OTP & transfer fraud in Vietnam (folded, lowercase).
-# Real-estate context for the fake-rental script. Not "coc" (every second-hand sale has a deposit)
-# and not a bare "thue" (folds both "thuê" and "thuế").
-_PROPERTY = (r"(?=.*\b(?:thue\s+(?:nha|phong|can\s+ho|chung\s+cu)|phong\s+tro|can\s+ho|chung\s+cu"
-             r"|chia\s+khoa|nha\s+nguyen\s+can)\b)")
-
 _BANK_BRANDS = {
     "vietcombank", "vcb", "techcombank", "bidv", "agribank", "vietinbank", "mb bank",
     "mbbank", "acb", "tpbank", "vpbank", "sacombank", "hdbank", "seabank", "momo",
@@ -82,16 +81,10 @@ _BANK_BRANDS = {
     "ngan hang nha nuoc", "cong an", "co quan thue", "cuc thue", "bao hiem xa hoi",
     "dich vu cong",
 }
-
-
-def _rx(*patterns: str) -> list[re.Pattern[str]]:
-    return [re.compile(p, re.IGNORECASE) for p in patterns]
-
-
-def _match(text: str, patterns: list[re.Pattern[str]]) -> list[str]:
-    """Distinct matched phrases (accent-insensitive, returned as written), order-preserving."""
-    return match_phrases(text, patterns)
-
+# Real-estate context for the fake-rental script. Not "coc" (every second-hand sale has a deposit)
+# and not a bare "thue" (folds both "thuê" and "thuế").
+_PROPERTY = (r"(?=.*\b(?:thue\s+(?:nha|phong|can\s+ho|chung\s+cu)|phong\s+tro|can\s+ho|chung\s+cu"
+             r"|chia\s+khoa|nha\s+nguyen\s+can)\b)")
 
 # --------------------------------------------------------------------------- #
 # Shared coercion signals (bilingual). These corroborate a family script.
@@ -150,10 +143,6 @@ _CREDENTIAL = _rx(
     r"\bdang\s+nhap\s+(?:vao\s+|tai\s+)?(?:link|duong\s+link|duong\s+dan)\b",
     r"\b(?:anh|hinh|chup)\s+(?:2\s+mat\s+)?(?:cccd|can\s+cuoc|cmnd)\b",
 )
-
-
-def _host_of(url_item) -> Optional[str]:
-    return (url_item.host or "").lower() or None
 
 
 class ScamPatternsAnalyzer(BaseAnalyzer):
@@ -310,14 +299,21 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         qr = self._qr_findings(artifact)  # quishing: fires even on a text-less QR screenshot
-        text = self._scored_text(artifact)
+        text = "\n".join(p for p in (artifact.body_text, artifact.subject) if p)
         if not text.strip():
-            return qr or [self._skip("no text body to evaluate for scam patterns")]
+            reason = "no text body to evaluate for scam patterns"
+            return qr or [self.finding(
+                id="SCAM_PATTERNS_SKIPPED", severity=Severity.INFO,
+                title="Scam-pattern analysis skipped",
+                description=f"Scam-pattern scoring was skipped: {reason}.",
+                evidence={"reason": reason}, confidence=1.0,
+                tags=["degraded", "scam"], defense_ref="D3-MA",
+            )]
 
         # --- shared corroborating signals (computed once) ------------------
-        urgency = _match(text, _URGENCY)
-        money = _match(text, _MONEY)
-        credential = _match(text, _CREDENTIAL)
+        urgency = match_phrases(text, _URGENCY)
+        money = match_phrases(text, _MONEY)
+        credential = match_phrases(text, _CREDENTIAL)
         link_ev = self._link_evidence(artifact)
         sender = self._sender_anomaly(artifact)
 
@@ -330,14 +326,14 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         findings: list[Finding] = list(qr)
 
         # ============================ PARCEL ==============================
-        parcel = _match(text, self._PARCEL)
+        parcel = match_phrases(text, self._PARCEL)
         parcel_brand = self._brands_present(text, _PARCEL_BRANDS)
         # A courier notice needs a scam hook (fee/hold/reschedule wording), not just a name.
         if parcel:
             # A legitimate courier notice virtually always carries the courier's OWN tracking
             # link, so the mere presence of a link is not a scam signal — only an OFF-brand link
             # (offdomain) is. Counting any link here made real courier notices escalate to HIGH.
-            signals = self._count(
+            signals = dict(
                 brand=bool(parcel_brand), urgency=has_urgency,
                 money=has_money, sender=has_sender_anom,
                 offdomain=self._link_offbrand(artifact, _PARCEL_BRANDS),
@@ -363,12 +359,10 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Do not pay or open the link. Track the parcel only from the "
                                "courier's official app/site typed by hand.",
                 tags=["scam", "smishing", "parcel", "vi"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.parcel_smishing",
             ))
 
         # ============================ BANK / OTP ==========================
-        bank = _match(text, self._BANK)
+        bank = match_phrases(text, self._BANK)
         bank_brand = self._brands_present(text, _BANK_BRANDS)
         # A bank name next to STK / "chuyển khoản" is how a normal sale is paid, so brand + money
         # alone does not fire: it needs a bank-scam phrase, or the brand AND an OTP/password ask.
@@ -377,7 +371,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             # activity, review your account" alert links to the bank. Only an off-brand link
             # corroborates.
             off_brand = self._link_offbrand(artifact, _BANK_BRANDS)
-            signals = self._count(
+            signals = dict(
                 brand=bool(bank_brand),
                 link=(has_link and off_brand),
                 urgency=has_urgency, credential=has_cred, money=has_money,
@@ -410,26 +404,23 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Never share an OTP or confirm data via a link. Contact the "
                                "bank through its official app or the number on your card.",
                 tags=["scam", "bank", "otp", "vi"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.bank_otp",
             ))
 
         # ======================= FAMILY IN DISTRESS =======================
-        new_number = _match(text, self._NEW_NUMBER)
-        kinship = _match(text, self._KINSHIP)
-        secrecy = _match(text, self._SECRECY)
+        new_number = match_phrases(text, self._NEW_NUMBER)
+        kinship = match_phrases(text, self._KINSHIP)
+        secrecy = match_phrases(text, self._SECRECY)
         if kinship or new_number:
             # This script's DNA: relative claim OR new-number opener, plus a money move.
-            signals = self._count(
+            signals = dict(
                 kinship=bool(kinship), new_number=bool(new_number),
                 money=has_money, urgency=has_urgency, secrecy=bool(secrecy),
             )
             # Money move (transfer/e-wallet/amount) is what turns this from a text into a con.
-            core = bool(kinship or new_number)
             sev = Severity.LOW
-            if core and has_money:
+            if has_money:
                 sev = Severity.HIGH if (has_urgency or secrecy or (kinship and new_number)) else Severity.MEDIUM
-            elif core and (kinship and new_number):
+            elif kinship and new_number:
                 sev = Severity.MEDIUM
             findings.append(self._make(
                 artifact,
@@ -448,18 +439,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                     "signals": self._signal_names(signals),
                     "sender_phones": artifact.phones[:5],
                 },
-                confidence=0.85 if (bool(kinship or new_number) and has_money) else 0.6,
+                confidence=0.85 if has_money else 0.6,
                 recommendation="Call the relative on their known number before sending "
                                "anything. Verify with a question only they could answer.",
                 tags=["scam", "family-in-distress", "vi"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.family_in_distress",
             ))
 
         # ======================= INVESTMENT / CRYPTO ======================
-        invest = _match(text, self._INVEST)
+        invest = match_phrases(text, self._INVEST)
         if invest:
-            signals = self._count(
+            signals = dict(
                 script=True, money=has_money, link=has_link, urgency=has_urgency,
                 sender=has_sender_anom,
             )
@@ -482,14 +471,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Ignore unsolicited investment offers; verify any 'broker' "
                                "against the CNMV register before engaging.",
                 tags=["scam", "investment", "crypto"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.investment_crypto",
             ))
 
         # =========================== PRIZE / LOTTERY ======================
-        prize = _match(text, self._PRIZE)
+        prize = match_phrases(text, self._PRIZE)
         if prize:
-            signals = self._count(
+            signals = dict(
                 script=True, link=has_link, urgency=has_urgency,
                 credential=has_cred, sender=has_sender_anom,
             )
@@ -511,14 +498,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="You cannot win a lottery you never entered. Do not click or "
                                "provide any personal or payment details.",
                 tags=["scam", "prize", "lottery"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.prize_lottery",
             ))
 
         # ============================ TECH SUPPORT ========================
-        tech = _match(text, self._TECH)
+        tech = match_phrases(text, self._TECH)
         if tech:
-            signals = self._count(
+            signals = dict(
                 script=True, link=has_link, urgency=has_urgency,
                 phone=bool(artifact.phones), sender=has_sender_anom,
             )
@@ -541,14 +526,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Legitimate vendors do not cold-contact you about infections. "
                                "Do not call the number or grant remote access.",
                 tags=["scam", "tech-support"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.tech_support",
             ))
 
         # =============================== ROMANCE ==========================
-        romance = _match(text, self._ROMANCE)
+        romance = match_phrases(text, self._ROMANCE)
         if romance:
-            signals = self._count(script=True, money=has_money, urgency=has_urgency)
+            signals = dict(script=True, money=has_money, urgency=has_urgency)
             sev = Severity.MEDIUM if has_money else Severity.LOW
             findings.append(self._make(
                 artifact,
@@ -568,14 +551,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Never send money to someone you have not met in person. Reverse-"
                                "image-search their photos.",
                 tags=["scam", "romance"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.romance",
             ))
 
         # ============================== FAKE JOB ==========================
-        job = _match(text, self._JOB)
+        job = match_phrases(text, self._JOB)
         if job:
-            signals = self._count(
+            signals = dict(
                 script=True, money=has_money, link=has_link,
                 handle=bool(artifact.handles), sender=has_sender_anom,
             )
@@ -598,14 +579,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Do not accept roles that route money through your account. "
                                "Verify the employer independently.",
                 tags=["scam", "fake-job", "money-mule"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.fake_job",
             ))
 
         # ============================= FAKE RENTAL ========================
-        rental = _match(text, self._RENTAL)
+        rental = match_phrases(text, self._RENTAL)
         if rental:
-            signals = self._count(script=True, money=has_money, urgency=has_urgency)
+            signals = dict(script=True, money=has_money, urgency=has_urgency)
             sev = Severity.MEDIUM if has_money else Severity.LOW
             findings.append(self._make(
                 artifact,
@@ -625,8 +604,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Never pay a deposit before viewing in person. Off-platform "
                                "payment requests are a red flag.",
                 tags=["scam", "fake-rental"],
-                mobile=self._is_mobile(artifact),
-                i18n_key="scam.fake_rental",
             ))
 
         return findings
@@ -634,16 +611,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
     # ================================================================== #
     # Signal helpers
     # ================================================================== #
-    def _scored_text(self, artifact: EmailArtifact) -> str:
-        """Text we search: body + subject (both channels put the hook in the body)."""
-        parts = [artifact.body_text or "", artifact.subject or ""]
-        return "\n".join(p for p in parts if p)
-
-    @staticmethod
-    def _count(**flags: bool) -> dict[str, bool]:
-        """Keep the named signal flags; ``_scale`` counts the True ones."""
-        return dict(flags)
-
     @staticmethod
     def _signal_names(signals: dict[str, bool]) -> list[str]:
         return [k for k, v in signals.items() if v]
@@ -670,10 +637,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
 
     def _link_evidence(self, artifact: EmailArtifact) -> dict:
         """Defanged links present in the artifact (never a live href in a report)."""
-        hrefs = []
-        for u in artifact.urls:
-            if u.href:
-                hrefs.append(defang(u.href))
+        hrefs = [defang(u.href) for u in artifact.urls if u.href]
         return {"links_defanged": hrefs} if hrefs else {}
 
     def _link_offbrand(self, artifact: EmailArtifact, brands: set[str]) -> bool:
@@ -686,7 +650,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         """
         brand_tokens = {b.replace(" ", "") for b in brands}  # 'viettel post' -> viettelpost
         for u in artifact.urls:
-            host = _host_of(u)
+            host = (u.host or "").lower()
             if not host or is_private_ip(host):
                 continue
             reg = registered_domain(host) or host
@@ -711,45 +675,9 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 notes.append(f"short-code:{raw.strip()}")
         return notes
 
-    def _is_mobile(self, artifact: EmailArtifact) -> bool:
-        return artifact.source_type in (SourceType.CHAT, SourceType.SOCIAL)
-
-    # ================================================================== #
-    # Finding construction (built directly so we can carry MITRE refs even
-    # though the frozen base.finding() helper predates those kwargs).
-    # ================================================================== #
-    def _make(
-        self,
-        artifact: EmailArtifact,
-        *,
-        id: str,
-        severity: Severity,
-        title: str,
-        description: str,
-        evidence: dict,
-        confidence: float,
-        recommendation: str,
-        tags: list[str],
-        mobile: bool,
-        i18n_key: Optional[str] = None,
-        i18n_params: Optional[dict] = None,
-    ) -> Finding:
-        return Finding(
-            id=id,
-            analyzer=self.name,
-            category=self.category,
-            severity=severity,
-            title=title,
-            description=description,
-            evidence=evidence,
-            confidence=confidence,
-            recommendation=recommendation,
-            tags=tags,
-            attack_technique="T1660" if mobile else "T1566.002",
-            defense_ref="D3-MA",
-            i18n_key=i18n_key,
-            i18n_params=i18n_params or {},
-        )
+    def _make(self, artifact: EmailArtifact, **kw) -> Finding:
+        mobile = artifact.source_type in (SourceType.CHAT, SourceType.SOCIAL)
+        return self.finding(**kw, attack_technique="T1660" if mobile else "T1566.002", defense_ref="D3-MA")
 
     def _qr_findings(self, artifact: EmailArtifact) -> list[Finding]:
         """Flag URLs recovered from a QR code in a screenshot (quishing)."""
@@ -770,23 +698,4 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             confidence=0.6,
             recommendation="Do not scan the QR. Read the destination host before trusting it.",
             tags=["scam", "qr", "quishing"],
-            mobile=self._is_mobile(artifact),
-            i18n_key="scam.qr_url",
         )]
-
-    def _skip(self, reason: str) -> Finding:
-        """Single INFO finding when there is nothing to score. Never raises."""
-        return Finding(
-            id="SCAM_PATTERNS_SKIPPED",
-            analyzer=self.name,
-            category=self.category,
-            severity=Severity.INFO,
-            title="Scam-pattern analysis skipped",
-            description=f"Scam-pattern scoring was skipped: {reason}.",
-            evidence={"reason": reason},
-            confidence=1.0,
-            tags=["degraded", "scam"],
-            defense_ref="D3-MA",
-            i18n_key="scam.patterns_skipped",
-            i18n_params={"reason": reason},
-        )

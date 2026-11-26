@@ -1,0 +1,8 @@
+.cases { display: flex; flex-direction: column; gap: 14px; }
+.case { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 16px 16px 20px; cursor: pointer; text-align: left;
+	background: var(--ink-850); border: 1px solid var(--line); color: inherit; font: inherit; }
+.case:hover { background: var(--ink-800); }
+.case.on { background: var(--ink-800); border-color: transparent; box-shadow: inset 4px 0 0 var(--blood); }
+.case b { font-weight: 600; font-size: 17px; color: var(--bone-pure); }
+.top { width: 100%; }
+.del { padding: 4px 12px; font-size: 12px; }

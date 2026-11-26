@@ -10,7 +10,8 @@ raise — they return ``{"error": ...}``.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+import base64
+import re
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
@@ -22,11 +23,13 @@ from verifiers.schema import Resolver, Tool
 
 log = get_logger("llm.tools")
 
+_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+_TAG_RE = re.compile(r"<[^>]+>")
+
 
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
-_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 
 def _sev(f) -> str:
@@ -50,8 +53,7 @@ def _summarize(result) -> dict:
 
 
 def _excerpt(html: str, limit: int = 600) -> str:
-    import re
-    text = re.sub(r"<[^>]+>", " ", html or "")
+    text = _TAG_RE.sub(" ", html or "")
     return " ".join(text.split())[:limit]
 
 
@@ -78,7 +80,6 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     if kind == "url":
         return _summarize(analyze_artifact(ingest_url(value), config))
     if kind in ("eml", "email", "eml_base64"):
-        import base64
         raw = base64.b64decode(value) if kind == "eml_base64" else value.encode("utf-8", "ignore")
         return _summarize(analyze_bytes(raw, config)[1])
     return _summarize(analyze_artifact(ingest_text(value, SourceType.CHAT), config))
@@ -205,14 +206,7 @@ REGISTRY: dict[str, Tool] = {t.name: t for t in [
 
 def _permitted(tool: Tool, config: Config) -> bool:
     ac = config.assistant
-    p = tool.permission
-    if p is None:
-        return True
-    if p in ("allow_web_search", "allow_web_fetch"):
-        return bool(ac.allow_network and getattr(ac, p))
-    if p == "allow_network":
-        return bool(ac.allow_network)
-    return bool(getattr(ac, p, False))
+    return tool.permission is None or bool(ac.allow_network and getattr(ac, tool.permission))
 
 
 def enabled_tools(config: Config) -> list[dict]:

@@ -15,18 +15,7 @@ from __future__ import annotations
 from typing import Optional
 
 from core.config import Config
-from core.logging import get_logger
 from detectors.schema import Category, Finding, Severity
-from intake.schema import EmailArtifact
-
-
-class DependencyMissing(RuntimeError):
-    """Raised internally when an optional dependency needed for full analysis is absent."""
-
-    def __init__(self, what: str, extra: str):
-        super().__init__(f"{what} unavailable (install: pip install 'scop3[{extra}]')")
-        self.what = what
-        self.extra = extra
 
 
 class BaseAnalyzer:
@@ -38,10 +27,6 @@ class BaseAnalyzer:
     def is_enabled(self, config: Config) -> bool:
         return getattr(config.analyzers, self.name, True)
 
-    def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:  # pragma: no cover
-        raise NotImplementedError
-
-    # -- convenience ---------------------------------------------------------
     def finding(
         self,
         id: str,
@@ -56,8 +41,6 @@ class BaseAnalyzer:
         tags: Optional[list[str]] = None,
         attack_technique: Optional[str] = None,
         defense_ref: Optional[str] = None,
-        i18n_key: Optional[str] = None,
-        i18n_params: Optional[dict] = None,
     ) -> Finding:
         return Finding(
             id=id,
@@ -72,9 +55,4 @@ class BaseAnalyzer:
             tags=tags or [],
             attack_technique=attack_technique,
             defense_ref=defense_ref,
-            i18n_key=i18n_key,
-            i18n_params=i18n_params or {},
         )
-
-    def logger(self):
-        return get_logger(self.name)

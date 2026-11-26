@@ -1,0 +1,23 @@
+{
+	"name": "safeguard-web",
+	"version": "1.0.0",
+	"private": true,
+	"scripts": {
+		"dev": "next dev -H 127.0.0.1 -p 3000",
+		"build": "next build",
+		"start": "next start -H 127.0.0.1 -p 3000",
+		"typecheck": "tsc --noEmit",
+		"test": "node --test"
+	},
+	"dependencies": {
+		"next": "^14.2.35",
+		"react": "18.3.1",
+		"react-dom": "18.3.1"
+	},
+	"devDependencies": {
+		"@types/node": "20.16.5",
+		"@types/react": "18.3.4",
+		"@types/react-dom": "18.3.0",
+		"typescript": "5.6.2"
+	}
+}

@@ -141,11 +141,18 @@ class ChatTurn(Model):
     text: str
 
 
+class OcrBox(Model):
+    text: str
+    x: float
+    y: float
+    w: float
+    h: float
+
+
 class EmailArtifact(Model):
     """Normalised, analyzer-ready representation of one message.
 
-    Despite the name (kept for backward compatibility, aliased below as ``MessageArtifact``),
-    this is the **universal** artifact: an ``.eml``, an OCR'd chat/social screenshot, a fetched
+    Despite the name, this is the **universal** artifact: an ``.eml``, an OCR'd chat/social screenshot, a fetched
     web page, or a bare URL all normalise to this shape, so every analyzer runs unchanged over
     any channel. ``source_type`` records where it came from; channel-specific fields
     (``phones``, ``handles``, OCR metadata) stay empty for email.
@@ -192,20 +199,10 @@ class EmailArtifact(Model):
     ocr_theme: Optional[str] = Field(None, description="Detected screenshot theme: 'light'|'dark'")
     sender_hint: Optional[str] = Field(None, description="Sender inferred from a chat header (@handle/phone)")
     turns: list[ChatTurn] = Field(default_factory=list, description="Chat bubbles by side (screenshots only)")
+    ocr_boxes: list[OcrBox] = Field(default_factory=list, description="OCR text blocks, coordinates as fractions of the image")
 
     raw_size: int = 0
     parse_warnings: list[str] = Field(default_factory=list)
-
-    def header(self, name: str) -> Optional[str]:
-        """First value of a header, case-insensitive; None if absent."""
-        for key, values in self.headers.items():
-            if key.lower() == name.lower() and values:
-                return values[0]
-        return None
-
-
-# The artifact is channel-agnostic; expose a clearer alias for non-email callers.
-MessageArtifact = EmailArtifact
 
 
 @dataclass

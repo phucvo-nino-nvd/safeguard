@@ -1,0 +1,110 @@
+// Typed calls to the FastAPI backend, proxied same-origin under /api (see next.config.mjs).
+
+const BASE = '/api';
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+export type Verdict = 'high_risk' | 'suspicious' | 'verification_required' | 'low_risk';
+
+type Location = { evidence_id: string; file: string | null; quote: string | null };
+type Reason = {
+	finding_id: string;
+	severity: Severity;
+	title: string;
+	explanation: string;
+	advice: string | null;
+	where: Location[];
+};
+type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null };
+export type Assessment = {
+	verdict: Verdict;
+	score: number;
+	summary: string;
+	facts_version: number | null;
+	facts_stale: boolean;
+	reasons: Reason[];
+	evidence: EvidenceSummary[];
+	missing: string[];
+	not_checked: string[];
+};
+
+export type OcrBox = { text: string; x: number; y: number; w: number; h: number };
+export type Attachment = { id: string; artifact_id: string; kind: string | null; filename: string | null; text: string | null; image?: boolean; boxes?: OcrBox[] };
+type Message = { role: string; content: string };
+export type CaseSummary = { id: string; title: string; updated: string };
+export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
+
+export type AssistantStatus = { available: boolean; datalab_key?: boolean };
+export type AssistantSettings = Record<string, string | boolean | null>;
+
+export type ChatEvent =
+	| { type: 'case'; assessment: Assessment }
+	| { type: 'status'; stage: string; name?: string; detail?: string }
+	| { type: 'tool_result'; name: string; result: unknown }
+	| { type: 'token'; text: string }
+	| { type: 'done'; content?: string }
+	| { type: 'error'; error: string };
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+	const res = await fetch(`${BASE}${path}`, init);
+	if (!res.ok) {
+		let detail: unknown = res.statusText;
+		try {
+			detail = (await res.json()).detail || detail;
+		} catch {
+			// not JSON
+		}
+		throw new Error(`${res.status} · ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+	}
+	return res.json() as Promise<T>;
+}
+
+const json = (method: string, body: unknown): RequestInit => ({
+	method,
+	headers: { 'Content-Type': 'application/json' },
+	body: JSON.stringify(body),
+});
+const id = encodeURIComponent;
+
+export const getStatus = () => request<AssistantStatus>('/assistant/status');
+export const listCases = () => request<{ sessions: CaseSummary[] }>('/assistant/sessions').then((r) => r.sessions);
+export const getCase = (caseId: string) => request<CaseDetail>(`/assistant/session/${id(caseId)}`);
+export const deleteCase = (caseId: string) => request<unknown>(`/assistant/session/${id(caseId)}`, { method: 'DELETE' });
+export const assess = (caseId: string) => request<Assessment>(`/assess/${id(caseId)}`);
+export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BASE}/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}/image`;
+export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
+export const extract = (caseId: string) => request<unknown>('/extract', json('POST', { session_id: caseId }));
+export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
+export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
+
+export function createCase(title: string) {
+	const form = new FormData();
+	form.append('title', title);
+	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form });
+}
+
+export const addEvidence = (caseId: string, form: FormData) =>
+	request<unknown>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
+
+/** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
+export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void) {
+	const res = await fetch(`${BASE}/assistant/chat`, json('POST', { session_id: caseId, message }));
+	if (!res.ok || !res.body) {
+		const detail = (await res.json().catch(() => null))?.detail;
+		throw new Error(`${res.status} · ${detail || res.statusText}`);
+	}
+	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+	let buffer = '';
+	for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+		const frames = (buffer + chunk.value).split('\n\n');
+		buffer = frames.pop() ?? '';
+		for (const frame of frames)
+			for (const line of frame.split('\n')) {
+				if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
+				try {
+					onEvent(JSON.parse(line.slice(6)) as ChatEvent);
+				} catch {
+					// skip a malformed frame
+				}
+			}
+	}
+}
