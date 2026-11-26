@@ -21,6 +21,7 @@ import requests
 
 from core.config import Config
 from core.logging import get_logger
+from core.masking import Masker
 from investigator.schema import ChatResult
 
 log = get_logger("llm.client")
@@ -54,24 +55,28 @@ class LlmClient:
         """``json_schema`` constrains the reply to JSON matching it (structured output)."""
         if self.ac.backend in _REMOTE_URL and not self.available():
             return ChatResult(error=_REMOTE_BLOCKED)
+        m = Masker()
+        messages = m.mask_messages(messages)
         try:
             if self.ac.backend in _REMOTE_URL:
-                return self._openai_chat(messages, images, tools, json_schema)
-            return self._ollama_chat(messages, images, tools, json_schema)
+                res = self._openai_chat(messages, images, tools, json_schema)
+            else:
+                res = self._ollama_chat(messages, images, tools, json_schema)
         except Exception as exc:  # noqa: BLE001 — never raise into the assistant
             log.debug("chat failed: %s", exc)
             return ChatResult(error=type(exc).__name__)
+        return ChatResult(content=m.unmask(res.content), tool_calls=m.unmask_any(res.tool_calls), error=res.error)
 
     # -- streaming -----------------------------------------------------------
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None) -> Iterator[tuple[str, Any]]:
         if self.ac.backend in _REMOTE_URL and not self.available():
             yield ("error", _REMOTE_BLOCKED)
             return
+        m = Masker()
+        messages = m.mask_messages(messages)
         try:
-            if self.ac.backend in _REMOTE_URL:
-                yield from self._openai_stream(messages, images)
-            else:
-                yield from self._ollama_stream(messages, images)
+            inner = self._openai_stream if self.ac.backend in _REMOTE_URL else self._ollama_stream
+            yield from _unmask_stream(inner(messages, images), m)
         except Exception as exc:  # noqa: BLE001
             log.debug("stream failed: %s", exc)
             yield ("error", type(exc).__name__)
@@ -213,6 +218,28 @@ class MockLlmClient:
 
 
 # --------------------------------------------------------------------------- #
+def _unmask_stream(chunks: Iterator[tuple[str, Any]], m: Masker) -> Iterator[tuple[str, Any]]:
+    buf = ""
+    for kind, payload in chunks:
+        if kind == "token":
+            buf += payload
+            cut = buf.rfind("[")
+            if cut == -1 or "]" in buf[cut:] or len(buf) - cut > 24:
+                cut = len(buf)
+            if cut:
+                yield ("token", m.unmask(buf[:cut]))
+                buf = buf[cut:]
+            continue
+        if buf:
+            yield ("token", m.unmask(buf))
+            buf = ""
+        if kind == "done":
+            payload = ChatResult(content=m.unmask(payload.content), tool_calls=payload.tool_calls, error=payload.error)
+        yield (kind, payload)
+    if buf:
+        yield ("token", m.unmask(buf))
+
+
 def _attach_images(messages: list[dict], images: Optional[list[str]]) -> list[dict]:
     """Ollama: attach base64 images to the last user message (a copy)."""
     if not images:

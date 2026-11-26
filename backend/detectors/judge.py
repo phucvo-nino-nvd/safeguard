@@ -40,6 +40,7 @@ import requests
 
 from core.config import Config
 from core.logging import get_logger
+from core.masking import mask_text
 
 log = get_logger("llm.judge")
 
@@ -75,7 +76,7 @@ def judge(text: str, config: Config) -> Optional[dict[str, Any]]:
     """Return ``{p_ai, phishing_intent, reasoning}`` or ``None`` on any failure."""
     if not text or not text.strip():
         return None
-    snippet = text.strip()[:_MAX_CHARS]
+    snippet = mask_text(text.strip()[:_MAX_CHARS])
     backend = (config.llm_judge.backend or "").lower()
     try:
         if backend == "openai":
