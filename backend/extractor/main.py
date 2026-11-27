@@ -54,6 +54,7 @@ SYSTEM_PROMPT = (
     "- deposit = money the seller wants before the buyer has the item (cọc, chuyển trước to hold or ship it). "
     "A down payment or fee for an installment plan ('trả trước', 'đưa trước 4tr' next to góp / hồ sơ / bao duyệt) "
     "is NOT a deposit: put it in seller_requests.\n"
+    "- asking_price: the listing's price line (e.g. '9.900.000 đ') or the seller's 'Giá/Zá: 9tr8'. 'Zá' is slang for 'Giá'.\n"
     "- seller_claims = what the seller asserts; seller_requests = what the seller asks the buyer to do. "
     "Never attribute a [right] line to the seller.\n"
     "- Reply with JSON matching the schema only."
@@ -111,6 +112,8 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
         if _norm(deposit.quote) not in {_norm(f.quote) for f in kept["seller_requests"]}:
             kept["seller_requests"].append(deposit)
 
+    if kept.get("asking_price") is None:
+        kept["asking_price"] = _price_by_rule(evidence)
     price, deposit = kept.get("asking_price"), kept.get("deposit")
     return TransactionFacts(
         **kept,
@@ -127,6 +130,23 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
 # --------------------------------------------------------------------------- #
 def _norm(s: str) -> str:
     return " ".join(fold_vi(s)[0].lower().split())
+
+
+_AMOUNT = r"\d+(?:[.,]\d+)*\s*(?:trieu|tr|k|nghin|vnd|d)\d*\b"
+_PRICE_RULES = (re.compile(rf"(?m)^[ \t]*\d{{1,3}}(?:[.,]\d{{3}}){{2,3}}[ \t]*(?:vnd|d)\b"),
+                re.compile(rf"\b(?:gia ban|gia|za|price)[ \t]*[:=-]?[ \t]*{_AMOUNT}"))
+
+
+def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
+    """The listing's price line or a 'Giá/Zá: 9tr8' cue, when the LLM missed both."""
+    for rx in _PRICE_RULES:
+        for eid, text in evidence.items():
+            text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("[right]"))
+            folded, nfc = fold_vi(text)
+            if m := rx.search(folded.lower()):
+                quote = nfc[m.start():m.end()].strip()
+                return Fact(value=quote, source=eid, quote=quote)
+    return None
 
 
 def _grounded(fact: Fact, evidence: dict[str, str]) -> bool:

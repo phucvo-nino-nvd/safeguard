@@ -172,3 +172,12 @@ def test_installment_down_payment_is_a_request_not_a_deposit():
     assert [r.quote for r in facts.seller_requests] == ["Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%"]
     plain = {"deposit": _f("cọc 2tr", "e1", "9.900.000 đ")}
     assert ex.extract(ev, _client(json.dumps(plain, ensure_ascii=False))).deposit_vnd == 9_900_000
+
+
+def test_price_the_llm_missed_is_taken_from_the_listing_line_or_a_gia_cue():
+    listing = {"e1": "Khoảng giá thị trường 7.41 tr 9.06 tr", "e2": "IPhone 13 PRO MAX\n9.900.000 đ Kèm phụ kiện", "e3": "Zá: 9tr800"}
+    facts = ex.extract(listing, _client("{}"))
+    assert (facts.asking_price.source, facts.asking_price.quote, facts.asking_price_vnd) == ("e2", "9.900.000 đ", 9_900_000)
+    chat = {"e1": "[right] giá 5tr được không", "e2": "Zá: 9tr800"}
+    assert ex.extract(chat, _client("{}")).asking_price_vnd == 9_800_000
+    assert ex.extract({"e1": "Chuyên iPhone giá rẻ, hồ sơ xấu đưa trước 4tr3"}, _client("{}")).asking_price is None
