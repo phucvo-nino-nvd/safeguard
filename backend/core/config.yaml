@@ -115,7 +115,7 @@ assistant:
   allow_web_fetch: false
   allow_vision: false
   allow_cloud_ocr: true     # upload screenshots to Datalab (also needs allow_network + DATALAB_API_KEY)
-  allowed_tools: [analyze_content, lookup_reputation, check_brand, geoip, generate_typosquats, web_search]
+  allowed_tools: [analyze_content, web_search]
   searxng_url: ""           # '' -> DuckDuckGo HTML; else a SearXNG JSON endpoint
   web_search_provider: duckduckgo
   # Secrets (e.g. OpenAI key) are read ONLY from environment variables, never here.

@@ -6,7 +6,13 @@ Run from inside ``backend/`` (modules are top-level namespace packages, no __ini
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+import base64
+import binascii
+import os
+import secrets
+
+from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse
 
 from assessor.main import router as assessor_router
 from extractor.main import router as extractor_router
@@ -21,6 +27,20 @@ app = FastAPI(title="SafeGuard", version="0.1.0",
 for r in (intake_router, extractor_router, assessor_router, feeds_router, store.router,
           investigator_router):
     app.include_router(r)
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    password = os.environ.get("SITE_PASSWORD")
+    if password and request.url.path != "/healthz":
+        scheme, _, value = request.headers.get("authorization", "").partition(" ")
+        try:
+            given = base64.b64decode(value, validate=True).decode().partition(":")[2]
+        except (binascii.Error, UnicodeDecodeError):
+            given = ""
+        if scheme != "Basic" or not secrets.compare_digest(given.encode(), password.encode()):
+            return PlainTextResponse("unauthorized", status_code=401)
+    return await call_next(request)
 
 
 @app.get("/healthz")
