@@ -1,6 +1,6 @@
 import type { IconName } from '../../components/icon.tsx';
 import type { Assessment } from '../../shared/api/client.ts';
-import { NOT_CHECKED, VERDICT } from '../../lib/format.ts';
+import { VERDICT } from '../../lib/format.ts';
 
 export type Phase = 'wait' | 'run' | 'done';
 export type Status = 'ok' | 'hit' | 'nomatch' | 'off' | 'err';
@@ -34,7 +34,9 @@ const READER: Partial<Record<InputKind, { icon: IconName; title: string; sub: st
 	eml: { icon: 'envelope', title: 'Phân tích email', sub: 'header, link, tệp' },
 };
 const CHECK: Record<string, { icon: IconName; title: string }> = {
-	bank_account_reputation: { icon: 'list-magnifying-glass', title: 'Danh sách cảnh báo' },
+	blacklist: { icon: 'list-magnifying-glass', title: 'Danh sách cảnh báo' },
+	web_search: { icon: 'globe', title: 'Tìm web' },
+	bank_account_reputation: { icon: 'list-magnifying-glass', title: 'Tra số tài khoản' },
 	market_price: { icon: 'globe', title: 'Giá thị trường' },
 	reverse_image: { icon: 'image', title: 'Tìm ngược ảnh' },
 };
@@ -81,17 +83,17 @@ export function buildGraph({ inputs, extract, scoring, a, failed }: Run): FlowNo
 		const txn = done.reasons.filter((r) => isTxn(r.finding_id));
 		Object.assign(checks[0], plain.length ? found(plain) : NONE);
 		Object.assign(checks[1], !done.facts_version ? { st: 'off', note: 'chưa có dữ kiện giao dịch' } : txn.length ? found(txn) : NONE);
-		for (const c of done.not_checked)
-			checks.push({
-				id: `nc-${c}`,
-				col: 3,
-				icon: CHECK[c]?.icon ?? 'list-magnifying-glass',
-				title: CHECK[c]?.title ?? c,
-				from: ['extract'],
-				phase: 'done',
-				st: 'off',
-				note: `${NOT_CHECKED[c]?.short ?? c} chưa được tra`,
-			});
+		for (const [c, meta] of Object.entries(CHECK)) {
+			const ran = (done.checks ?? []).filter((k) => k.check === c && k.status !== 'not_checked');
+			if (!ran.length) continue;
+			const hit = ran.find((k) => k.status === 'hit');
+			const res = hit
+				? { st: 'hit' as const, note: hit.detail ?? 'có kết quả' }
+				: ran.some((k) => k.status === 'no_match')
+					? NONE
+					: { st: 'err' as const, note: ran[0].detail ?? 'lỗi công cụ' };
+			checks.push({ id: `ck-${c}`, col: 3, ...meta, from: ['extract'], phase: 'done', ...res });
+		}
 	} else if (scoring === 'done' && failed) for (const c of checks) Object.assign(c, { st: 'err', note: failed });
 	nodes.push(...checks);
 

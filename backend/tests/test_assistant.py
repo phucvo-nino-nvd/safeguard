@@ -74,8 +74,8 @@ def test_tool_turn_empty_content_still_completes(tmp):
     # The original hang: a tool round whose follow-up answer is empty must still emit `done`.
     cfg = _cfg(tmp)
     client = MockLlmClient(cfg, [
-        ChatResult(tool_calls=[{"name": "lookup_reputation",
-                                "arguments": {"indicator": "paypal.com"}, "id": "c1"}]),
+        ChatResult(tool_calls=[{"name": "web_search",
+                                "arguments": {"query": "paypal.com"}, "id": "c1"}]),
         ChatResult(content=""),  # model returns no text after the tool result
     ])
     _sid, events, _ = _run(cfg, client, "check paypal.com")
@@ -86,7 +86,7 @@ def test_tool_turn_empty_content_still_completes(tmp):
 
 def test_iteration_limit_forces_final_answer(tmp):
     cfg = _cfg(tmp, max_iterations=2)
-    call = ChatResult(tool_calls=[{"name": "lookup_reputation", "arguments": {"indicator": "x.vn"}, "id": "c"}])
+    call = ChatResult(tool_calls=[{"name": "web_search", "arguments": {"query": "x.vn"}, "id": "c"}])
     client = MockLlmClient(cfg, [call, call, ChatResult(content="kết luận")])
     _sid, events, _ = _run(cfg, client, "check x.vn")
     assert sum(e["type"] == "tool_result" for e in events) == 2
@@ -99,7 +99,7 @@ def test_openai_stream_assembles_tool_calls(monkeypatch):
     from investigator import client as mod
 
     deltas = [{"content": "Để mình "}, {"content": "tra."},
-              {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "check_brand", "arguments": ""}}]},
+              {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "web_search", "arguments": ""}}]},
               {"tool_calls": [{"index": 0, "function": {"arguments": "{\"domain\":"}}]},
               {"tool_calls": [{"index": 0, "function": {"arguments": "\"x.vn\"}"}}]}]
     lines = [b"data: " + _json.dumps({"choices": [{"delta": d}]}).encode() for d in deltas] + [b"data: [DONE]"]
@@ -113,9 +113,29 @@ def test_openai_stream_assembles_tool_calls(monkeypatch):
     monkeypatch.setattr(mod.requests, "post", lambda *a, **k: Resp())
     cfg = load_config()
     cfg.assistant.backend = "openrouter"
-    out = list(mod.LlmClient(cfg)._openai_stream([{"role": "user", "content": "x"}], None, [{"name": "check_brand"}]))
+    out = list(mod.LlmClient(cfg)._openai_stream([{"role": "user", "content": "x"}], None, [{"name": "web_search"}]))
     assert [p for k, p in out if k == "token"] == ["Để mình ", "tra."]
-    assert out[-1][1].tool_calls == [{"name": "check_brand", "arguments": {"domain": "x.vn"}, "id": "c1"}]
+    assert out[-1][1].tool_calls == [{"name": "web_search", "arguments": {"domain": "x.vn"}, "id": "c1"}]
+
+
+def test_first_turn_titles_the_case_once_and_respects_a_manual_name(tmp):
+    cfg = _cfg(tmp, allowed_tools=[])
+    client = MockLlmClient(cfg, [ChatResult(content="trả lời 1"), ChatResult(content='"Jee Agency tuyển thực tập"'),
+                                 ChatResult(content="trả lời 2"), ChatResult(content="KHÔNG DÙNG")])
+    store = SessionStore(cfg)
+    store.connect()
+    try:
+        sid = store.create_session("iamfinethankyou_hihi")["id"]
+        list(Assistant(cfg, store, client=client).run(sid, "kiểm tra link này"))
+        assert store.get_session(sid)["title"] == "Jee Agency tuyển thực tập"
+        list(Assistant(cfg, store, client=client).run(sid, "thế còn email?"))
+        assert store.get_session(sid)["title"] == "Jee Agency tuyển thực tập" and client.calls == 3
+        store.rename_session(sid, "Vụ của tôi")
+        store.truncate_turn(sid, 0)
+        list(Assistant(cfg, store, client=client).run(sid, "làm lại"))
+        assert store.get_session(sid)["title"] == "Vụ của tôi"
+    finally:
+        store.close()
 
 
 def test_ollama_payload_wraps_tools():
@@ -212,7 +232,7 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         assert case["verdict"] == "high_risk"
         assert "TXN_OTP_REQUEST" in {f["id"] for f in case["findings"]}
         assert {"type": "status", "stage": "extracting"} in events
-        note = next(m for m in client.last_messages if m["content"].startswith("<case>"))["content"]
+        note = next(m["content"] for _, msgs in client.history for m in msgs if str(m["content"]).startswith("<case>"))
         assert note.count("</case>") == 1  # the seller's quote cannot close the block
         assert len(store.get_facts(sid)) == 1
 
@@ -249,26 +269,6 @@ def test_searxng_blocks_private_hosts():
     cfg.assistant.web_search_provider = "searxng"
     cfg.assistant.searxng_url = "http://169.254.169.254"
     assert web_search("x", cfg) == []  # SSRF target refused
-
-
-def test_check_brand_no_live_dns_without_network(monkeypatch):
-    import investigator.tools as tools
-    captured = {}
-
-    class _FakePV:
-        def analyze(self, artifact, config):
-            captured["live"] = config.platform_verify.enable_live_check
-            return []
-
-    monkeypatch.setattr("detectors.analyzers.platform_verify.PlatformVerifyAnalyzer", _FakePV)
-    cfg = load_config()
-    cfg.platform_verify.enable_live_check = True
-    cfg.assistant.allow_network = False
-    tools.call_tool("check_brand", {"url": "http://paypa1.com"}, cfg)
-    assert captured["live"] is False  # live DNS suppressed while allow_network off
-    cfg.assistant.allow_network = True
-    tools.call_tool("check_brand", {"url": "http://paypa1.com"}, cfg)
-    assert captured["live"] is True   # allowed once network is permitted
 
 
 # -- sessions + memory -------------------------------------------------------
@@ -328,12 +328,12 @@ def test_vision_only_when_permitted(tmp):
     atts = [{"kind": "image", "image_b64": "B64DATA", "artifact_id": "a1"}]
     client = MockLlmClient(cfg, [ChatResult(content="ok")])
     _run(cfg, client, "look", atts)
-    assert client.last_images is None  # vision off -> no images sent
+    assert all(imgs is None for imgs, _ in client.history)  # vision off -> no images sent
 
     cfg.assistant.allow_vision = True
     client2 = MockLlmClient(cfg, [ChatResult(content="ok")])
     _run(cfg, client2, "look", atts)
-    assert client2.last_images == ["B64DATA"]  # vision on + vision_model set -> images sent
+    assert client2.history[0][0] == ["B64DATA"]  # vision on + vision_model set -> images sent
 
 
 # -- API (SSE) ---------------------------------------------------------------
@@ -463,7 +463,7 @@ def test_openrouter_needs_network_and_key_and_sends_openai_wire_format(monkeypat
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     history = [
         {"role": "user", "content": "check"},
-        {"role": "assistant", "content": "", "tool_calls": [{"name": "check_brand", "arguments": {"d": "x.vn"}, "id": "c1"}]},
+        {"role": "assistant", "content": "", "tool_calls": [{"name": "web_search", "arguments": {"d": "x.vn"}, "id": "c1"}]},
         {"role": "tool", "content": "{}"},  # stored history carries no id
     ]
 
@@ -480,9 +480,9 @@ def test_openrouter_needs_network_and_key_and_sends_openai_wire_format(monkeypat
     assert kw["headers"]["Authorization"] == "Bearer sk-or-test"
     asst, tool = kw["json"]["messages"][1], kw["json"]["messages"][2]
     assert asst["tool_calls"] == [{"id": "c1", "type": "function",
-                                   "function": {"name": "check_brand", "arguments": '{"d": "x.vn"}'}}]
+                                   "function": {"name": "web_search", "arguments": '{"d": "x.vn"}'}}]
     assert tool["tool_call_id"] == "c1"
-    assert history[1]["tool_calls"][0]["name"] == "check_brand"  # caller's history untouched
+    assert history[1]["tool_calls"][0]["name"] == "web_search"  # caller's history untouched
 
 
 def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):

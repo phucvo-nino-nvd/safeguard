@@ -48,23 +48,31 @@ export const checkText = (c: Check) => {
 			not_checked: 'chưa mở link rút gọn (bật 🌐 Mạng)',
 			tool_error: `không mở được link rút gọn${c.detail ? ` (${c.detail})` : ''}`,
 		}[c.status];
+	if (c.check === 'web_search')
+		return {
+			hit: `tìm web: ${c.detail} (lời kể chưa xác minh)`,
+			no_match: 'tìm web: không thấy trang nào nhắc tới kèm "lừa đảo"',
+			not_checked: 'chưa tìm web (bật 🌐 Mạng)',
+			tool_error: 'tìm web lỗi hoặc không có kết quả',
+		}[c.status];
 	if (c.check === 'blacklist')
 		return {
 			hit: 'có trong danh sách lừa đảo',
 			no_match: 'không có trong danh sách lừa đảo đã biết',
 			not_checked:
-				c.kind === 'domain' ? 'chưa tra danh sách lừa đảo' : `chưa tra được: chưa có dữ liệu ${c.kind === 'phone' ? 'SĐT' : 'email'} lừa đảo, hỏi trợ lý để tìm trên web`,
+				c.kind === 'domain' ? 'chưa tra danh sách lừa đảo' : `chưa có danh sách ${c.kind === 'phone' ? 'SĐT' : 'email'} lừa đảo để tra`,
 			tool_error: 'lỗi khi tra danh sách lừa đảo',
 		}[c.status];
 	return {
 		hit: `tên miền mới đăng ký${c.detail ? ` ngày ${c.detail}` : ''}`,
-		no_match: `tên miền đăng ký từ ${c.detail}`,
+		no_match: `tên miền có từ ${c.detail}`,
 		not_checked: 'chưa tra tuổi tên miền (bật 🌐 Mạng)',
 		tool_error: 'không lấy được ngày đăng ký tên miền',
 	}[c.status];
 };
 
 export const URLISH = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
+export const PASTED = (text: string) => text.length > 200 || text.trim().split('\n').length > 2;
 export const isQuestion = (text: string) => !!text && !text.includes('\n') && text.length < 160 && !URLISH.test(text);
 export const errorText =(e: unknown) => (e instanceof Error ? e.message : String(e));
 

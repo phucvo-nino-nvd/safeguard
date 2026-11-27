@@ -128,6 +128,7 @@ class WebLiveConfig(BaseModel):
     enable_tls: bool = True          # TLS cert issuer/dates
     enable_fetch: bool = True        # SAFE static GET: no JS, no form submit, size-capped
     request_timeout: float = 6.0
+    crtsh_timeout: float = 20.0     # crt.sh routinely needs ~10s
     max_fetch_bytes: int = 1_500_000
     max_redirects: int = 5
     user_agent: str = "Scop3/0.2 (+defensive-anti-fraud; contact: local)"
@@ -151,10 +152,6 @@ class ThreatIntelConfig(BaseModel):
         "openphish", "phishing_database", "phishunt", "chongluadao", "tranco",
     ])
     sync_timeout: float = 30.0
-    # Keyless IP geolocation providers (tried in order).
-    geoip_providers: list[str] = Field(default_factory=lambda: [
-        "ip-api.com", "freeipapi.com", "ipwho.is",
-    ])
 
 
 class AssistantConfig(BaseModel):
@@ -182,7 +179,7 @@ class AssistantConfig(BaseModel):
     allow_vision: bool = False
     allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
     allowed_tools: list[str] = Field(default_factory=lambda: [
-        "analyze_content", "lookup_reputation", "check_brand", "geoip", "generate_typosquats", "web_search",
+        "analyze_content", "web_search",
     ])
     # --- web search (keyless) ---
     searxng_url: str = ""                    # '' -> DuckDuckGo HTML

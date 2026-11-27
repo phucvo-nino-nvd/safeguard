@@ -159,8 +159,6 @@ def extract_session(store, session_id: str, client, model: Optional[str]) -> dic
     """Extract from ALL the session's evidence and store it as a new version. Raises ValueError."""
     facts = extract(session_evidence(store, session_id), client, model=model)
     saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
-    if facts.product:
-        store.auto_title(session_id, " · ".join(f.value for f in (facts.product, facts.asking_price) if f))
     return {**saved, "facts": facts}
 
 

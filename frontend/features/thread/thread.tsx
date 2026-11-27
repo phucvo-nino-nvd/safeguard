@@ -8,7 +8,7 @@ import { buildGraph, inputKind, type InputKind, type Run } from '@/features/pipe
 import { Pipeline } from '@/features/pipeline/pipeline';
 import { VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
-import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
+import { PASTED, URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, deleteEvidence, extract, getCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type ChatEvent,
@@ -256,9 +256,9 @@ export function Thread({ caseId }: { caseId: string }) {
 			uploads.push(upload({ name: text, kind: 'url' }, 'url', text));
 			message = '';
 			bubble = undefined;
-		} else if (text && !statusRef.current?.available) {
+		} else if (text && (!statusRef.current?.available || PASTED(text))) {
 			uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', text));
-			message = '';
+			if (!statusRef.current?.available) message = '';
 		}
 		follow.current = true;
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });

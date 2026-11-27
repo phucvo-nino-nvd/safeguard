@@ -78,6 +78,31 @@ def test_snapshot_bootstrap_skips_malformed_line():
             store.close()
 
 
+def test_intel_db_is_queried_once_and_iocs_reuse_its_lookups(monkeypatch):
+    from assessor.main import analyze_artifact
+    from common.threat_feeds import ThreatIntelStore
+    from intake.main import ingest_text
+    from intake.schema import SourceType
+
+    with tempfile.TemporaryDirectory() as d:
+        snap = Path(d) / "snap.jsonl"
+        snap.write_text('{"value": "evil-shop.vn", "kind": "domain", "verdict": "malicious"}\n', encoding="utf-8")
+        cfg = load_config()
+        cfg.threat_intel.db_path = str(Path(d) / "t.sqlite")
+        cfg.threat_intel.snapshot_path = str(snap)
+        cfg.assistant.allow_network = False
+        opened = []
+        real = ThreatIntelStore.__init__
+        monkeypatch.setattr(ThreatIntelStore, "__init__", lambda self, c: (opened.append(1), real(self, c))[1])
+
+        result = analyze_artifact(ingest_text("Chuyển khoản tại https://evil-shop.vn/pay nhé", SourceType.CHAT), cfg)
+
+    assert len(opened) == 1
+    assert any(f.id == "INTEL_MALICIOUS_DOMAIN" for f in result.findings)
+    reps = {(i.type, i.value): i.reputation for i in result.iocs}
+    assert reps[("domain", "evil-shop.vn")] == "malicious"
+
+
 def test_phishstats_csv_keeps_comma_urls_whole():
     from common.threat_feeds import ThreatIntelStore
 

@@ -278,6 +278,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         r"\bmoney\s+mule\b",
         r"\bpayment\s+(?:agent|processor)\b(?=.*\b(commission|home)\b)",
     )
+    _WARNING = _rx(
+        r"\bcanh\s+bao\s+(?:cho\s+)?(?:cac\s+ban|moi\s+nguoi|ae|anh\s+em|ca\s+nha)\b",
+        r"\b(?:nen\s+)?ne\s+(?:cong\s+ty|shop|ben|page|trang|chi|anh|thang|con)\b",
+        r"\b(?:dung|khong\s+nen)\s+(?:apply|ung\s+tuyen|mua\s+(?:o|cua|ben)|giao\s+dich\s+voi)\b",
+        r"\bbao\s+(?:suc|cong|lao\s+dong)\b",
+        r"\bboc\s+lot\b",
+        r"\bquyt\s+(?:luong|tien|no|coc)\b",
+        r"\bbi\s+(?:lua|lua\s+dao|scam)\b",
+        r"\b(?:boc\s+phot|to\s+cao)\b",
+    )
     _RENTAL = _rx(
         r"\bcho\s+thue\s+(?:nha|phong(?:\s+tro)?|can\s+ho|chung\s+cu)\b",
         r"\b(?:dat|tien)\s+coc\b" + _PROPERTY,
@@ -597,6 +607,24 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Never pay a deposit before viewing in person. Off-platform "
                                "payment requests are a red flag.",
                 tags=["scam", "fake-rental"],
+            ))
+
+        # ========================== COMMUNITY WARNING =====================
+        warning = match_phrases(text, self._WARNING)
+        if warning:
+            findings.append(self._make(
+                artifact,
+                id="SCAM_COMMUNITY_WARNING",
+                severity=Severity.MEDIUM if len(warning) >= 2 else Severity.LOW,
+                title="Có người cảnh báo về bên này",
+                description=(
+                    "Bằng chứng có bài cảnh báo từ người khác (bị lừa, bị bóc lột, khuyên né). "
+                    "Đây là lời kể chưa được xác minh, nhưng nên tìm thêm các phản ánh khác trước khi giao dịch."
+                ),
+                evidence={"matched_phrases": warning},
+                confidence=0.6,
+                recommendation="Tìm tên, số điện thoại, tài khoản của bên này kèm từ 'lừa đảo' và đọc các phản ánh khác.",
+                tags=["scam", "community-report"],
             ))
 
         return findings

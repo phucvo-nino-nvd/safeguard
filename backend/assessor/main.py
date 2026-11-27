@@ -206,7 +206,7 @@ def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -
         analyzer_status=status, ml_score=ml_score,
     )
     result.source_type = artifact.source_type
-    result.iocs = _extract_iocs(artifact, config)
+    result.iocs = _extract_iocs(artifact, findings)
     log.info("analyzed %s [%s] -> %s (%.1f)", artifact.artifact_id, result.source_type,
              result.verdict, result.score)
     return result
@@ -226,23 +226,12 @@ def analyze_bytes(
     return artifact, analyze_artifact(artifact, config)
 
 
-def _extract_iocs(artifact: EmailArtifact, config: Config):
-    """Collect residual IOCs, annotated with reputation when the intel store is reachable."""
+def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
+    """Collect residual IOCs, annotated with the reputation threat_intel recorded (None = not looked up)."""
     from detectors.iocs import extract_iocs
 
-    store = None
-    try:
-        from common.threat_feeds import ThreatIntelStore
-
-        store = ThreatIntelStore(config)
-        store.connect()
-        return extract_iocs(artifact, store)
-    except Exception as exc:  # noqa: BLE001 — IOC reputation is best-effort
-        log.debug("IOC reputation unavailable: %s", exc)
-        return extract_iocs(artifact, None)
-    finally:
-        if store is not None:
-            store.close()
+    seen = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
+    return extract_iocs(artifact, seen)
 
 
 def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float]:
@@ -355,6 +344,9 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             if f.id in _AGE:
                 put(Check(target=ev["domain"], kind="domain", check="domain_age", status=_AGE[f.id],
                           detail=(ev.get("registered") or "")[:10] or None))
+            elif f.id == "INTEL_WEB_SEARCH":
+                put(Check(target=ev["target"], kind=ev["kind"], check="web_search", status=ev["status"],
+                          detail=ev.get("detail")))
             elif f.id == "INTEL_REVERSE_IMAGE":
                 put(Check(target=att.get("filename") or att["artifact_id"], kind="image", check="reverse_image",
                           status=ev["status"], detail=ev.get("detail")))

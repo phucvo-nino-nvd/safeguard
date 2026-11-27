@@ -9,6 +9,7 @@ as clean. Optional keyed APIs and geo-IP enrich but are never required.
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
@@ -19,6 +20,7 @@ from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
 from detectors import live_intel
+from investigator.websearch import web_search
 from common.threat_feeds import ThreatIntelStore
 
 _LIVE = {
@@ -27,6 +29,35 @@ _LIVE = {
     "virustotal": lambda d: (Severity.HIGH if int(d.split("/")[0]) >= 3 else Severity.MEDIUM,
                              "VirusTotal có engine đánh dấu link này độc hại"),
 }
+
+
+_WEB_MAX = 4
+_SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
+
+
+def _mentions(text: str, key: str, kind: str) -> bool:
+    found = key in re.sub(r"\D", "", text) if kind == "phone" else key in text.lower()
+    return found and bool(_SCAM_WORDS.search(text))
+
+
+class _Recorded:
+    def __init__(self, store: ThreatIntelStore):
+        self.store = store
+        self.seen: dict[str, str] = {}
+
+    def _keep(self, value, rep: dict) -> dict:
+        if value:
+            self.seen[value.lower()] = rep["reputation"]
+        return rep
+
+    def lookup_domain(self, value):
+        return self._keep(value, self.store.lookup_domain(value))
+
+    def lookup_url(self, value):
+        return self._keep(value, self.store.lookup_url(value))
+
+    def lookup_ip(self, value):
+        return self._keep(value, self.store.lookup_ip(value))
 
 
 class ThreatIntelAnalyzer(BaseAnalyzer):
@@ -48,13 +79,17 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 confidence=1.0, tags=["intel", "degraded"],
             )]
 
+        rec = _Recorded(store)
         try:
-            out.extend(self._check_domains(artifact, store))
-            out.extend(self._check_urls(artifact, store, config))
-            out.extend(self._check_ips(artifact, store))
+            out.extend(self._check_domains(artifact, rec))
+            out.extend(self._check_urls(artifact, rec, config))
+            out.extend(self._check_ips(artifact, rec))
+            for addr in [artifact.return_path, *artifact.reply_to, *artifact.emails]:
+                rec.lookup_domain(registered_domain(domain_of_email(addr)))
         finally:
             store.close()
         out.extend(self._image_web(artifact))
+        out.extend(self._web_reports(artifact, config))
 
         if not out:
             out.append(self.finding(
@@ -64,7 +99,47 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 evidence={}, confidence=1.0, tags=["intel"],
                 defense_ref="D3-DNRA",
             ))
+        if rec.seen:
+            out.append(self.finding(
+                id="INTEL_LOOKUPS", severity=Severity.INFO,
+                title="Local threat-intel lookups",
+                description="Every indicator looked up in the local feeds and its reputation.",
+                evidence={"reputation": rec.seen}, confidence=1.0, tags=["intel"],
+            ))
         return out
+
+    def _web_reports(self, artifact, config) -> list[Finding]:
+        ac = config.assistant
+        targets = [("phone", v) for v in dict.fromkeys(artifact.phones)]
+        targets += [("email", v) for v in dict.fromkeys(artifact.emails)]
+        if not targets:
+            return []
+        if not (ac.allow_network and ac.allow_web_search):
+            return [self._web_report(kind, value, "not_checked", "tìm web đang tắt", []) for kind, value in targets[:_WEB_MAX]]
+
+        def run(target):
+            kind, value = target
+            key = re.sub(r"\D", "", value) if kind == "phone" else value.lower()
+            results = web_search(f"{key} lừa đảo", config)
+            if not results:
+                return self._web_report(kind, value, "tool_error", "không có kết quả hoặc tìm kiếm lỗi", [])
+            relevant = [r for r in results if _mentions(f"{r['title']} {r['snippet']}", key, kind)]
+            if relevant:
+                return self._web_report(kind, value, "hit", f"{len(relevant)} trang nhắc tới kèm 'lừa đảo'", relevant)
+            return self._web_report(kind, value, "no_match", "không thấy trang nào nhắc tới kèm 'lừa đảo'", [])
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return list(pool.map(run, targets[:_WEB_MAX]))
+
+    def _web_report(self, kind: str, value: str, status: str, detail: str, results: list[dict]) -> Finding:
+        return self.finding(
+            id="INTEL_WEB_SEARCH", severity=Severity.INFO,
+            title=f"Tìm web: {value}",
+            description="Kết quả tìm '<giá trị> lừa đảo' trên web: lời kể chưa xác minh, không tính điểm.",
+            evidence={"target": value, "kind": kind, "status": status, "detail": detail,
+                      "results": [{"title": r["title"], "url": defang(r["url"])} for r in results[:3]]},
+            confidence=1.0, tags=["intel", "online", "web-search"],
+        )
 
     # ------------------------------------------------------------------ #
     def _check_domains(self, artifact, store) -> list[Finding]:

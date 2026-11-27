@@ -246,10 +246,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             domain = registered_domain(host) or host
             if cfg.enable_dns:
                 out.extend(self._dns_findings(domain))
-            if cfg.enable_rdap:
-                out.extend(self._rdap_findings(domain, cfg))
-            if cfg.enable_crtsh:
-                out.extend(self._crtsh_findings(domain, cfg))
+            out.extend(self._age_findings(domain, cfg))
             if cfg.enable_tls:
                 out.extend(self._tls_findings(host, cfg))
             if cfg.enable_fetch:
@@ -258,10 +255,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             if domain in seen_hosts:
                 continue
             seen_hosts.add(domain)
-            if cfg.enable_rdap:
-                out.extend(self._rdap_findings(domain, cfg))
-            if cfg.enable_crtsh:
-                out.extend(self._crtsh_findings(domain, cfg))
+            out.extend(self._age_findings(domain, cfg))
         return out
 
     # ------------------------------------------------------------------ #
@@ -323,6 +317,11 @@ class WebLiveAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     # RDAP domain age
     # ------------------------------------------------------------------ #
+    def _age_findings(self, domain: str, cfg) -> list[Finding]:
+        rdap = self._rdap_findings(domain, cfg) if cfg.enable_rdap else []
+        dated = any(f.id in ("WEB_DOMAIN_YOUNG", "WEB_DOMAIN_AGE") for f in rdap)
+        return rdap + (self._crtsh_findings(domain, cfg, age=not dated) if cfg.enable_crtsh else [])
+
     def _rdap_findings(self, domain: str, cfg) -> list[Finding]:
         url = f"https://rdap.org/domain/{domain}"
         try:
@@ -379,11 +378,11 @@ class WebLiveAnalyzer(BaseAnalyzer):
     # ------------------------------------------------------------------ #
     # crt.sh Certificate Transparency
     # ------------------------------------------------------------------ #
-    def _crtsh_findings(self, domain: str, cfg) -> list[Finding]:
+    def _crtsh_findings(self, domain: str, cfg, age: bool = False) -> list[Finding]:
         url = f"https://crt.sh/?q=%25.{domain}&output=json"
         try:
             resp = requests.get(
-                url, timeout=cfg.request_timeout,
+                url, timeout=max(cfg.request_timeout, cfg.crtsh_timeout),
                 headers={"User-Agent": cfg.user_agent, "Accept": "application/json"},
                 allow_redirects=True,
             )
@@ -405,6 +404,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             )]
         subdomains: set[str] = set()
         newest: Optional[datetime] = None
+        oldest: Optional[datetime] = None
         for entry in entries:
             for name in str(entry.get("name_value", "")).splitlines():
                 name = name.strip().lstrip("*.").lower()
@@ -413,9 +413,12 @@ class WebLiveAnalyzer(BaseAnalyzer):
             issued = _parse_crtsh_date(entry.get("not_before"))
             if issued and (newest is None or issued > newest):
                 newest = issued
+            if issued and (oldest is None or issued < oldest):
+                oldest = issued
+        out = [self._first_cert_age(domain, oldest)] if age and oldest else []
         recent = newest is not None and (datetime.now(timezone.utc) - newest).days <= _RECENT_CERT_DAYS
         if recent:
-            return [self.finding(
+            return out + [self.finding(
                 id="WEB_CT_RECENT", severity=Severity.MEDIUM,
                 title=f"Very recent TLS certificate for {domain}",
                 description=(
@@ -429,13 +432,34 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 confidence=0.6, tags=["web", "ct", "certificate"],
                 attack_technique="T1566.002", defense_ref="D3-DNRA",
             )]
-        return [self.finding(
+        return out + [self.finding(
             id="WEB_CT_HISTORY", severity=Severity.INFO,
             title=f"Certificate Transparency history for {domain}",
             description=f"crt.sh lists {len(entries)} CT entries and {len(subdomains)} subdomains.",
             evidence={"domain": domain, "subdomains": sorted(subdomains)[:20]},
             confidence=1.0, tags=["web", "ct"], defense_ref="D3-DNRA",
         )]
+
+    def _first_cert_age(self, domain: str, first: datetime) -> Finding:
+        age_days = (datetime.now(timezone.utc) - first).days
+        evidence = {"domain": domain, "registered": first.isoformat(), "age_days": age_days, "source": "crt.sh"}
+        if age_days < _YOUNG_DOMAIN_DAYS:
+            return self.finding(
+                id="WEB_DOMAIN_YOUNG", severity=Severity.MEDIUM,
+                title=f"Domain '{domain}' got its first certificate {age_days} days ago",
+                description=(
+                    f"No registration date (RDAP has none for this TLD); the first certificate for '{domain}' "
+                    f"was issued {first.date().isoformat()}. The domain may be older, but a site this new is a risk sign."
+                ),
+                evidence=evidence, confidence=0.6, tags=["web", "ct", "domain-age"],
+                attack_technique="T1566.002", defense_ref="D3-DNRA",
+            )
+        return self.finding(
+            id="WEB_DOMAIN_AGE", severity=Severity.INFO,
+            title=f"Domain '{domain}' has had certificates for {age_days} days",
+            description=f"First certificate {first.date().isoformat()} ({age_days}d ago): the domain is at least that old.",
+            evidence=evidence, confidence=1.0, tags=["web", "ct", "domain-age"], defense_ref="D3-DNRA",
+        )
 
     # ------------------------------------------------------------------ #
     # TLS certificate via stdlib ssl

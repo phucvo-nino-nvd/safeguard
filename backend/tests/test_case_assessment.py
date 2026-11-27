@@ -162,12 +162,35 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
     off = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
     assert off == {("0707 011 995", "blacklist"): "not_checked", ("jeeagency.vn", "blacklist"): "no_match",
                    ("jee.talent@gmail.com", "blacklist"): "not_checked",
+                   ("0707 011 995", "web_search"): "not_checked", ("jee.talent@gmail.com", "web_search"): "not_checked",
                    ("jeeagency.vn", "domain_age"): "not_checked", ("jeeagency.vn", "safe_browsing"): "not_checked",
                    ("jeeagency.vn", "urlhaus"): "not_checked", ("jeeagency.vn", "virustotal"): "not_checked"}
 
     cfg.assistant.allow_network = True
     on = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
     assert on[("jeeagency.vn", "domain_age")] == "tool_error"
+    assert on[("0707 011 995", "web_search")] == "tool_error"  # network refused in tests: tried, failed
+
+
+def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
+    from detectors.analyzers import threat_intel as ti
+
+    pages = {
+        "0707011995 lừa đảo": [{"title": "Cảnh báo lừa đảo: 0707.011.995 Jee Agency", "url": "https://x.vn/a", "snippet": ""},
+                               {"title": "Danh bạ", "url": "https://y.vn", "snippet": "0707011995"}],
+        "jee.talent@gmail.com lừa đảo": [{"title": "Tuyển diễn viên", "url": "https://z.vn", "snippet": "jee.talent@gmail.com"}],
+    }
+    monkeypatch.setattr(ti, "web_search", lambda q, cfg: pages.get(q, []))
+    cfg = am.load_config() if hasattr(am, "load_config") else None
+    from core.config import load_config
+    cfg = load_config()
+    cfg.assistant.allow_network = cfg.assistant.allow_web_search = True
+    art = am.ingest_text if False else None
+    from intake.main import ingest_text
+    art = ingest_text("Liên hệ 0707 011 995 hoặc jee.talent@gmail.com", am.SourceType.CHAT)
+    got = {f.evidence["target"]: f.evidence for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
+    assert got["0707 011 995"]["status"] == "hit" and len(got["0707 011 995"]["results"]) == 1
+    assert got["jee.talent@gmail.com"]["status"] == "no_match"
 
 
 def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):

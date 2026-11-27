@@ -184,3 +184,12 @@ def test_rental_needs_real_estate_words():
     assert "SCAM_FAKE_RENTAL" not in _run_text("Mình đang ở xa, phí và thuế mình chịu, bạn cọc trước nhé")
     by = _run_text("Cho thuê căn hộ 2PN, mình đang ở nước ngoài, bạn đặt cọc trước mình gửi chìa khoá")
     assert "SCAM_FAKE_RENTAL" in by
+
+
+def test_community_warning_is_a_medium_unverified_report_and_bank_notices_do_not_fire():
+    f = _run_text("CẢNH BÁO CHO CÁC BẠN SINH VIÊN. NÊN NÉ CÔNG TY BÊN DƯỚI, KHÔNG BỊ BÀO SỨC LỰC.")["SCAM_COMMUNITY_WARNING"]
+    assert f.severity == Severity.MEDIUM and len(f.evidence["matched_phrases"]) == 3
+    assert _run_text("Mình bị quỵt lương ở đây")["SCAM_COMMUNITY_WARNING"].severity == Severity.LOW
+    for benign in ("Vietcombank cảnh báo: không cung cấp mã OTP cho bất kỳ ai.",
+                   "Đơn của bạn bị báo giao trễ do bão.", "Bán iPhone 13 giá 9tr, nhận hàng rồi thanh toán."):
+        assert "SCAM_COMMUNITY_WARNING" not in _run_text(benign)

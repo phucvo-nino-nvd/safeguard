@@ -81,67 +81,12 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     return _summarize(analyze_artifact(ingest_text(value, SourceType.CHAT), config))
 
 
-def _t_lookup_reputation(args: dict, config: Config, resolver: Resolver) -> dict:
-    from core.domains import is_ip
-    from common.threat_feeds import ThreatIntelStore
-
-    indicator = (args.get("indicator") or "").strip()
-    kind = (args.get("kind") or "").lower()
-    store = ThreatIntelStore(config)
-    store.connect()
-    try:
-        if kind == "ip" or is_ip(indicator):
-            return store.lookup_ip(indicator)
-        if kind == "url" or "://" in indicator:
-            return store.lookup_url(indicator)
-        return store.lookup_domain(indicator)
-    finally:
-        store.close()
-
-
-def _t_check_brand(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
-    from intake.main import ingest_url
-
-    target = (args.get("url") or args.get("domain") or "").strip()
-    # check_brand is an offline (permission=None) tool. platform_verify's optional live-DNS check
-    # is a separate CLI flag; suppress it here unless the assistant has network permission, so a
-    # model-supplied domain can never trigger outbound DNS while allow_network is off.
-    cfg = config
-    if config.platform_verify.enable_live_check and not config.assistant.allow_network:
-        cfg = config.model_copy(deep=True)
-        cfg.platform_verify.enable_live_check = False
-    findings = PlatformVerifyAnalyzer().analyze(ingest_url(target), cfg)
-    return {"findings": [{"id": f.id, "severity": _sev(f), "title": f.title, "evidence": f.evidence}
-                         for f in findings]}
-
-
-def _t_generate_typosquats(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.analyzers.platform_verify import generate_permutations
-
-    domain = (args.get("domain") or "").strip()
-    limit = int(args.get("limit") or config.platform_verify.max_permutations)
-    return {"domain": domain, "permutations": sorted(generate_permutations(domain, limit))}
-
-
-def _t_geoip(args: dict, config: Config, resolver: Resolver) -> dict:
-    from common.threat_feeds import ThreatIntelStore
-
-    store = ThreatIntelStore(config)
-    store.connect()
-    try:
-        return store.geoip((args.get("ip") or "").strip()) or {"error": "no geo data / offline"}
-    finally:
-        store.close()
-
 
 def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
-    import requests
-
     from detectors.analyzers.web_live import WebLiveAnalyzer, detect_credential_form
 
     url = (args.get("url") or "").strip()
-    final_url, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live, requests)
+    final_url, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live)
     if error:
         return {"error": error, "url": url}
     return {"final_url": final_url, "bytes": len(html),
@@ -172,23 +117,6 @@ REGISTRY: dict[str, Tool] = {t.name: t for t in [
                                "description": "id of an attached artifact; when set, its stored "
                                               "analysis is returned regardless of kind"}}, ["kind"]),
          _t_analyze_content),
-    Tool("lookup_reputation", None,
-         "Look up a URL/domain/IP in the local offline threat-intel feeds.",
-         _obj({"indicator": {"type": "string"}, "kind": {"type": "string", "enum": ["url", "domain", "ip"]}},
-              ["indicator"]),
-         _t_lookup_reputation),
-    Tool("check_brand", None,
-         "Check a URL/domain against official-brand domains: impersonation / typosquat.",
-         _obj({"url": {"type": "string"}, "domain": {"type": "string"}}, []),
-         _t_check_brand),
-    Tool("generate_typosquats", None,
-         "Generate dnstwist-style typosquat permutations of a domain.",
-         _obj({"domain": {"type": "string"}, "limit": {"type": "integer"}}, ["domain"]),
-         _t_generate_typosquats),
-    Tool("geoip", "allow_network",
-         "Geolocate an IP (keyless). Requires network permission.",
-         _obj({"ip": {"type": "string"}}, ["ip"]),
-         _t_geoip),
     Tool("fetch_page", "allow_web_fetch",
          "Safely fetch a page's structure (no JS, no forms, SSRF-guarded). Requires fetch permission.",
          _obj({"url": {"type": "string"}}, ["url"]),

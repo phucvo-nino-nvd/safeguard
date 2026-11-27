@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import requests
 
 from core.config import ROOT, Config
-from core.domains import is_ip, is_private_ip, registered_domain
+from core.domains import is_private_ip, registered_domain
 from core.logging import get_logger
 
 log = get_logger("threat_intel")
@@ -243,31 +243,6 @@ class ThreatIntelStore:
         except Exception:  # noqa: BLE001
             return
 
-    def geoip(self, ip: str) -> Optional[dict]:
-        """Keyless IP geolocation (ip-api / freeipapi / ipwho.is). None if all fail/offline."""
-        if not ip or is_private_ip(ip) or not is_ip(ip):
-            return None
-        endpoints = {
-            "ip-api.com": f"http://ip-api.com/json/{ip}",
-            "freeipapi.com": f"https://freeipapi.com/api/json/{ip}",
-            "ipwho.is": f"https://ipwho.is/{ip}",
-        }
-        for provider in self.tcfg.geoip_providers:
-            url = endpoints.get(provider)
-            if not url:
-                continue
-            try:
-                r = requests.get(url, timeout=self.tcfg.sync_timeout,
-                                 headers={"User-Agent": self.tcfg.user_agent})
-                j = r.json()
-                country = j.get("country") or j.get("countryName") or j.get("country_name")
-                if country:
-                    return {"provider": provider, "country": country,
-                            "asn": j.get("as") or j.get("asn") or j.get("connection", {}).get("isp"),
-                            "city": j.get("city")}
-            except Exception:  # noqa: BLE001
-                continue
-        return None
 
 
 def _host(url: str) -> str:

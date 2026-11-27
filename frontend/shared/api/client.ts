@@ -14,7 +14,7 @@ type Reason = {
 	advice: string | null;
 	where: Location[];
 };
-export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error'; detail?: string | null };
+export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error'; detail?: string | null };
 type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null };
 export type Assessment = {
 	verdict: Verdict;

@@ -89,7 +89,7 @@ def _searxng(query: str, config: Config, limit: int) -> list[dict]:
 def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
     from detectors.analyzers.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
-    _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live, requests)
+    _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live)
     if error or not html:
         return []
     titles = _RESULT_A_RE.findall(html)

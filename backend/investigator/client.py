@@ -204,6 +204,7 @@ class MockLlmClient:
         self.last_images: Optional[list[str]] = None
         self.last_messages: Optional[list[dict]] = None
         self.last_json_schema: Optional[dict] = None
+        self.history: list[tuple[Optional[list[str]], list[dict]]] = []
         self.streams_tools = True
 
     def available(self) -> bool:
@@ -211,6 +212,7 @@ class MockLlmClient:
 
     def _next(self, images, messages) -> ChatResult:
         self.last_images, self.last_messages = images, messages
+        self.history.append((images, messages))
         if self.calls < len(self.script):
             res = self.script[self.calls]
         else:

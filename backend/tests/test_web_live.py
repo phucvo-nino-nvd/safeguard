@@ -41,7 +41,7 @@ def _offline() -> Config:
 def test_network_toggle_runs_every_probe(monkeypatch):
     calls = []
     for probe in ("_rdap_findings", "_crtsh_findings", "_tls_findings", "_fetch_findings"):
-        monkeypatch.setattr(WebLiveAnalyzer, probe, lambda self, *a, p=probe: calls.append((p, a[0])) or [])
+        monkeypatch.setattr(WebLiveAnalyzer, probe, lambda self, *a, p=probe, **k: calls.append((p, a[0])) or [])
     WebLiveAnalyzer().analyze(ingest_url("https://jeeagency.vn/"), Config())
     assert calls == [("_rdap_findings", "jeeagency.vn"), ("_crtsh_findings", "jeeagency.vn"),
                      ("_tls_findings", "jeeagency.vn"), ("_fetch_findings", "https://jeeagency.vn/")]
@@ -156,3 +156,21 @@ def test_decode_ignores_non_redirect_params_and_plain_urls():
 def test_decode_dedupes():
     url = "https://t.example/r?url=https%3A%2F%2Fbad.example%2Fp&redirect=https%3A%2F%2Fbad.example%2Fp"
     assert decode_tracking_params(url) == ["https://bad.example/p"]
+
+
+def test_first_certificate_dates_a_domain_when_rdap_has_no_date(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    def crt(days):
+        when = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+        return type("R", (), {"status_code": 200, "json": lambda self: [{"name_value": "x.vn", "not_before": when}]})()
+
+    az = WebLiveAnalyzer()
+    monkeypatch.setattr(az, "_rdap_findings", lambda d, c: [az.finding("WEB_RDAP_NODATA", Severity.INFO, "", "", evidence={"domain": d})])
+    import detectors.analyzers.web_live as wl
+    for days, want in ((350, "WEB_DOMAIN_AGE"), (20, "WEB_DOMAIN_YOUNG")):
+        monkeypatch.setattr(wl.requests, "get", lambda *a, _d=days, **k: crt(_d))
+        ids = [f.id for f in az._age_findings("x.vn", Config().web_live)]
+        assert want in ids
+    monkeypatch.setattr(az, "_rdap_findings", lambda d, c: [az.finding("WEB_DOMAIN_AGE", Severity.INFO, "", "", evidence={"domain": d})])
+    assert [f.id for f in az._age_findings("x.vn", Config().web_live)].count("WEB_DOMAIN_AGE") == 1

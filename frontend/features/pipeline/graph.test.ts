@@ -20,7 +20,12 @@ const a = {
 	],
 	evidence: [],
 	missing: [],
-	not_checked: ['bank_account_reputation'],
+	not_checked: ['bank_account_reputation', 'market_price'],
+	checks: [
+		{ target: 'chat.jpg', kind: 'image' as const, check: 'reverse_image' as const, status: 'hit' as const, detail: '3 trang' },
+		{ target: '0901234567', kind: 'phone' as const, check: 'blacklist' as const, status: 'not_checked' as const },
+		{ target: 'shopee.vn-thanhtoan.com', kind: 'domain' as const, check: 'blacklist' as const, status: 'no_match' as const },
+	],
 };
 const byId = (nodes: ReturnType<typeof buildGraph>) => Object.fromEntries(nodes.map((n) => [n.id, n]));
 
@@ -34,10 +39,13 @@ test('finished run: every state is distinct and the score comes from the assessm
 	assert.deepEqual(n.extract.from, ['i0-read', 'i1-read', 'i2', 'i3-read']);
 	assert.equal(n.detect.st, 'hit');
 	assert.equal(n.rules.st, 'hit');
-	assert.equal(n['nc-bank_account_reputation'].st, 'off');
+	assert.equal(n['ck-bank_account_reputation'], undefined);
+	assert.equal(n['ck-reverse_image'].st, 'hit');
+	assert.equal(n['ck-reverse_image'].note, '3 trang');
 	assert.equal(n.score.score, 80);
 	assert.equal(n.score.sev, 'critical');
-	assert.deepEqual(n.score.from, ['detect', 'rules', 'nc-bank_account_reputation']);
+	assert.equal(n['ck-blacklist'].st, 'nomatch');
+	assert.deepEqual(n.score.from, ['detect', 'rules', 'ck-blacklist', 'ck-reverse_image']);
 });
 
 test('no findings reads as "not found", never as safe; no facts means rules were not checked', () => {
