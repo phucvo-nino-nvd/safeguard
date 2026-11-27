@@ -132,7 +132,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 							<div key={r.finding_id} className={cx(s.reason, `s-${r.severity}`)}>
 								<b>{r.title}</b>
 								<span>{r.explanation}</span>
-								{r.advice && <span>→ {r.advice}</span>}
+								{r.advice && <span>{r.advice}</span>}
 								<div className={s.quotes}>
 									{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
 										<span key={q} className={s.q}>

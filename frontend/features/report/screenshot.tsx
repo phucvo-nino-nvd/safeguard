@@ -20,7 +20,7 @@ export function Screenshot({ src, boxes, marks }: { src: string; boxes: OcrBox[]
 							</em>
 							<span className={`${s.tip} ${b.x + b.w / 2 > 0.5 ? s.tipRight : ''}`} role="tooltip">
 								<b>{mark.title}</b>
-								{mark.advice && <span className={s.advice}>→ {mark.advice}</span>}
+								{mark.advice && <span className={s.advice}>{mark.advice}</span>}
 							</span>
 						</span>
 					);
