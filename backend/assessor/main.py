@@ -232,7 +232,7 @@ def _extract_iocs(artifact: EmailArtifact, config: Config):
 
     store = None
     try:
-        from verifiers.threat_intel import ThreatIntelStore
+        from common.threat_feeds import ThreatIntelStore
 
         store = ThreatIntelStore(config)
         store.connect()

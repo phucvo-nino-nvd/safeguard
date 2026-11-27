@@ -13,13 +13,9 @@ from __future__ import annotations
 import base64
 import re
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
-
-from core import settings_store
 from core.config import Config
 from core.logging import get_logger
-from verifiers.schema import Resolver, Tool
+from investigator.schema import Resolver, Tool
 
 log = get_logger("llm.tools")
 
@@ -87,7 +83,7 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
 
 def _t_lookup_reputation(args: dict, config: Config, resolver: Resolver) -> dict:
     from core.domains import is_ip
-    from verifiers.threat_intel import ThreatIntelStore
+    from common.threat_feeds import ThreatIntelStore
 
     indicator = (args.get("indicator") or "").strip()
     kind = (args.get("kind") or "").lower()
@@ -129,7 +125,7 @@ def _t_generate_typosquats(args: dict, config: Config, resolver: Resolver) -> di
 
 
 def _t_geoip(args: dict, config: Config, resolver: Resolver) -> dict:
-    from verifiers.threat_intel import ThreatIntelStore
+    from common.threat_feeds import ThreatIntelStore
 
     store = ThreatIntelStore(config)
     store.connect()
@@ -153,7 +149,7 @@ def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
 
 
 def _t_web_search(args: dict, config: Config, resolver: Resolver) -> dict:
-    from verifiers.websearch import web_search
+    from investigator.websearch import web_search
 
     return {"results": web_search(args.get("query") or "", config)}
 
@@ -230,32 +226,3 @@ def call_tool(name: str, arguments: dict, config: Config, resolver: Resolver = N
     except Exception as exc:  # noqa: BLE001 — a tool must never crash the loop
         log.debug("tool %s failed: %s", name, exc)
         return {"error": f"{type(exc).__name__}: {exc}"}
-
-
-# --------------------------------------------------------------------------- #
-# Endpoints: local threat-intel feeds (ported from scop3/api/app.py)
-# --------------------------------------------------------------------------- #
-router = APIRouter(tags=["verifiers"])
-
-
-@router.get("/feeds/status")
-def feeds_status() -> JSONResponse:
-    from verifiers.threat_intel import ThreatIntelStore
-
-    store = ThreatIntelStore(settings_store.CONFIG)
-    try:
-        return JSONResponse(store.stats())
-    finally:
-        store.close()
-
-
-@router.post("/feeds/update")
-def feeds_update() -> JSONResponse:
-    from verifiers.threat_intel import ThreatIntelStore
-
-    store = ThreatIntelStore(settings_store.CONFIG)
-    try:
-        return JSONResponse({"results": store.sync()})
-    finally:
-        store.close()
-

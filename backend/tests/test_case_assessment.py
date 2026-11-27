@@ -184,7 +184,7 @@ def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
 
 
 def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(tmp_path, monkeypatch):
-    from verifiers import live_intel
+    from detectors import live_intel
 
     calls = []
     monkeypatch.setattr(live_intel, "expand_shortlink", lambda url, cfg: calls.append(url) or ("no_match", "https://shopee-hoantien.top/x"))
@@ -207,7 +207,7 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
     import requests
 
     from detectors.analyzers.url_analyzer import UrlAnalyzer
-    from verifiers import live_intel
+    from detectors import live_intel
 
     asked = []
 

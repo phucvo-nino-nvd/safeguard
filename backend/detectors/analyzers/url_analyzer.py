@@ -99,7 +99,7 @@ class UrlAnalyzer(BaseAnalyzer):
         return findings
 
     def _expand_shortlinks(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
-        from verifiers.live_intel import expand_shortlink
+        from detectors.live_intel import expand_shortlink
 
         shorteners = {s.lower() for s in config.url.shorteners}
         out: list[Finding] = []

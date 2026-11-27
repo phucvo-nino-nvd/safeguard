@@ -1,6 +1,6 @@
 """Persistent chat sessions + memory for the assistant (local SQLite).
 
-Mirrors :class:`~verifiers.threat_intel.ThreatIntelStore` (connect / _ensure_schema). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
+Mirrors :class:`~common.threat_feeds.ThreatIntelStore` (connect / _ensure_schema). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
 a screenshot analysed once can be re-referenced in later turns). ``build_memory`` reconstructs the
 prior conversation for the model, prefixed with a note listing the artifacts it may analyze.
 The DB (``data/scop3_sessions.sqlite``) is auto-gitignored.

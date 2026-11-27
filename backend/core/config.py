@@ -148,7 +148,7 @@ class ThreatIntelConfig(BaseModel):
     snapshot_path: str = "data/feeds_snapshot.jsonl"
     user_agent: str = "Scop3/0.2 (+defensive-anti-fraud)"
     feeds: list[str] = Field(default_factory=lambda: [
-        "openphish", "phishing_database", "phishunt", "phishstats", "tranco",
+        "openphish", "phishing_database", "phishunt", "chongluadao", "tranco",
     ])
     sync_timeout: float = 30.0
     # Keyless IP geolocation providers (tried in order).

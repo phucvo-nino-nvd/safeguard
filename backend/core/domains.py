@@ -53,6 +53,13 @@ def domain_of_email(addr: Optional[str]) -> Optional[str]:
     return addr.rsplit("@", 1)[1].strip().lower().rstrip(".") or None
 
 
+@lru_cache(maxsize=1)
+def _tld():
+    import tldextract  # type: ignore
+
+    return tldextract.TLDExtract(suffix_list_urls=(), include_psl_private_domains=True)
+
+
 @lru_cache(maxsize=4096)
 def registered_domain(host: Optional[str]) -> Optional[str]:
     """Return the registrable domain (eTLD+1) for a host, e.g. ``a.b.paypal.co.uk`` -> ``paypal.co.uk``."""
@@ -63,9 +70,7 @@ def registered_domain(host: Optional[str]) -> Optional[str]:
         return host or None
 
     try:  # accurate path when the optional dependency is present
-        import tldextract  # type: ignore
-
-        ext = tldextract.extract(host)
+        ext = _tld()(host)
         if ext.domain and ext.suffix:
             return f"{ext.domain}.{ext.suffix}"
         return ext.domain or None

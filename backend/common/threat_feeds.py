@@ -35,6 +35,7 @@ _FEED_URLS = {
     "phishing_database": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt",
     "phishunt": "https://phishunt.io/feed.txt",
     "phishstats": "https://phishstats.info/phish_score.csv",
+    "chongluadao": "https://raw.githubusercontent.com/elliotwutingfeng/ChongLuaDao-Phishing-Blocklist/main/urls.txt",
     "tranco": "https://tranco-list.eu/top-1m.csv.zip",  # allowlist base (zip of CSV)
 }
 _TRANCO_LIMIT = 100_000
@@ -77,7 +78,7 @@ class ThreatIntelStore:
                 PRIMARY KEY (value, source)
             );
             CREATE INDEX IF NOT EXISTS idx_ind_value ON indicators(value);
-            CREATE INDEX IF NOT EXISTS idx_ind_kind ON indicators(kind);
+            DROP INDEX IF EXISTS idx_ind_kind;
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """
         )
@@ -191,6 +192,8 @@ class ThreatIntelStore:
             except Exception as exc:  # noqa: BLE001 — a down feed must not break the sync
                 log.warning("feed %s failed: %s", name, exc)
                 results[name] = f"error: {type(exc).__name__}"
+        conn.execute("DELETE FROM indicators WHERE kind='domain' AND verdict='malicious' AND value IN "
+                     "(SELECT value FROM indicators WHERE kind='domain' AND verdict='allow')")
         conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_sync',?)", (_now(),))
         conn.commit()
         return results
@@ -198,7 +201,7 @@ class ThreatIntelStore:
     def _parse_feed(self, name: str, resp) -> Iterable[tuple]:
         now = _now()
         text = resp.text if name != "tranco" else ""
-        if name in ("openphish", "phishunt", "phishing_database"):
+        if name in ("openphish", "phishunt", "phishing_database", "chongluadao"):
             for line in text.splitlines():
                 line = line.strip()
                 if not line or line.startswith("#"):

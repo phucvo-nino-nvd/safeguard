@@ -60,7 +60,7 @@ def test_fuzzy_correction_survived_regex_hardening():
 
 # -- threat-intel robustness -------------------------------------------------
 def test_snapshot_bootstrap_skips_malformed_line():
-    from verifiers.threat_intel import ThreatIntelStore
+    from common.threat_feeds import ThreatIntelStore
 
     with tempfile.TemporaryDirectory() as d:
         snap = Path(d) / "snap.jsonl"
@@ -79,7 +79,7 @@ def test_snapshot_bootstrap_skips_malformed_line():
 
 
 def test_phishstats_csv_keeps_comma_urls_whole():
-    from verifiers.threat_intel import ThreatIntelStore
+    from common.threat_feeds import ThreatIntelStore
 
     class _Resp:
         text = '"2026-01-01","5","https://login.fake/verify?ref=abc,uid=999","extra"\n'

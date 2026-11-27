@@ -1,6 +1,6 @@
 """Threat-intel analyzer: cross-check the artifact's indicators against reputation data.
 
-Thin analyzer over :class:`~verifiers.threat_intel.ThreatIntelStore`. It pulls the domains,
+Thin analyzer over :class:`~common.threat_feeds.ThreatIntelStore`. It pulls the domains,
 URLs and IPs out of any artifact (email, OCR'd chat, web) and asks the offline-first store for
 their reputation. Malicious hits are strong signals; allowlist hits are informational (they
 never *lower* the score — structure still rules); unresolvable IPs are reported as such, never
@@ -18,8 +18,8 @@ from core.domains import domain_of_email, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
-from verifiers import live_intel
-from verifiers.threat_intel import ThreatIntelStore
+from detectors import live_intel
+from common.threat_feeds import ThreatIntelStore
 
 _LIVE = {
     "safe_browsing": lambda d: (Severity.CRITICAL, "Google Safe Browsing báo link này nguy hiểm"),

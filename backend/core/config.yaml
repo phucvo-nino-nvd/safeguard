@@ -98,7 +98,7 @@ platform_verify:
 threat_intel:               # offline-first: local SQLite always; keyed APIs opt-in
   db_path: data/scop3_intel.sqlite
   snapshot_path: data/feeds_snapshot.jsonl
-  feeds: [openphish, phishing_database, phishunt, phishstats, tranco]
+  feeds: [openphish, phishing_database, phishunt, chongluadao, tranco]
   geoip_providers: [ip-api.com, freeipapi.com, ipwho.is]
 
 assistant:

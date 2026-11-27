@@ -13,12 +13,12 @@ from extractor.main import router as extractor_router
 from intake.main import router as intake_router
 from investigator.main import router as investigator_router
 from store import main as store
-from verifiers.main import router as verifiers_router
+from common.main import router as feeds_router
 
 app = FastAPI(title="SafeGuard", version="0.1.0",
               description="AI-powered transaction verification assistant (built on Scop3).")
 
-for r in (intake_router, extractor_router, assessor_router, verifiers_router, store.router,
+for r in (intake_router, extractor_router, assessor_router, feeds_router, store.router,
           investigator_router):
     app.include_router(r)
 

@@ -13,7 +13,7 @@ from investigator.main import Assistant
 from investigator.schema import ChatResult
 from investigator.client import MockLlmClient
 from store.main import SessionStore
-from verifiers.main import REGISTRY, _permitted, call_tool, enabled_tools
+from investigator.tools import REGISTRY, _permitted, call_tool, enabled_tools
 
 
 @pytest.fixture
@@ -206,7 +206,7 @@ def test_failed_extraction_still_answers_with_verification_required(tmp):
 
 # -- review regressions ------------------------------------------------------
 def test_searxng_blocks_private_hosts():
-    from verifiers.websearch import _searxng_host_allowed, web_search
+    from investigator.websearch import _searxng_host_allowed, web_search
     assert _searxng_host_allowed("169.254.169.254") is False  # cloud metadata
     assert _searxng_host_allowed("127.0.0.1") is False
     assert _searxng_host_allowed("10.0.0.5") is False
@@ -218,7 +218,7 @@ def test_searxng_blocks_private_hosts():
 
 
 def test_check_brand_no_live_dns_without_network(monkeypatch):
-    import verifiers.main as tools
+    import investigator.tools as tools
     captured = {}
 
     class _FakePV:

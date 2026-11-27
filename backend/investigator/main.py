@@ -27,7 +27,7 @@ from investigator.schema import ChatResult
 from investigator.client import make_client
 from extractor.main import extract_session, session_evidence
 from store.main import SessionStore, get_artifact, open_session_store
-from verifiers.main import call_tool, enabled_tools
+from investigator.tools import call_tool, enabled_tools
 
 log = get_logger("llm.assistant")
 
