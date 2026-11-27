@@ -176,16 +176,14 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 								<dd>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</dd>
 							</div>
 						</dl>
-						{!running && (
-							<div className={s.btns}>
-								<button className={s.knob} type="button" aria-label="Phát lại luồng" title="Phát lại" onClick={replay}>
-									<Icon name="arrows-clockwise" />
-								</button>
-								<button className={cx(s.knob, s.flip)} type="button" aria-label="Thu gọn luồng" title="Thu gọn" onClick={() => setFolded(true)}>
-									<Icon name="caret-down" />
-								</button>
-							</div>
-						)}
+						<div className={cx(s.btns, running && s.hide)} aria-hidden={running || undefined}>
+							<button className={s.knob} type="button" aria-label="Phát lại luồng" title="Phát lại" onClick={replay}>
+								<Icon name="arrows-clockwise" />
+							</button>
+							<button className={cx(s.knob, s.flip)} type="button" aria-label="Thu gọn luồng" title="Thu gọn" onClick={() => setFolded(true)}>
+								<Icon name="caret-down" />
+							</button>
+						</div>
 					</header>
 					<div className={s.scroll}>
 						<div className={s.stage} ref={stage}>
@@ -200,7 +198,7 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 							</svg>
 							<div className={s.cols}>
 								{cols.map((c) => (
-									<div key={c} className={s.col}>
+									<div key={c} className={cx(s.col, nodes.filter((n) => n.col === c).length > 2 && s.dense)}>
 										{shown
 											.filter((n) => n.col === c)
 											.map((n) => (
@@ -213,6 +211,7 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 													className={cx(s.node, n.phase !== 'wait' && s.show, n.phase === 'run' && s.run, n.id === 'score' && s.out)}
 													data-st={n.phase === 'done' ? (n.id === 'score' && n.score != null ? 'score' : n.st) : undefined}
 													data-sev={n.sev}
+													title={n.phase === 'done' && n.note ? `${n.title}: ${n.note}` : undefined}
 												>
 													<span className={s.nodeIc}>
 														<Icon name={n.icon} />

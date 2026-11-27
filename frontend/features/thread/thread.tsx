@@ -119,13 +119,17 @@ export function Thread({ caseId }: { caseId: string }) {
 			const a = detail.attachments.length ? await assess(caseId) : null;
 			if (!live) return;
 			const list: Item[] = [];
-			if (detail.attachments.length) {
-				list.push({ kind: 'me', id: newId(), evidence: detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id })) });
-				if (a) list.push({ kind: 'check', id: newId(), run: restoredRun(detail.attachments, a), running: false, seconds: loadSecs(caseId), shown: true, restored: true });
-			}
+			const messages = [...detail.messages];
 			let turn = 0;
 			let asked = '';
-			for (const m of detail.messages)
+			if (detail.attachments.length) {
+				const first = messages[0]?.role === 'user' ? messages.shift() : undefined;
+				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
+				list.push(first ? { kind: 'me', id: newId(), text: first.content, evidence, turn: turn++ } : { kind: 'me', id: newId(), evidence });
+				if (first) asked = first.content;
+				if (a) list.push({ kind: 'check', id: newId(), run: restoredRun(detail.attachments, a), running: false, seconds: loadSecs(caseId), shown: true, restored: true });
+			}
+			for (const m of messages)
 				if (m.role === 'user') {
 					asked = m.content;
 					list.push({ kind: 'me', id: newId(), text: m.content, evidence: [], turn: turn++ });

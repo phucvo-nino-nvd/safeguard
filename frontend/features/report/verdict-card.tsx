@@ -106,10 +106,9 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 								<b>{r.title}</b>
 								<span>{r.explanation}</span>
 								{r.advice && <span>→ {r.advice}</span>}
-								{r.where.map((w, i) => (
-									<span key={i} className={s.q}>
-										↳ {w.file || w.evidence_id}
-										{w.quote ? ` · “${w.quote}”` : ''}
+								{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
+									<span key={q} className={s.q}>
+										“{q}”
 									</span>
 								))}
 							</div>
