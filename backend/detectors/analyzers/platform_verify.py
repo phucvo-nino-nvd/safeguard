@@ -37,13 +37,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
+import re
+
 import yaml
 
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import ROOT, Config
 from core.domains import (
+    FREEMAIL,
     _MULTI_SUFFIXES,
     domain_of_email,
+    email_domains,
     is_ip,
     is_private_ip,
     registered_domain,
@@ -173,6 +177,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 continue
             seen_hosts.add(host)
             out.extend(self._check_host(host, brand_domains, official_set, config))
+        out.extend(self._freemail_brand(artifact, brand_domains))
 
         # Never raise, never go silent: say we ran and found nothing brand-related.
         if not out:
@@ -183,6 +188,36 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                             "permutation of an official domain.",
                 evidence={"brands_tracked": len(brand_domains)},
                 confidence=1.0, tags=["brand"], defense_ref="D3-HD",
+            ))
+        return out
+
+    def _freemail_brand(self, artifact: EmailArtifact, brand_domains: dict[str, set[str]]) -> list[Finding]:
+        out: list[Finding] = []
+        for addr in dict.fromkeys([*artifact.emails, artifact.from_addr or ""]):
+            dom = registered_domain(domain_of_email(addr))
+            if dom not in FREEMAIL:
+                continue
+            raw = addr.rsplit("@", 1)[0].lower()
+            local = ascii_skeleton(raw)
+            tokens = {ascii_skeleton(t) for t in re.split(r"[._+\-]+", raw)} | set(re.split(r"[^a-z]+", raw))
+            hit = next(((b, t) for b, ds in brand_domains.items() if dom not in ds
+                        for t in {b} | {n for n in (_split_domain(d)[0] for d in ds) if len(n) >= 6}
+                        if len(t) >= 4 and (t in tokens or (len(t) >= 6 and t in local))), None)
+            if not hit:
+                continue
+            brand, token = hit
+            out.append(self.finding(
+                id="BRAND_FREEMAIL_IMPERSONATION", severity=Severity.HIGH,
+                title=f"Email '{addr}' dùng tên '{brand}' trên hộp thư miễn phí {dom}",
+                description=(
+                    f"Phần tên '{addr.rsplit('@', 1)[0]}' chứa '{token}' nhưng hộp thư là {dom}, "
+                    f"không phải tên miền chính thức của {brand} ({', '.join(sorted(brand_domains[brand]))})."
+                ),
+                evidence={"host": addr, "email": addr, "brand": brand,
+                          "official_domains": sorted(brand_domains[brand])},
+                confidence=0.8,
+                recommendation=f"{brand} không liên hệ qua {dom}. Chỉ tin kênh trên trang chính thức.",
+                tags=["brand", "impersonation", "freemail"], attack_technique="T1656", defense_ref="D3-HD",
             ))
         return out
 
@@ -235,6 +270,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         from_dom = domain_of_email(artifact.from_addr)
         if from_dom and not is_ip(from_dom):
             yield from_dom
+        yield from email_domains(artifact.emails)
 
     # ------------------------------------------------------------------ #
     # Per-host checks

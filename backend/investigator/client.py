@@ -43,6 +43,7 @@ def make_client(config: Config):
 class LlmClient:
     def __init__(self, config: Config):
         self.ac = config.assistant
+        self.streams_tools = self.ac.backend in _REMOTE_URL
 
     def available(self) -> bool:
         if self.ac.backend in _REMOTE_URL:  # remote: needs its key AND the network opt-in
@@ -68,15 +69,19 @@ class LlmClient:
         return ChatResult(content=m.unmask(res.content), tool_calls=m.unmask_any(res.tool_calls), error=res.error)
 
     # -- streaming -----------------------------------------------------------
-    def stream(self, messages: list[dict], *, images: Optional[list[str]] = None) -> Iterator[tuple[str, Any]]:
+    def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
+               tools: Optional[list[dict]] = None) -> Iterator[tuple[str, Any]]:
         if self.ac.backend in _REMOTE_URL and not self.available():
             yield ("error", _REMOTE_BLOCKED)
             return
         m = Masker()
         messages = m.mask_messages(messages)
         try:
-            inner = self._openai_stream if self.ac.backend in _REMOTE_URL else self._ollama_stream
-            yield from _unmask_stream(inner(messages, images), m)
+            if self.ac.backend in _REMOTE_URL:
+                inner = self._openai_stream(messages, images, tools)
+            else:
+                inner = self._ollama_stream(messages, images)
+            yield from _unmask_stream(inner, m)
         except Exception as exc:  # noqa: BLE001
             log.debug("stream failed: %s", exc)
             yield ("error", type(exc).__name__)
@@ -155,10 +160,11 @@ class LlmClient:
         return ChatResult(content=msg.get("content") or "",
                           tool_calls=_norm_tool_calls(msg.get("tool_calls")))
 
-    def _openai_stream(self, messages, images) -> Iterator[tuple[str, Any]]:
+    def _openai_stream(self, messages, images, tools=None) -> Iterator[tuple[str, Any]]:
         content = []
+        calls: dict[int, dict] = {}
         with requests.post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
-                           json=self._openai_payload(messages, images, None, stream=True),
+                           json=self._openai_payload(messages, images, tools, stream=True),
                            timeout=self.ac.timeout, stream=True) as r:
             r.raise_for_status()
             for line in r.iter_lines():
@@ -174,7 +180,15 @@ class LlmClient:
                 if delta.get("content"):
                     content.append(delta["content"])
                     yield ("token", delta["content"])
-        yield ("done", ChatResult(content="".join(content)))
+                for tc in delta.get("tool_calls") or []:
+                    c = calls.setdefault(tc.get("index", 0), {"function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        c["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    c["function"]["name"] += fn.get("name") or ""
+                    c["function"]["arguments"] += fn.get("arguments") or ""
+        yield ("done", ChatResult(content="".join(content),
+                                  tool_calls=_norm_tool_calls([calls[i] for i in sorted(calls)])))
 
     def _model_for(self, images) -> str:
         return self.ac.vision_model if images else self.ac.model
@@ -190,6 +204,7 @@ class MockLlmClient:
         self.last_images: Optional[list[str]] = None
         self.last_messages: Optional[list[dict]] = None
         self.last_json_schema: Optional[dict] = None
+        self.streams_tools = True
 
     def available(self) -> bool:
         return True
@@ -207,7 +222,7 @@ class MockLlmClient:
         self.last_json_schema = json_schema
         return self._next(images, messages)
 
-    def stream(self, messages, *, images=None) -> Iterator[tuple[str, Any]]:
+    def stream(self, messages, *, images=None, tools=None) -> Iterator[tuple[str, Any]]:
         res = self._next(images, messages)
         if res.error:
             yield ("error", res.error)
@@ -234,7 +249,8 @@ def _unmask_stream(chunks: Iterator[tuple[str, Any]], m: Masker) -> Iterator[tup
             yield ("token", m.unmask(buf))
             buf = ""
         if kind == "done":
-            payload = ChatResult(content=m.unmask(payload.content), tool_calls=payload.tool_calls, error=payload.error)
+            payload = ChatResult(content=m.unmask(payload.content), tool_calls=m.unmask_any(payload.tool_calls),
+                                 error=payload.error)
         yield (kind, payload)
     if buf:
         yield ("token", m.unmask(buf))

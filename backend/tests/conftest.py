@@ -15,3 +15,5 @@ def _no_real_network(monkeypatch):
         raise requests.ConnectionError("network disabled in tests")
 
     monkeypatch.setattr(requests.Session, "request", refuse)
+    monkeypatch.setattr("socket.getaddrinfo", refuse)
+    monkeypatch.setattr("socket.create_connection", refuse)

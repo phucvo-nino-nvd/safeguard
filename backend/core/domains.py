@@ -53,6 +53,18 @@ def domain_of_email(addr: Optional[str]) -> Optional[str]:
     return addr.rsplit("@", 1)[1].strip().lower().rstrip(".") or None
 
 
+FREEMAIL = {
+    "gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com",
+    "yahoo.com", "yahoo.com.vn", "protonmail.com", "proton.me", "gmx.com", "icloud.com",
+    "mail.com", "aol.com", "yandex.com", "zoho.com",
+}
+
+
+def email_domains(emails: list[str]) -> list[str]:
+    doms = (registered_domain(domain_of_email(e)) for e in emails)
+    return list(dict.fromkeys(d for d in doms if d and d not in FREEMAIL))
+
+
 @lru_cache(maxsize=1)
 def _tld():
     import tldextract  # type: ignore

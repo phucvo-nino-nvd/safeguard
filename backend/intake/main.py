@@ -39,6 +39,7 @@ from core import settings_store
 from core.config import Config
 from core.domains import registered_domain
 from core.logging import get_logger
+from detectors.live_intel import reverse_image
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
@@ -430,7 +431,8 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
 
 @router.post("/cases/{session_id}/evidence")
 async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
-                       text: Optional[str] = Form(None), url: Optional[str] = Form(None)) -> JSONResponse:
+                       text: Optional[str] = Form(None), url: Optional[str] = Form(None),
+                       product: bool = Form(False)) -> JSONResponse:
     """Add ONE piece of evidence to a case: a file (screenshot / .eml / .txt), pasted text, or a URL.
 
     Each is normalised by its own intake path, analysed on its own, and stored with both the tagged
@@ -464,6 +466,11 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 except RuntimeError as exc:  # no OCR engine installed
                     raise HTTPException(status_code=501, detail=str(exc)) from exc
                 kind = "image"
+                if product:
+                    artifact.product_photo = True
+                    status, detail, pages = (reverse_image(raw, artifact.image_sha256 or "")
+                                             if cfg.assistant.allow_network else ("not_checked", "tắt mạng", []))
+                    artifact.image_web = {"status": status, "detail": detail, "pages": pages}
                 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
                 ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
                 ref.write_bytes(raw)

@@ -46,7 +46,7 @@ import requests
 
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
-from core.domains import is_ip, is_private_ip, registered_domain
+from core.domains import email_domains, is_ip, is_private_ip, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
@@ -250,12 +250,18 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 out.extend(self._rdap_findings(domain, cfg))
             if cfg.enable_crtsh:
                 out.extend(self._crtsh_findings(domain, cfg))
-            if not cfg.allow_network:
-                continue
             if cfg.enable_tls:
                 out.extend(self._tls_findings(host, cfg))
             if cfg.enable_fetch:
                 out.extend(self._fetch_findings(item.href, host, cfg))
+        for domain in email_domains(artifact.emails):
+            if domain in seen_hosts:
+                continue
+            seen_hosts.add(domain)
+            if cfg.enable_rdap:
+                out.extend(self._rdap_findings(domain, cfg))
+            if cfg.enable_crtsh:
+                out.extend(self._crtsh_findings(domain, cfg))
         return out
 
     # ------------------------------------------------------------------ #

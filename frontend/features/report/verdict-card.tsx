@@ -57,7 +57,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 							return (
 								<li key={t} className={cs.some((c) => c.status === 'hit') ? 's-high' : undefined}>
 									<span>
-										{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link rút gọn' }[cs[0].kind]} <b className={s.tgt}>{t}</b>: {cs.map(checkText).join(' · ')}
+										{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link rút gọn', image: 'Ảnh' }[cs[0].kind]} <b className={s.tgt}>{t}</b>: {cs.map(checkText).join(' · ')}
 									</span>
 								</li>
 							);

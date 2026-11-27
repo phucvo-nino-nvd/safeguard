@@ -107,14 +107,13 @@ class Assistant:
             yield from self._stream_answer(session_id, messages, round_images)
             return
 
-        # Tools enabled -> drive the loop with NON-streaming calls. Ollama does not surface
-        # tool_calls reliably while streaming (they arrive only in the final, non-streamed message),
-        # so a streamed tool turn silently drops the call and hangs. Non-streaming reads them
-        # cleanly; we replay the final answer as chunked tokens to keep the typing effect.
-        final = ""
+        streamed = getattr(self.client, "streams_tools", False)
         for _ in range(max(1, ac.max_iterations)):
             yield {"type": "status", "stage": "thinking"}
-            result: ChatResult = self.client.chat(messages, images=round_images, tools=tools)
+            if streamed:
+                result = yield from self._stream_round(messages, round_images, tools)
+            else:
+                result = self.client.chat(messages, images=round_images, tools=tools)
             round_images = None  # vision attaches only on the first round
             if result.error:
                 yield {"type": "error", "error": result.error}
@@ -123,8 +122,9 @@ class Assistant:
             store.add_message(session_id, "assistant", content, tool_calls=result.tool_calls or None)
 
             if not result.tool_calls:
-                yield {"type": "status", "stage": "answering"}
-                yield from self._emit_text(content)
+                if not streamed:
+                    yield {"type": "status", "stage": "answering"}
+                    yield from self._emit_text(content)
                 yield {"type": "done", "content": content}
                 return
 
@@ -138,9 +138,20 @@ class Assistant:
                 content_str = json.dumps(tool_result)[:4000]
                 store.add_message(session_id, "tool", content_str, tool_name=name)
                 messages.append({"role": "tool", "content": content_str, "tool_call_id": call.get("id")})
-            final = content
 
-        yield {"type": "done", "content": final or "(reached the tool-iteration limit)"}
+        yield {"type": "status", "stage": "answering"}
+        yield from self._stream_answer(session_id, messages, None)
+
+    def _stream_round(self, messages: list[dict], images: Optional[list[str]], tools: list[dict]):
+        result = ChatResult()
+        for kind, payload in self.client.stream(messages, images=images, tools=tools):
+            if kind == "token":
+                yield {"type": "token", "text": payload}
+            elif kind == "done":
+                result = payload
+            elif kind == "error":
+                return ChatResult(error=payload)
+        return result
 
     def _stream_answer(self, session_id: str, messages: list[dict],
                        images: Optional[list[str]]) -> Iterator[dict]:

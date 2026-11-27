@@ -154,3 +154,21 @@ def test_missing_dataset_emits_info(tmp_path):
     findings = PlatformVerifyAnalyzer().analyze(art, cfg)
     assert _ids(findings) == {"BRAND_DATASET_MISSING"}
     assert findings[0].severity == Severity.INFO
+
+
+def test_email_domain_in_chat_is_brand_checked_but_freemail_is_not():
+    spoof = _ids(_run(ingest_text("Liên hệ hotro@sh0pee.vn để nhận hoàn tiền", SourceType.CHAT)))
+    assert "BRAND_IMPERSONATION" in spoof
+    plain = _ids(_run(ingest_text("Liên hệ nguyenvana@gmail.com", SourceType.CHAT)))
+    assert plain == {"BRAND_NO_MATCH"}
+
+
+def test_brand_name_on_freemail_is_flagged_without_false_positives():
+    def flagged(addr):
+        return "BRAND_FREEMAIL_IMPERSONATION" in _ids(_run(ingest_text(f"Liên hệ {addr}", SourceType.CHAT)))
+
+    for addr in ("hotro.shopee@gmail.com", "vietc0mbank_cskh@gmail.com", "momo123@yahoo.com",
+                 "facebookads.vn@gmail.com"):
+        assert flagged(addr), addr
+    for addr in ("nguyenvana@gmail.com", "pineapple@gmail.com", "call.me@gmail.com", "hotro@shopee.vn"):
+        assert not flagged(addr), addr

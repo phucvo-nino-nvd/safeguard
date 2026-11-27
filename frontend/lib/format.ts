@@ -34,6 +34,13 @@ const STATUS = { hit: 'báo nguy hiểm', no_match: 'không có', not_checked: '
 
 export const checkText = (c: Check) => {
 	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[c.status]}${c.detail ? ` (${c.detail})` : ''}`;
+	if (c.check === 'reverse_image')
+		return {
+			hit: `đã có trên mạng (${c.detail})`,
+			no_match: 'Google không tìm thấy ảnh trùng',
+			not_checked: `chưa tìm ngược ảnh${c.detail ? ` (${c.detail})` : ''}`,
+			tool_error: `lỗi khi tìm ngược ảnh${c.detail ? ` (${c.detail})` : ''}`,
+		}[c.status];
 	if (c.check === 'expand')
 		return {
 			hit: `dẫn tới ${c.detail}`,

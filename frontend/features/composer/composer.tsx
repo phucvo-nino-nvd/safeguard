@@ -16,6 +16,8 @@ const TEMPLATES = [
 	'Mình lỡ chuyển tiền rồi, giờ làm gì?',
 ];
 
+export const productPhotos = new WeakSet<File>();
+
 type Props = {
 	onSend: (text: string, files: File[]) => void;
 	busy?: boolean;
@@ -39,6 +41,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 	const toast = useToast();
 	const [text, setText] = useState('');
 	const [files, setFiles] = useState<File[]>([]);
+	const [prod, setProd] = useState<Set<File>>(new Set());
 	const [lib, setLib] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const area = useRef<HTMLTextAreaElement>(null);
@@ -67,9 +70,11 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 		if (empty) return;
 		if (status && !status.available && isQuestion(text.trim()))
 			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
+		prod.forEach((f) => productPhotos.add(f));
 		onSend(text.trim(), files);
 		setText('');
 		setFiles([]);
+		setProd(new Set());
 	};
 	const add = (list: FileList | null) => {
 		if (list?.length) setFiles((f) => [...f, ...Array.from(list)]);
@@ -101,6 +106,17 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 						{files.map((f, i) => (
 							<span key={`${f.name}-${i}`} className={f.type.startsWith('image/') ? s.thumb : undefined} title={f.name}>
 								{f.type.startsWith('image/') ? <Thumb file={f} /> : f.name}
+								{f.type.startsWith('image/') && (
+									<button
+										type="button"
+										className={cx(s.prod, prod.has(f) && s.on)}
+										aria-pressed={prod.has(f)}
+										title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
+										onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
+									>
+										Sản phẩm
+									</button>
+								)}
 								<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
 									<Icon name="x" />
 								</button>

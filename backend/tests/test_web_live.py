@@ -38,13 +38,13 @@ def _offline() -> Config:
     return cfg
 
 
-def test_network_toggle_never_connects_to_the_suspicious_host(monkeypatch):
+def test_network_toggle_runs_every_probe(monkeypatch):
     calls = []
-    monkeypatch.setattr(WebLiveAnalyzer, "_rdap_findings", lambda self, d, c: calls.append(("rdap", d)) or [])
-    for probe in ("_crtsh_findings", "_tls_findings", "_fetch_findings"):
+    for probe in ("_rdap_findings", "_crtsh_findings", "_tls_findings", "_fetch_findings"):
         monkeypatch.setattr(WebLiveAnalyzer, probe, lambda self, *a, p=probe: calls.append((p, a[0])) or [])
     WebLiveAnalyzer().analyze(ingest_url("https://jeeagency.vn/"), Config())
-    assert calls == [("rdap", "jeeagency.vn"), ("_crtsh_findings", "jeeagency.vn")]
+    assert calls == [("_rdap_findings", "jeeagency.vn"), ("_crtsh_findings", "jeeagency.vn"),
+                     ("_tls_findings", "jeeagency.vn"), ("_fetch_findings", "https://jeeagency.vn/")]
 
 
 def test_skips_with_exactly_one_finding_when_network_off():

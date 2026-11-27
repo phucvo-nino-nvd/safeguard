@@ -92,8 +92,8 @@ class EvidenceSummary(Model):
 
 class Check(Model):
     target: str
-    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link'")
-    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand'")
+    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link' | 'image'")
+    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image'")
     status: str = Field(..., description="'hit' | 'no_match' | 'not_checked' | 'tool_error'")
     detail: Optional[str] = None
 

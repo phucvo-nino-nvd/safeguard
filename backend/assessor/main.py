@@ -337,7 +337,7 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
         if k not in out or _RANK[c.status] > _RANK[out[k].status]:
             out[k] = c
 
-    for _, res in per_evidence:
+    for att, res in per_evidence:
         if res is None:
             continue
         skipped = res.analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
@@ -355,6 +355,9 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             if f.id in _AGE:
                 put(Check(target=ev["domain"], kind="domain", check="domain_age", status=_AGE[f.id],
                           detail=(ev.get("registered") or "")[:10] or None))
+            elif f.id == "INTEL_REVERSE_IMAGE":
+                put(Check(target=att.get("filename") or att["artifact_id"], kind="image", check="reverse_image",
+                          status=ev["status"], detail=ev.get("detail")))
             elif f.id == "INTEL_LIVE":
                 for src, (status, detail) in ev["checks"].items():
                     put(Check(target=ev["domain"], kind="domain", check=src, status=status, detail=detail))
@@ -424,6 +427,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         tagged += [(f, None) for f in detect_transaction(facts)]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
+    checks = _checks(per_evidence)
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
     stale = facts is not None and set(facts.based_on) != evidence_ids
@@ -451,7 +455,8 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
                                   score=res.score if res else None) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
-        missing=missing, not_checked=list(NOT_CHECKED), checks=_checks(per_evidence),
+        missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
+        checks=checks,
     )
 
 

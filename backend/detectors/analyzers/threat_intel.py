@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
-from core.domains import domain_of_email, registered_domain
+from core.domains import domain_of_email, email_domains, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
 from core.textutils import defang
@@ -54,6 +54,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             out.extend(self._check_ips(artifact, store))
         finally:
             store.close()
+        out.extend(self._image_web(artifact))
 
         if not out:
             out.append(self.finding(
@@ -71,6 +72,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         seen: set[str] = set()
         candidates = [registered_domain(u.host) for u in artifact.urls if u.host]
         candidates.append(registered_domain(domain_of_email(artifact.from_addr)))
+        candidates += email_domains(artifact.emails)
         for dom in candidates:
             if not dom or dom in seen:
                 continue
@@ -106,6 +108,8 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
 
     def _live(self, artifact, config) -> list[Finding]:
         hrefs = list(dict.fromkeys(u.href for u in artifact.urls if u.host))
+        url_doms = {registered_domain(urlsplit(h).hostname) for h in hrefs}
+        hrefs += [f"http://{d}/" for d in email_domains(artifact.emails) if d not in url_doms]
         if not hrefs:
             return []
 
@@ -145,6 +149,31 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                     confidence=0.95, recommendation="Không mở link này, không nhập thông tin hay chuyển tiền.",
                     tags=["intel", "online", src], attack_technique="T1566.002", defense_ref="D3-URLA",
                 ))
+        return out
+
+    def _image_web(self, artifact) -> list[Finding]:
+        web = artifact.image_web
+        if not web:
+            return []
+        out = [self.finding(
+            id="INTEL_REVERSE_IMAGE", severity=Severity.INFO,
+            title="Tìm ngược ảnh sản phẩm (Google Vision)",
+            description="Ảnh được tìm trên web; trang người bán gửi không được mở.",
+            evidence=dict(web), confidence=1.0, tags=["intel", "online", "image"],
+        )]
+        if web["status"] == "hit":
+            pages = web.get("pages") or []
+            out.append(self.finding(
+                id="IMAGE_FOUND_ONLINE", severity=Severity.MEDIUM,
+                title="Ảnh sản phẩm đã có trên mạng",
+                description=(f"Ảnh người bán gửi đã xuất hiện ở nơi khác ({web['detail']})"
+                             + (f", ví dụ: {', '.join(defang(p) for p in pages[:3])}" if pages else "")
+                             + ". Có thể là ảnh lấy của shop khác hoặc ảnh của hãng, không phải ảnh tự chụp."),
+                evidence={"pages": [defang(p) for p in pages], "detail": web["detail"]},
+                confidence=0.8,
+                recommendation="Yêu cầu người bán quay video hoặc chụp hàng kèm giấy ghi tên bạn và ngày hôm nay.",
+                tags=["intel", "online", "image", "stolen-photo"],
+            ))
         return out
 
     def _check_ips(self, artifact, store) -> list[Finding]:

@@ -45,6 +45,7 @@ import re
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import (
+    FREEMAIL as _FREEMAIL,
     domain_of_email,
     is_private_ip,
     registered_domain,
@@ -57,14 +58,6 @@ from core.textutils import defang, fold_vi, match_phrases
 def _rx(*patterns: str) -> list[re.Pattern[str]]:
     return [re.compile(p, re.IGNORECASE) for p in patterns]
 
-
-# Free webmail providers: a "your bank / a courier" that writes from one of these is an
-# anomalous-sender signal (no real institution uses freemail for customer notices).
-_FREEMAIL = {
-    "gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com",
-    "yahoo.com", "yahoo.com.vn", "protonmail.com", "proton.me", "gmx.com", "icloud.com",
-    "mail.com", "aol.com", "yandex.com", "zoho.com",
-}
 
 # Courier / marketplace brands abused by parcel smishing in Vietnam (folded, lowercase).
 _PARCEL_BRANDS = {

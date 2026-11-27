@@ -84,6 +84,40 @@ def test_tool_turn_empty_content_still_completes(tmp):
     assert kinds[-1] == "done" and events[-1]["content"] == ""  # closes cleanly, no hang
 
 
+def test_iteration_limit_forces_final_answer(tmp):
+    cfg = _cfg(tmp, max_iterations=2)
+    call = ChatResult(tool_calls=[{"name": "lookup_reputation", "arguments": {"indicator": "x.vn"}, "id": "c"}])
+    client = MockLlmClient(cfg, [call, call, ChatResult(content="kết luận")])
+    _sid, events, _ = _run(cfg, client, "check x.vn")
+    assert sum(e["type"] == "tool_result" for e in events) == 2
+    assert events[-1] == {"type": "done", "content": "kết luận"}
+
+
+def test_openai_stream_assembles_tool_calls(monkeypatch):
+    import json as _json
+
+    from investigator import client as mod
+
+    deltas = [{"content": "Để mình "}, {"content": "tra."},
+              {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "check_brand", "arguments": ""}}]},
+              {"tool_calls": [{"index": 0, "function": {"arguments": "{\"domain\":"}}]},
+              {"tool_calls": [{"index": 0, "function": {"arguments": "\"x.vn\"}"}}]}]
+    lines = [b"data: " + _json.dumps({"choices": [{"delta": d}]}).encode() for d in deltas] + [b"data: [DONE]"]
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def raise_for_status(self): pass
+        def iter_lines(self): return iter(lines)
+
+    monkeypatch.setattr(mod.requests, "post", lambda *a, **k: Resp())
+    cfg = load_config()
+    cfg.assistant.backend = "openrouter"
+    out = list(mod.LlmClient(cfg)._openai_stream([{"role": "user", "content": "x"}], None, [{"name": "check_brand"}]))
+    assert [p for k, p in out if k == "token"] == ["Để mình ", "tra."]
+    assert out[-1][1].tool_calls == [{"name": "check_brand", "arguments": {"domain": "x.vn"}, "id": "c1"}]
+
+
 def test_ollama_payload_wraps_tools():
     # Regression: Ollama needs the {type:function,function:{…}} envelope. A bare schema makes it
     # bind an EMPTY tool name, so the tool is silently dropped and the assistant hangs / answers empty.
@@ -497,6 +531,45 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
         api.post(f"/cases/{sid}/evidence", files={"file": ("chat.png", png, "image/png")})
         api.delete(f"/assistant/session/{sid}")
         assert not list(store_main.MEDIA_DIR.iterdir())
+    finally:
+        a.db_path, a.settings_path = orig
+        S.reload()
+
+
+def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import store.main as store_main
+    from api.main import app
+    from core import settings_store as S
+    from intake import main as intake_main
+    from intake.schema import OcrToken
+
+    sent = []
+    monkeypatch.setattr(store_main, "MEDIA_DIR", __import__("pathlib").Path(tmp) / "media")
+    monkeypatch.setattr(intake_main, "MEDIA_DIR", store_main.MEDIA_DIR)
+    monkeypatch.setattr(intake_main, "_preprocess", lambda data, cfg: (data, "light"))
+    monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (100, 100))
+    monkeypatch.setenv("DATALAB_API_KEY", "k")
+    monkeypatch.setattr(intake_main, "_datalab_tokens", lambda raw, size: [OcrToken(text="iphone 15", bbox=(1, 1, 50, 10), conf=0.9)])
+    monkeypatch.setattr(intake_main, "reverse_image",
+                        lambda data, sha: sent.append(data) or ("hit", "7 trang, 2 ảnh trùng hoàn toàn", ["https://shop-khac.vn/sp/1"]))
+    a = S.CONFIG.assistant
+    orig = (a.db_path, a.settings_path)
+    a.db_path, a.settings_path = os.path.join(tmp, "rv.sqlite"), os.path.join(tmp, "rv.json")
+    S.reload()
+    S.CONFIG.assistant.allow_network = S.CONFIG.assistant.allow_cloud_ocr = True
+    try:
+        api = TestClient(app)
+        sid = api.post("/assistant/sessions").json()["id"]
+        api.post(f"/cases/{sid}/evidence", files={"file": ("chat.png", b"chat-bytes", "image/png")})
+        api.post(f"/cases/{sid}/evidence", files={"file": ("sp.png", b"product-bytes", "image/png")}, data={"product": "true"})
+        assert sent == [b"product-bytes"]
+        case = api.get(f"/assess/{sid}").json()
+        assert any(f["id"] == "IMAGE_FOUND_ONLINE" and f["severity"] == "medium" for f in case["findings"])
+        assert {"target": "sp.png", "kind": "image", "check": "reverse_image", "status": "hit",
+                "detail": "7 trang, 2 ảnh trùng hoàn toàn"} in case["checks"]
+        assert "reverse_image" not in case["not_checked"]
     finally:
         a.db_path, a.settings_path = orig
         S.reload()

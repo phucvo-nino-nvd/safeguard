@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '@/components/icon';
 import { useToast } from '@/components/toast';
-import { Composer } from '@/features/composer/composer';
+import { Composer, productPhotos } from '@/features/composer/composer';
 import { buildGraph, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
 import { Pipeline } from '@/features/pipeline/pipeline';
 import { VerdictCard } from '@/features/report/verdict-card';
@@ -70,6 +70,7 @@ function restoredRun(atts: Attachment[], a: Assessment): Run {
 function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | File): Upload {
 	const form = new FormData();
 	form.append(key, value);
+	if (value instanceof File && productPhotos.has(value)) form.append('product', 'true');
 	return { label, form };
 }
 
