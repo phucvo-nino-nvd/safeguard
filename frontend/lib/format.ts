@@ -71,6 +71,40 @@ export const checkText = (c: Check) => {
 	}[c.status];
 };
 
+export const FACTS: [string, string][] = [
+	['product', 'Món hàng'],
+	['asking_price', 'Giá bán'],
+	['seller_identity', 'Người bán'],
+	['payment_method', 'Thanh toán'],
+];
+
+const CHECK_NAME: Record<Check['check'], string> = {
+	blacklist: 'Danh sách lừa đảo',
+	domain_age: 'Tuổi tên miền',
+	safe_browsing: 'Safe Browsing',
+	urlhaus: 'URLhaus',
+	virustotal: 'VirusTotal',
+	expand: 'Link rút gọn',
+	reverse_image: 'Tìm ngược ảnh',
+	web_search: 'Tìm web',
+};
+
+export const checkChip = (c: Check) => {
+	const state =
+		c.status === 'not_checked'
+			? 'chưa tra'
+			: c.status === 'tool_error'
+				? 'lỗi'
+				: c.check === 'domain_age'
+					? `${c.status === 'hit' ? 'mới đăng ký' : 'từ'} ${c.detail ?? ''}`.trim()
+					: c.check === 'expand'
+						? c.detail || 'đã mở'
+						: c.status === 'hit'
+							? c.check === 'web_search' ? 'có người cảnh báo' : 'có cảnh báo'
+							: c.check === 'virustotal' && c.detail ? c.detail : 'không có';
+	return { name: CHECK_NAME[c.check], state };
+};
+
 export const URLISH = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
 export const PASTED = (text: string) => text.length > 200 || text.trim().split('\n').length > 2;
 export const isQuestion = (text: string) => !!text && !text.includes('\n') && text.length < 160 && !URLISH.test(text);

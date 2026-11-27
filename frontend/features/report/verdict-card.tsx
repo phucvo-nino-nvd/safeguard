@@ -1,4 +1,4 @@
-import { MISSING, NOT_CHECKED, VERDICT, checkText, cx } from '@/lib/format';
+import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx } from '@/lib/format';
 import { evidenceImageUrl, staticReportUrl, type Assessment, type Attachment } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
@@ -20,8 +20,6 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 			),
 	);
 	const unboxed = a.reasons.filter((r) => !r.where.length || r.where.some((w) => !w.quote || !boxed.has(`${w.evidence_id}|${r.finding_id}|${w.quote}`)));
-	const gaps = a.missing.map((m) => MISSING[m] || m);
-	if (a.facts_stale) gaps.push('Có bằng chứng mới chưa được trích xuất lại.');
 	const checks = a.checks ?? [];
 	const targets = [...new Set(checks.map((c) => c.target))];
 	const filled = Math.round((Math.min(100, Math.max(0, a.score)) / 100) * CELLS);
@@ -36,45 +34,75 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 			];
 		return [];
 	});
+	const noFacts = a.missing.includes('facts_not_extracted');
+	const have = FACTS.filter(([k]) => !noFacts && !a.missing.includes(k)).length;
+	const hits = checks.filter((c) => c.status === 'hit').length;
 	const miss = (
 		<div className={s.miss}>
-			<div className={s.lbl}>Còn thiếu</div>
-			{gaps.length ? (
-				<ul>
-					{gaps.map((g) => (
-						<li key={g}>{g}</li>
-					))}
-				</ul>
-			) : (
-				<p>Không thiếu dữ kiện chính.</p>
-			)}
+			<section className={s.mod}>
+				<header>
+					<b>Dữ kiện giao dịch</b>
+					<small>{noFacts ? 'chưa trích' : `${have}/${FACTS.length} đã rõ`}</small>
+				</header>
+				<div className={s.chips}>
+					{FACTS.map(([k, label]) => {
+						const gap = noFacts || a.missing.includes(k);
+						return (
+							<span key={k} className={s.chip} data-st={gap ? 'miss' : 'ok'} title={gap ? MISSING[k] : undefined}>
+								<b>{label}</b> {gap ? 'chưa rõ' : 'đã rõ'}
+							</span>
+						);
+					})}
+					{a.facts_stale && (
+						<span className={s.chip} data-st="miss">
+							<b>Bằng chứng mới</b> chưa trích lại
+						</span>
+					)}
+				</div>
+			</section>
 			{targets.length > 0 && (
-				<>
-					<div className={s.lbl}>Đã tra cứu</div>
-					<ul>
-						{targets.map((t) => {
-							const cs = checks.filter((c) => c.target === t);
-							return (
-								<li key={t} className={cs.some((c) => c.status === 'hit') ? 's-high' : undefined}>
-									<span>
-										{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link rút gọn', image: 'Ảnh' }[cs[0].kind]} <b className={s.tgt}>{t}</b>: {cs.map(checkText).join(' · ')}
-									</span>
-								</li>
-							);
-						})}
-					</ul>
-					<span className={s.hint}>Không có trong danh sách chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
-				</>
+				<section className={s.mod}>
+					<header>
+						<b>Tra cứu</b>
+						<small className={hits ? 's-critical' : undefined}>{hits ? `${hits} cảnh báo` : `${checks.length} lượt, không có cảnh báo`}</small>
+					</header>
+					{targets.map((t) => {
+						const cs = checks.filter((c) => c.target === t);
+						return (
+							<div key={t} className={s.target}>
+								<span>
+									<i>{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh' }[cs[0].kind]}</i> <b className={s.tgt}>{t}</b>
+								</span>
+								<div className={s.chips}>
+									{cs.map((c) => {
+										const { name, state } = checkChip(c);
+										return (
+											<span key={c.check} className={s.chip} data-st={c.status} title={checkText(c)}>
+												<b>{name}</b> {state}
+											</span>
+										);
+									})}
+								</div>
+							</div>
+						);
+					})}
+					<span className={s.hint}>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
+				</section>
 			)}
 			{a.not_checked.length > 0 && (
-				<>
-					<div className={s.lbl}>Chưa kiểm tra</div>
-					<ul>
+				<section className={s.mod}>
+					<header>
+						<b>Chưa kiểm tra được</b>
+						<small>{a.not_checked.length}</small>
+					</header>
+					<div className={s.chips}>
 						{a.not_checked.map((c) => (
-							<li key={c}>{NOT_CHECKED[c]?.long ?? c}</li>
+							<span key={c} className={s.chip} data-st="not_checked" title={NOT_CHECKED[c]?.long}>
+								{NOT_CHECKED[c]?.short ?? c}
+							</span>
 						))}
-					</ul>
-				</>
+					</div>
+				</section>
 			)}
 			{unboxed.length < a.reasons.length && <span className={s.hint}>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
 		</div>
@@ -106,11 +134,13 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 								<b>{r.title}</b>
 								<span>{r.explanation}</span>
 								{r.advice && <span>→ {r.advice}</span>}
-								{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
-									<span key={q} className={s.q}>
-										“{q}”
-									</span>
-								))}
+								<div className={s.quotes}>
+									{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
+										<span key={q} className={s.q}>
+											“{q}”
+										</span>
+									))}
+								</div>
 							</div>
 						))}
 					</div>
