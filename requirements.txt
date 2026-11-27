@@ -1,1 +1,26 @@
--r backend/requirements.txt
+# Core (full pipeline + API run on just these). Install from the folder containing backend/:
+#   pip install -r requirements.txt
+pydantic>=2.5
+pyyaml>=6.0
+fastapi>=0.110
+uvicorn>=0.27
+python-multipart>=0.0.9
+requests>=2.31
+python-dotenv>=1.0
+
+# Dev / tests:  cd backend && pytest
+pytest>=8.0
+httpx>=0.27
+
+datalab-python-sdk>=0.5   # cloud OCR (opt-in in Settings; reads DATALAB_API_KEY)
+tldextract>=5.1           # registrable domain from the bundled public-suffix list (incl. github.io-style hosts)
+
+# Optional extras (each analyzer degrades gracefully without them) — uncomment as needed:
+# Screenshot preprocess/QR: opencv-python-headless>=4.8 pillow>=10.0
+# Email auth revalidation: dnspython>=2.4 pyspf>=2.0.14 dkimpy>=1.1
+# Rich URL intel:          python-whois>=0.9 confusable-homoglyphs>=3.3 python-Levenshtein>=0.25 beautifulsoup4>=4.12
+# Attachments:             oletools>=0.60 python-magic>=0.4.27
+# Outlook .msg:            extract-msg>=0.48
+# AI-authorship / ML:      transformers>=4.40 torch>=2.2 scikit-learn>=1.4 numpy>=1.26
+# OpenAI backend:          openai>=1.20
+# Eval plots:              matplotlib>=3.8 numpy>=1.26
