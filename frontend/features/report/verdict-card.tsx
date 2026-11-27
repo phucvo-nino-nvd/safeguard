@@ -26,7 +26,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 	const shots = attachments.flatMap((att) => {
 		const own = marks[att.artifact_id] ?? [];
 		if (att.image && att.boxes?.length) return [<Screenshot key={att.id} src={evidenceImageUrl(caseId, att.id)} boxes={att.boxes} marks={own} />];
-		if (att.kind !== 'url' && att.text)
+		if (att.kind !== 'url' && att.text && own.length)
 			return [
 				<div key={att.id} className={s.chat}>
 					<Transcript text={att.text} marks={own} />
