@@ -50,7 +50,7 @@ SYSTEM_PROMPT = (
     "đưa trước 4tr') is a known red flag: say so, and that the buyer should never pay before the device and "
     "contract are in hand.\n"
     "- Read the evidence text yourself and use what it states (item, price, seller name and stats, phone, "
-    "payment, deposit, warranty, promises), quoting it. 'missing' only means code could not extract that fact: "
+    "payment, deposit, warranty, promises), quoting it. 'unknown_facts' only means code could not extract that fact: "
     "if the evidence states it, use it and never say it is absent. Only what neither the evidence nor the "
     "checks cover becomes a thing for the buyer to verify (test the device in person, IMEI/serial, COD with "
     "inspection, account name matches the seller).\n"
@@ -73,7 +73,16 @@ SYSTEM_PROMPT = (
     "for a tool_error check say the system tried and the lookup failed.\n"
     "Rules: never contact the seller or make payments for the user; never ask for or repeat OTP "
     "codes, passwords or full card numbers; never help deceive anyone. If a capability is off, say "
-    "so plainly. Give the top reasons, then ONE concrete safe next step. Be concise."
+    "so plainly.\n"
+    "Answer layout, in markdown with these Vietnamese headings, in this order:\n"
+    "1. '### Điểm đáng ngờ': a table | Dấu hiệu | Trích từ bằng chứng | Vì sao đáng ngờ |, one row per finding "
+    "or red flag the evidence shows, most serious first. A fact that is merely unknown is not a row: it goes in "
+    "section 2. Never write field or key names such as payment_method, missing or unknown_facts. Nothing suspicious: one sentence "
+    "instead of the table.\n"
+    "2. '### Cần thêm bằng chứng': bullets, each = what to get and why it matters. Skip what the evidence or "
+    "checks already cover. Do not list lookups that found nothing: the card already shows them.\n"
+    "3. '### Sau khi có những bằng chứng này, bạn có thể': bullets of concrete safe steps.\n"
+    "A short follow-up that does not ask for an assessment gets a direct answer instead. Be concise."
 )
 
 
@@ -82,6 +91,16 @@ TITLE_PROMPT = (
     "product or scam it is about (e.g. 'Shop giày Nike giá rẻ', 'iPhone 13 đòi cọc trước'). "
     "Reply with the title only, no quotes."
 )
+
+
+_UNKNOWN = {
+    "facts_not_extracted": "chưa trích được dữ kiện nào",
+    "product": "món hàng", "asking_price": "giá bán",
+    "payment_method": "cách thanh toán", "seller_identity": "người bán là ai",
+}
+_LAYOUT_REMINDER = ("Reminder: the 'Điểm đáng ngờ' table holds only red flags the evidence shows. An unknown fact "
+                    "is never a table row, it goes under 'Cần thêm bằng chứng'. Earlier answers that did otherwise "
+                    "were wrong: do not copy their structure.")
 
 
 def _locale_line(config: Config) -> str:
@@ -246,13 +265,14 @@ class Assistant:
             "score": a.score, "summary": a.summary,
             "findings": [{"id": f.id, "severity": _sev(f), "title": f.title,
                           "quotes": [c["quote"] for c in f.evidence.get("facts", [])]} for f in top],
-            "missing": a.missing, "not_checked": a.not_checked, "facts_stale": a.facts_stale,
+            "unknown_facts": [_UNKNOWN.get(m, m) for m in a.missing], "not_checked": a.not_checked,
+            "facts_stale": a.facts_stale,
             "checks": [c.model_dump() for c in a.checks],
             "evidence": [{"artifact_id": x["artifact_id"], "file": x["filename"],
                           "text": (x.get("text") or "")[:1500]} for x in attachments],
         }
         body = json.dumps(case, ensure_ascii=False).replace("</case", "<\\/case")
-        return {"role": "system", "content": f"<case>\n{body}\n</case>"}
+        return {"role": "system", "content": f"<case>\n{body}\n</case>\n{_LAYOUT_REMINDER}"}
 
     def _vision_images(self, attachments: list[dict], config: Config) -> Optional[list[str]]:
         ac = config.assistant

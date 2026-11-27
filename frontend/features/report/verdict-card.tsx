@@ -104,7 +104,6 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 					</div>
 				</section>
 			)}
-			{unboxed.length < a.reasons.length && <span className={s.hint}>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
 		</div>
 	);
 
@@ -146,13 +145,12 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 					</div>
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
-				{shots.length ? (
-					<div className={s.split}>
-						<div className={s.shots}>{shots}</div>
-						{miss}
+				{miss}
+				{shots.length > 0 && (
+					<div className={s.shots}>
+						{unboxed.length < a.reasons.length && <span className={s.hint}>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
+						{shots}
 					</div>
-				) : (
-					miss
 				)}
 				<p className={s.never}>
 					SafeGuard không có mức “an toàn”: điểm thấp hay thiếu dấu hiệu không có nghĩa là giao dịch an toàn. Không tự liên hệ người bán, không chuyển tiền hay

@@ -161,3 +161,14 @@ def test_previous_facts_survive_a_reply_that_drops_them_while_still_quoted():
     facts = ex.extract(without_e1, _client("{}"), previous=previous)
     assert facts.asking_price is None and facts.deposit is None
     assert [c.value for c in facts.seller_contacts] == ["@macbook_cu_hn"]
+
+
+def test_installment_down_payment_is_a_request_not_a_deposit():
+    ev = {"e1": "iPhone 13 Pro Max 9.900.000 đ - Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%"}
+    reply = {"asking_price": _f("9.9tr", "e1", "9.900.000 đ"),
+             "deposit": _f("4tr3", "e1", "Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%")}
+    facts = ex.extract(ev, _client(json.dumps(reply, ensure_ascii=False)))
+    assert facts.deposit is None and facts.deposit_vnd is None
+    assert [r.quote for r in facts.seller_requests] == ["Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%"]
+    plain = {"deposit": _f("cọc 2tr", "e1", "9.900.000 đ")}
+    assert ex.extract(ev, _client(json.dumps(plain, ensure_ascii=False))).deposit_vnd == 9_900_000

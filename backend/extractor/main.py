@@ -36,6 +36,7 @@ _MILLION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|cu)(?![a-z])(\d{1,3})?(?
 _THOUSAND = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:nghin|ngan|k)(?![a-z])")
 _PLAIN = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?![\d.,]\d)")
 _FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
+_FINANCING = re.compile(r"\b(?:tra\s+gop|gop|ho\s+so|bao\s+duyet|bao\s+no\s+xau|no\s+xau|duyet\s+vay)\b")
 
 SYSTEM_PROMPT = (
     "You extract facts from a second-hand purchase in Vietnam (chat text, OCR'd screenshots, "
@@ -50,6 +51,9 @@ SYSTEM_PROMPT = (
     "- `value`: the fact in a few words, in the original language.\n"
     "- Screenshot lines may start with [left] (the other party, usually the seller), [right] (the "
     "uploader, the buyer) or [center] (timestamps/system). Untagged text has an unknown speaker.\n"
+    "- deposit = money the seller wants before the buyer has the item (cọc, chuyển trước to hold or ship it). "
+    "A down payment or fee for an installment plan ('trả trước', 'đưa trước 4tr' next to góp / hồ sơ / bao duyệt) "
+    "is NOT a deposit: put it in seller_requests.\n"
     "- seller_claims = what the seller asserts; seller_requests = what the seller asks the buyer to do. "
     "Never attribute a [right] line to the seller.\n"
     "- Reply with JSON matching the schema only."
@@ -100,6 +104,12 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
         else:  # the quote holds no account-like digit run -> not a usable STK
             kept["bank_account_number"] = None
             ungrounded.append("bank_account_number")
+
+    deposit = kept.get("deposit")
+    if deposit is not None and _FINANCING.search(fold_vi(deposit.quote)[0].lower()):
+        kept["deposit"] = None
+        if _norm(deposit.quote) not in {_norm(f.quote) for f in kept["seller_requests"]}:
+            kept["seller_requests"].append(deposit)
 
     price, deposit = kept.get("asking_price"), kept.get("deposit")
     return TransactionFacts(

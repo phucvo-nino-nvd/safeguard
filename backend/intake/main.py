@@ -237,7 +237,7 @@ def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
     if sender.startswith("@"):
         if sender not in artifact.handles:
             artifact.handles.append(sender)
-    elif len(re.sub(r"\D", "", sender)) >= 6:
+    elif re.fullmatch(r"\+?[\d\s.()-]+", sender) and len(re.sub(r"\D", "", sender)) >= 6:
         if sender not in artifact.phones:
             artifact.phones.append(sender)
 

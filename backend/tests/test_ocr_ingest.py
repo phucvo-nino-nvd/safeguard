@@ -213,3 +213,11 @@ def test_datalab_works_when_called_from_async_endpoint(monkeypatch):
         return ocr_ingest._datalab_tokens(b"img", (10, 10))
 
     assert [t.text for t in asyncio.run(endpoint())] == ["cọc trc 40"]
+
+
+def test_header_line_with_digits_is_not_a_phone():
+    from intake.main import _merge_sender, ingest_text
+    art = ingest_text("hello")
+    _merge_sender(art, "13PRO MAX 128/256/512 GÓP Bao Nợ Xấu")
+    _merge_sender(art, "0902 673 608")
+    assert art.phones == ["0902 673 608"]
