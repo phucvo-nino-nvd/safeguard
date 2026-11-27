@@ -193,3 +193,12 @@ def test_community_warning_is_a_medium_unverified_report_and_bank_notices_do_not
     for benign in ("Vietcombank cảnh báo: không cung cấp mã OTP cho bất kỳ ai.",
                    "Đơn của bạn bị báo giao trễ do bão.", "Bán iPhone 13 giá 9tr, nhận hàng rồi thanh toán."):
         assert "SCAM_COMMUNITY_WARNING" not in _run_text(benign)
+
+
+def test_installment_promise_with_upfront_money_is_high_and_zero_down_alone_is_low():
+    f = _run_text("IPhone 13 PRO MAX Quốc Tế - Hồ sơ tốt đưa trước 0đ - Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%")["SCAM_LOAN_UPFRONT"]
+    assert f.severity == Severity.HIGH and any("4tr3" in p for p in f.evidence["matched_phrases"])
+    assert _run_text("13PRO MAX 128/256/512 GÓP Bao Nợ Xấu")["SCAM_LOAN_UPFRONT"].severity == Severity.LOW
+    for benign in ("Bán iPhone 13 giá 9tr, cọc trước 500k giữ máy.", "Trả góp qua thẻ tín dụng, duyệt trong 15 phút.",
+                   "Hồ sơ tốt đưa trước 0đ, góp qua Home Credit"):
+        assert "SCAM_LOAN_UPFRONT" not in _run_text(benign)

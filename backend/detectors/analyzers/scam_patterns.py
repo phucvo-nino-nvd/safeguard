@@ -288,6 +288,17 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         r"\bbi\s+(?:lua|lua\s+dao|scam)\b",
         r"\b(?:boc\s+phot|to\s+cao)\b",
     )
+    _LOAN_PROMISE = _rx(
+        r"\bbao\s+no\s+xau\b",
+        r"\bbao\s+duyet\b",
+        r"\b(?:ho\s+so|no)\s+xau\s+(?:van\s+)?(?:duoc\s+)?(?:duyet|gop|mua|vay)\b",
+        r"\b(?:gop|tra\s+gop)\s+0\s*(?:d|dong)?\b",
+        r"\bkhong\s+(?:can\s+)?(?:chung\s+minh\s+thu\s+nhap|tham\s+dinh|xet\s+no\s+xau)\b",
+    )
+    _UPFRONT = _rx(
+        r"\b(?:dua|dat|tra|chuyen|nop|ung)\s+truoc\s+(?!0+\s*(?:d|dong)?\b)\d+(?:[.,]\d+)?\s*(?:tr|trieu|cu|k|nghin|d|dong)?\d*",
+        r"\bphi\s+(?:ho\s+so|tham\s+dinh|duyet|giai\s+ngan|mo\s+khoan\s+vay|bao\s+hiem\s+khoan\s+vay)\b",
+    )
     _RENTAL = _rx(
         r"\bcho\s+thue\s+(?:nha|phong(?:\s+tro)?|can\s+ho|chung\s+cu)\b",
         r"\b(?:dat|tien)\s+coc\b" + _PROPERTY,
@@ -607,6 +618,28 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 recommendation="Never pay a deposit before viewing in person. Off-platform "
                                "payment requests are a red flag.",
                 tags=["scam", "fake-rental"],
+            ))
+
+        # ========================== INSTALLMENT ADVANCE FEE ===============
+        promise = match_phrases(text, self._LOAN_PROMISE)
+        upfront = match_phrases(text, self._UPFRONT)
+        if promise:
+            findings.append(self._make(
+                artifact,
+                id="SCAM_LOAN_UPFRONT",
+                severity=Severity.HIGH if upfront else Severity.LOW,
+                title="Bao duyệt trả góp nhưng đòi tiền trước" if upfront else "Hứa bao duyệt trả góp cho nợ xấu",
+                description=(
+                    "Người bán hứa duyệt trả góp kể cả khi hồ sơ xấu nhưng đòi đưa tiền trước để được duyệt. "
+                    "Đây là kiểu lừa phổ biến: nhận tiền 'phí hồ sơ' rồi không giao máy, hoặc làm hợp đồng vay đứng tên người mua."
+                    if upfront else
+                    "Người bán hứa duyệt trả góp kể cả khi có nợ xấu. Bên cho vay thật luôn thẩm định hồ sơ: "
+                    "đọc kỹ hợp đồng và không trả bất kỳ khoản nào trước khi có máy."
+                ),
+                evidence={"matched_phrases": upfront + promise},
+                confidence=0.85 if upfront else 0.5,
+                recommendation="Không đưa tiền trước để 'bao duyệt'. Chỉ trả khi đã cầm máy và hợp đồng trả góp có tên công ty tài chính thật.",
+                tags=["scam", "advance-fee", "installment"],
             ))
 
         # ========================== COMMUNITY WARNING =====================

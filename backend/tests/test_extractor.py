@@ -145,3 +145,19 @@ def test_evidence_text_tags_every_screenshot_line_by_side():
                                ChatTurn(side="right", text="ok")])
     assert evidence_text(art) == "[left] Shop MacBook\n[left] cọc trước 2tr\n[right] ok"
     assert evidence_text(EmailArtifact(artifact_id="y", subject="S", body_text="B")) == "S\nB"
+
+
+def test_previous_facts_survive_a_reply_that_drops_them_while_still_quoted():
+    previous = ex.extract(EVIDENCE, _client(json.dumps(LLM_REPLY, ensure_ascii=False)))
+    thin = {"product": _f("MacBook Air M1", "e1", "MacBook Air M1 2020"),
+            "seller_claims": [_f("ảnh thật", "e2", "Ảnh thật máy mình nha")]}
+    facts = ex.extract(EVIDENCE, _client(json.dumps(thin, ensure_ascii=False)), previous=previous)
+    assert facts.product.value == "MacBook Air M1"
+    assert facts.asking_price_vnd == 12_500_000 and facts.deposit_vnd == 2_000_000
+    assert facts.bank_account_number.value == "0123456789"
+    assert [c.value for c in facts.seller_claims] == ["ảnh thật", "máy zin", "còn bảo hành"]
+
+    without_e1 = {"e2": EVIDENCE["e2"]}
+    facts = ex.extract(without_e1, _client("{}"), previous=previous)
+    assert facts.asking_price is None and facts.deposit is None
+    assert [c.value for c in facts.seller_contacts] == ["@macbook_cu_hn"]

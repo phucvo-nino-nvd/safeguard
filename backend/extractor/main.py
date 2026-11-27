@@ -10,8 +10,8 @@ The LLM only *reads*; code decides what is kept:
 - **Untrusted input.** Evidence is seller/OCR text, fenced as data, and the reply is constrained to
   the ``ExtractedFacts`` JSON schema — nothing inside the evidence can add fields or call tools.
 
-Re-running on more evidence produces a NEW version (``based_on`` lists what it read); the extractor
-always re-reads the evidence, never its own previous output.
+Re-running on more evidence produces a NEW version (``based_on`` lists what it read). A fact the
+previous version had and the new reply dropped is carried over while its quote is still in the evidence.
 """
 
 from __future__ import annotations
@@ -56,7 +56,8 @@ SYSTEM_PROMPT = (
 )
 
 
-def extract(evidence: dict[str, str], client, model: Optional[str] = None) -> TransactionFacts:
+def extract(evidence: dict[str, str], client, model: Optional[str] = None,
+            previous: Optional[TransactionFacts] = None) -> TransactionFacts:
     """``evidence`` = {evidence_id: text}. Raises ValueError when the LLM reply is unusable."""
     res = client.chat(
         [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": _fence(evidence)}],
@@ -81,6 +82,15 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None) -> Tr
             kept[name] = val if _grounded(val, evidence) else None
             if kept[name] is None:
                 ungrounded.append(name)
+
+    if previous is not None:
+        for name in ExtractedFacts.model_fields:
+            old = getattr(previous, name)
+            if isinstance(old, list):
+                seen = {_norm(f.quote) for f in kept[name]}
+                kept[name] += [f for f in old if _grounded(f, evidence) and _norm(f.quote) not in seen]
+            elif old is not None and kept.get(name) is None and _grounded(old, evidence):
+                kept[name] = old
 
     acct = kept.get("bank_account_number")
     if acct is not None:
@@ -157,7 +167,9 @@ def session_evidence(store, session_id: str) -> dict[str, str]:
 
 def extract_session(store, session_id: str, client, model: Optional[str]) -> dict:
     """Extract from ALL the session's evidence and store it as a new version. Raises ValueError."""
-    facts = extract(session_evidence(store, session_id), client, model=model)
+    versions = store.get_facts(session_id)
+    previous = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+    facts = extract(session_evidence(store, session_id), client, model=model, previous=previous)
     saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
     return {**saved, "facts": facts}
 

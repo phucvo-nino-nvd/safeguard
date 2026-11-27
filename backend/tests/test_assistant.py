@@ -240,6 +240,9 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         client.script.append(ChatResult(content="vẫn rủi ro cao"))
         events = list(Assistant(cfg, store, client=client).run(sid, "thế giờ sao"))
         assert {"type": "status", "stage": "extracting"} not in events and len(store.get_facts(sid)) == 1
+        last = client.history[-1][1]
+        assert str(last[-2]["content"]).startswith("<case>") and last[-1] == {"role": "user", "content": "thế giờ sao"}
+        assert any(m["role"] == "assistant" for m in last[:-2])  # earlier answers sit before the current case
     finally:
         store.close()
 
