@@ -11,7 +11,7 @@ export function Transcript({ text, marks }: { text: string | null; marks: Mark[]
 				<div key={i} className={`${s.b} ${s[line.side]}`}>
 					{segments(line.content, marks).map((seg, j) =>
 						seg.mark ? (
-							<mark key={j} className={`${s.mark} s-${seg.mark.sev}`} title={seg.mark.title}>
+							<mark key={j} className={`${s.mark} s-${seg.mark.sev}`} title={seg.mark.note ? `${seg.mark.title}\nCụm này: ${seg.mark.note}` : seg.mark.title}>
 								{seg.text}
 							</mark>
 						) : (

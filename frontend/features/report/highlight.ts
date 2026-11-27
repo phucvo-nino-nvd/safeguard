@@ -5,9 +5,9 @@
 const RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const TAG = /^\[(left|right|center)\] ?(.*)$/;
 
-export type Mark = { quote: string; rank: number; sev: string; title: string; id?: string; advice?: string | null };
+export type Mark = { quote: string; rank: number; sev: string; title: string; id?: string; advice?: string | null; note?: string | null };
 type Segment = { text: string; mark: Mark | null };
-type Where = { evidence_id: string; quote: string | null };
+type Where = { evidence_id: string; quote: string | null; note?: string | null };
 type ReasonLike = { severity: string; title: string; where: Where[]; finding_id?: string; advice?: string | null };
 
 const fold1 = (c: string) => {
@@ -21,7 +21,7 @@ export function marksByEvidence(reasons: ReasonLike[]): Record<string, Mark[]> {
 	const m: Record<string, Mark[]> = {};
 	for (const r of reasons)
 		for (const w of r.where)
-			if (w.quote) (m[w.evidence_id] ??= []).push({ quote: w.quote, rank: RANK[r.severity] ?? 1, sev: r.severity, title: r.title, id: r.finding_id, advice: r.advice });
+			if (w.quote) (m[w.evidence_id] ??= []).push({ quote: w.quote, rank: RANK[r.severity] ?? 1, sev: r.severity, title: r.title, id: r.finding_id, advice: r.advice, note: w.note });
 	return m;
 }
 

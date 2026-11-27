@@ -71,7 +71,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 						return (
 							<div key={t} className={s.target}>
 								<span>
-									<i>{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh' }[cs[0].kind]}</i> <b className={s.tgt}>{t}</b>
+									<i>{{ phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ' }[cs[0].kind]}</i> <b className={s.tgt}>{t}</b>
 								</span>
 								<div className={s.chips}>
 									{cs.map((c) => {

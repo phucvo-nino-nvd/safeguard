@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 from typing import Optional
 from urllib.parse import urljoin, urlsplit
@@ -164,3 +165,71 @@ def expand_shortlink(url: str, config: Config) -> tuple[str, Optional[str]]:
             return "tool_error", f"dịch vụ rút gọn trả {r.status_code}, link có thể đã bị khoá"
         current = urljoin(current, location)
     return "tool_error", "chuyển hướng quá nhiều lần"
+
+
+_geo: dict[str, tuple[str, Optional[str], Optional[str], Optional[str]]] = {}
+_geo_last = [0.0]
+_HOUSE_NO = re.compile(r"^\s*(?:số\s*)?\d+[\w/-]*\s*,?\s*", re.IGNORECASE)
+_NOISE = re.compile(r"[()]|\bmới\b", re.IGNORECASE)
+
+
+def _nominatim(query: str) -> Optional[dict]:
+    wait = _geo_last[0] + 1.1 - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _geo_last[0] = time.monotonic()
+    r = requests.get("https://nominatim.openstreetmap.org/search",
+                     params={"q": query, "format": "jsonv2", "countrycodes": "vn", "limit": 1,
+                             "addressdetails": 1, "accept-language": "vi"},
+                     headers={"User-Agent": UA}, timeout=TIMEOUT)
+    r.raise_for_status()
+    rows = r.json()
+    return rows[0] if rows else None
+
+
+def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
+    """(status, detail, province, province code). status: no_match = found on the map, miss = not found, tool_error."""
+    key = " ".join(_NOISE.sub(" ", place).split())
+    if key in _geo:
+        return _geo[key]
+    try:
+        row = _nominatim(key)
+        street = _HOUSE_NO.sub("", key)
+        if row is None and street != key:
+            row = _nominatim(street)
+    except Exception as exc:  # noqa: BLE001
+        return "tool_error", type(exc).__name__, None, None
+    if row is None:
+        res = ("miss", None, None, None)
+    else:
+        a = row.get("address") or {}
+        area = a.get("state") or a.get("city")
+        local = a.get("suburb") or a.get("quarter") or a.get("city_district") or a.get("town") or a.get("county")
+        res = ("no_match", ", ".join(x for x in (local, area) if x) or None, area, a.get("ISO3166-2-lvl4"))
+    _geo[key] = res
+    return res
+
+
+_places: dict[str, tuple[str, Optional[dict]]] = {}
+_PLACE_FIELDS = ",".join(f"places.{f}" for f in (
+    "id", "displayName", "formattedAddress", "types", "rating", "userRatingCount", "reviews", "googleMapsUri"))
+
+
+def place_search(query: str) -> tuple[str, list[dict]]:
+    """Google Places text search: (status, places). not_checked without GOOGLE_PLACE_API_KEY."""
+    key = os.environ.get("GOOGLE_PLACE_API_KEY")
+    if not key:
+        return "not_checked", []
+    if query in _places:
+        return _places[query]
+    try:
+        r = requests.post("https://places.googleapis.com/v1/places:searchText",
+                          json={"textQuery": query, "languageCode": "vi", "regionCode": "VN", "pageSize": 3},
+                          headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": _PLACE_FIELDS, "User-Agent": UA},
+                          timeout=TIMEOUT)
+        r.raise_for_status()
+        res = ("ok", r.json().get("places", []))
+    except Exception as exc:  # noqa: BLE001
+        return "tool_error", [{"error": type(exc).__name__}]
+    _places[query] = res
+    return res

@@ -221,3 +221,15 @@ def test_header_line_with_digits_is_not_a_phone():
     _merge_sender(art, "13PRO MAX 128/256/512 GÓP Bao Nợ Xấu")
     _merge_sender(art, "0902 673 608")
     assert art.phones == ["0902 673 608"]
+
+
+def test_addresses_from_pins_and_street_lines_not_from_buyer_or_prices():
+    from intake.main import extract_addresses
+    assert extract_addresses("📍 171 Đăng Văn Bi\n(Phường Thủ Đức, TP Hồ Chí Minh mới)\n⌚ Cập nhật") == [
+        "171 Đăng Văn Bi, Phường Thủ Đức, TP Hồ Chí Minh mới"]
+    assert extract_addresses("Bio GOP 0đ - Bao Nợ Xấu 171 Đặng Văn Bi, Trường Thọ, Thủ Đức, Tphcm Giới tính Nam") == [
+        "171 Đặng Văn Bi, Trường Thọ, Thủ Đức, Tphcm"]
+    assert extract_addresses("📍 Thành phố Thủ Đức, Tp Hồ Chí Minh 🔗 Chia sẻ") == ["Thành phố Thủ Đức, Tp Hồ Chí Minh"]
+    assert extract_addresses("Địa chỉ: 45/2B Nguyễn Trãi, P.3, Q.5, TP.HCM") == ["45/2B Nguyễn Trãi, P.3, Q.5, TP.HCM"]
+    for none in ("Bán 2 máy, HCM", "Giá 9tr8, ship toàn quốc, HCM", "13PRO MAX 128/256/512 GÓP", "[right] em ở 12 Lê Lợi, Q1, HCM"):
+        assert extract_addresses(none) == []

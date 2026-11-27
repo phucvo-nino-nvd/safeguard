@@ -23,6 +23,7 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from math import prod
 from pathlib import Path
@@ -300,8 +301,9 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
     for a, res in per_evidence:
         for f in (res.findings if res else []):
             qs = _quotes(f) or [None]
+            notes = (f.evidence or {}).get("phrase_notes") or {}
             where.setdefault(f.id, []).extend(
-                Location(evidence_id=a["artifact_id"], file=a.get("filename"), quote=q) for q in qs)
+                Location(evidence_id=a["artifact_id"], file=a.get("filename"), quote=q, note=notes.get(q)) for q in qs)
     for f in findings:  # transaction rules cite their facts' source + quote
         for c in (f.evidence or {}).get("facts", []):
             where.setdefault(f.id, []).append(
@@ -313,13 +315,14 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
             for f in shown]
 
 
-_RANK = {"hit": 3, "no_match": 2, "tool_error": 1, "not_checked": 0}
+_RANK = {"hit": 3, "no_match": 2, "miss": 2, "tool_error": 1, "not_checked": 0}
 _AGE = {"WEB_DOMAIN_YOUNG": "hit", "WEB_DOMAIN_AGE": "no_match",
         "WEB_RDAP_NODATA": "tool_error", "WEB_RDAP_NODATE": "tool_error"}
 
 
 def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[Check]:
     out: dict[tuple[str, str], Check] = {}
+    areas: dict[str, str] = {}
 
     def put(c: Check) -> None:
         k = (c.target.lower(), c.check)
@@ -356,14 +359,26 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             elif f.id in ("URL_EXPANDED", "URL_EXPAND_FAILED"):
                 put(Check(target=ev["link"], kind="link", check="expand", status=ev.get("status", "no_match"),
                           detail=ev.get("landing") or ev.get("error")))
+            elif f.id == "INTEL_ADDRESS":
+                put(Check(target=ev["target"], kind="address", check=ev["check"], status=ev["status"],
+                          detail=ev.get("detail"), reviews=ev.get("reviews") or [], url=ev.get("url")))
+                if ev.get("area"):
+                    areas.setdefault(ev.get("code") or _area_key(ev["area"]), ev["area"])
             elif f.id == "WEB_FETCH_FAILED" and ev.get("probe") == "RDAP":
                 put(Check(target=ev["target"], kind="domain", check="domain_age", status="tool_error",
                           detail=ev.get("error")))
+    if sum(c.check == "geocode" and c.status == "no_match" for c in out.values()) >= 2:
+        put(Check(target="Các địa chỉ trên", kind="address", check="same_area",
+                  status="hit" if len(areas) > 1 else "no_match", detail=" / ".join(areas.values())))
     return list(out.values())
 
 
 def _norm(s: str) -> str:
     return " ".join(fold_vi(s or "")[0].lower().split())
+
+
+def _area_key(area: str) -> str:
+    return re.sub(r"^(thanh pho|tinh|tp\.?)\s+", "", _norm(area))
 
 
 def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngine) -> list[Finding]:

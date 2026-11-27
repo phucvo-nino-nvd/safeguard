@@ -33,28 +33,50 @@ const ONLINE: Record<string, string> = { safe_browsing: 'Google Safe Browsing', 
 const STATUS = { hit: 'báo nguy hiểm', no_match: 'không có', not_checked: 'chưa tra', tool_error: 'lỗi' };
 
 export const checkText = (c: Check) => {
-	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[c.status]}${c.detail ? ` (${c.detail})` : ''}`;
+	if (c.check === 'geocode')
+		return {
+			no_match: `có trên bản đồ OpenStreetMap${c.detail ? `: ${c.detail}` : ''} (không chứng minh người bán ở đó)`,
+			miss: 'không tìm thấy trên OpenStreetMap (nhiều số nhà chưa có trên đó, chưa phải dấu hiệu xấu)',
+			hit: '',
+			not_checked: 'chưa tra bản đồ (bật 🌐 Mạng)',
+			tool_error: `lỗi khi tra bản đồ${c.detail ? ` (${c.detail})` : ''}`,
+		}[c.status];
+	if (c.check === 'place_reviews')
+		return [
+			{
+				hit: `${c.detail}. Có đánh giá thấp hoặc bình luận than phiền`,
+				no_match: `${c.detail}. Không thấy bình luận than phiền (không chứng minh người bán là cửa hàng này)`,
+				miss: 'không thấy cửa hàng nào ở địa chỉ này trên Google Maps',
+				not_checked: 'chưa tra Google Maps (thiếu GOOGLE_PLACE_API_KEY hoặc tắt 🌐 Mạng)',
+				tool_error: `lỗi khi tra Google Maps${c.detail ? ` (${c.detail})` : ''}`,
+			}[c.status],
+			...(c.reviews ?? []),
+		].join('\n');
+	if (c.check === 'same_area')
+		return c.status === 'hit' ? `các địa chỉ nằm ở tỉnh/thành khác nhau: ${c.detail}` : `các địa chỉ cùng ở ${c.detail}`;
+	const st = c.status as Exclude<Check['status'], 'miss'>;
+	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[st]}${c.detail ? ` (${c.detail})` : ''}`;
 	if (c.check === 'reverse_image')
 		return {
 			hit: `đã có trên mạng (${c.detail})`,
 			no_match: 'Google không tìm thấy ảnh trùng',
 			not_checked: `chưa tìm ngược ảnh${c.detail ? ` (${c.detail})` : ''}`,
 			tool_error: `lỗi khi tìm ngược ảnh${c.detail ? ` (${c.detail})` : ''}`,
-		}[c.status];
+		}[st];
 	if (c.check === 'expand')
 		return {
 			hit: `dẫn tới ${c.detail}`,
 			no_match: `dẫn tới ${c.detail} (chỉ hỏi dịch vụ rút gọn, không mở trang)`,
 			not_checked: 'chưa mở link rút gọn (bật 🌐 Mạng)',
 			tool_error: `không mở được link rút gọn${c.detail ? ` (${c.detail})` : ''}`,
-		}[c.status];
+		}[st];
 	if (c.check === 'web_search')
 		return {
 			hit: `tìm web: ${c.detail} (lời kể chưa xác minh)`,
 			no_match: 'tìm web: không thấy trang nào nhắc tới kèm "lừa đảo"',
 			not_checked: 'chưa tìm web (bật 🌐 Mạng)',
 			tool_error: 'tìm web lỗi hoặc không có kết quả',
-		}[c.status];
+		}[st];
 	if (c.check === 'blacklist')
 		return {
 			hit: 'có trong danh sách lừa đảo',
@@ -62,13 +84,13 @@ export const checkText = (c: Check) => {
 			not_checked:
 				c.kind === 'domain' ? 'chưa tra danh sách lừa đảo' : `chưa có danh sách ${c.kind === 'phone' ? 'SĐT' : 'email'} lừa đảo để tra`,
 			tool_error: 'lỗi khi tra danh sách lừa đảo',
-		}[c.status];
+		}[st];
 	return {
 		hit: `tên miền mới đăng ký${c.detail ? ` ngày ${c.detail}` : ''}`,
 		no_match: `tên miền có từ ${c.detail}`,
 		not_checked: 'chưa tra tuổi tên miền (bật 🌐 Mạng)',
 		tool_error: 'không lấy được ngày đăng ký tên miền',
-	}[c.status];
+	}[st];
 };
 
 export const FACTS: [string, string][] = [
@@ -87,6 +109,9 @@ const CHECK_NAME: Record<Check['check'], string> = {
 	expand: 'Link rút gọn',
 	reverse_image: 'Tìm ngược ảnh',
 	web_search: 'Tìm web',
+	geocode: 'Bản đồ',
+	same_area: 'Cùng khu vực',
+	place_reviews: 'Google Maps',
 };
 
 export const checkChip = (c: Check) => {
@@ -95,6 +120,12 @@ export const checkChip = (c: Check) => {
 			? 'chưa tra'
 			: c.status === 'tool_error'
 				? 'lỗi'
+				: c.check === 'geocode'
+					? c.status === 'miss' ? 'không thấy' : c.detail || 'có trên bản đồ'
+					: c.check === 'place_reviews'
+						? c.status === 'hit' ? 'có than phiền' : c.status === 'miss' ? 'không thấy' : c.detail?.split(': ').pop() || 'có cửa hàng'
+					: c.check === 'same_area'
+						? c.status === 'hit' ? 'khác tỉnh/thành' : 'cùng tỉnh/thành'
 				: c.check === 'domain_age'
 					? `${c.status === 'hit' ? 'mới đăng ký' : 'từ'} ${c.detail ?? ''}`.trim()
 					: c.check === 'expand'

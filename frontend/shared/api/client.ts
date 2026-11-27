@@ -5,7 +5,7 @@ const BASE = '/api';
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export type Verdict = 'high_risk' | 'suspicious' | 'verification_required' | 'low_risk';
 
-type Location = { evidence_id: string; file: string | null; quote: string | null };
+type Location = { evidence_id: string; file: string | null; quote: string | null; note?: string | null };
 type Reason = {
 	finding_id: string;
 	severity: Severity;
@@ -14,7 +14,7 @@ type Reason = {
 	advice: string | null;
 	where: Location[];
 };
-export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error'; detail?: string | null };
+export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss'; detail?: string | null; reviews?: string[]; url?: string | null };
 type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null };
 export type Assessment = {
 	verdict: Verdict;

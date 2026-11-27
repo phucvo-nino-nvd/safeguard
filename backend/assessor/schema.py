@@ -70,6 +70,7 @@ class Location(Model):
     evidence_id: str
     file: Optional[str] = None
     quote: Optional[str] = Field(None, description="Words in that evidence; None = the evidence as a whole")
+    note: Optional[str] = None
 
 
 class Reason(Model):
@@ -92,10 +93,12 @@ class EvidenceSummary(Model):
 
 class Check(Model):
     target: str
-    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link' | 'image'")
-    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search'")
-    status: str = Field(..., description="'hit' | 'no_match' | 'not_checked' | 'tool_error'")
+    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'")
+    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'")
+    status: str = Field(..., description="'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' (geocode: not on the map)")
     detail: Optional[str] = None
+    reviews: list[str] = Field(default_factory=list, description="place_reviews: Google Maps reviews, 'N★ when: text'")
+    url: Optional[str] = None
 
 
 class CaseAssessment(Model):

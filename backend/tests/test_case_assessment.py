@@ -241,3 +241,67 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
     monkeypatch.setattr(requests, "head", lambda url, **k: asked.append(url) or R())
     assert live_intel.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
     assert asked == ["https://bit.ly/x"]
+
+
+
+def _addr(place, check, status, detail=None, **extra):
+    from detectors.schema import Finding
+    return Finding(id="INTEL_ADDRESS", analyzer="threat_intel", category="intel", severity="info", title="",
+                   description="", evidence={"target": place, "check": check, "status": status, "detail": detail, **extra})
+
+
+def test_address_checks_are_gathered_and_a_different_province_is_flagged():
+    from assessor.schema import AnalysisResult
+    def res(*fs):
+        return AnalysisResult.model_construct(findings=list(fs), iocs=[], analyzer_status={})
+    hcm = res(_addr("171 Đặng Văn Bi, Thủ Đức", "geocode", "no_match", "Trường Thọ, TP HCM", area="Thành phố Hồ Chí Minh", code="VN-SG"),
+              _addr("171 Đặng Văn Bi, Thủ Đức", "place_reviews", "miss"))
+    hcm2 = res(_addr("Thủ Đức, Tp Hồ Chí Minh", "geocode", "no_match", "Thủ Đức", area="Hồ Chí Minh", code="VN-SG"))
+    hn = res(_addr("Hoàn Kiếm, Hà Nội", "geocode", "no_match", "Hoàn Kiếm", area="Hà Nội", code="VN-HN"))
+    def checks(*results):
+        return {(c.target, c.check): c for c in am._checks([({"artifact_id": str(i)}, r) for i, r in enumerate(results)])}
+    same = checks(hcm, hcm2)
+    assert same[("171 Đặng Văn Bi, Thủ Đức", "place_reviews")].status == "miss"
+    assert (same[("Các địa chỉ trên", "same_area")].status, same[("Các địa chỉ trên", "same_area")].detail) == ("no_match", "Thành phố Hồ Chí Minh")
+    assert checks(hcm, hn)[("Các địa chỉ trên", "same_area")].status == "hit"
+    assert ("Các địa chỉ trên", "same_area") not in checks(hcm)
+
+
+def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
+    from detectors import live_intel
+    from detectors.analyzers.threat_intel import ThreatIntelAnalyzer
+    from intake.main import ingest_text
+    from intake.schema import SourceType
+    monkeypatch.setattr(live_intel, "geocode", lambda p: ("no_match", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
+    shop = {"id": "p1", "displayName": {"text": "Táo Xanh"}, "formattedAddress": "171 Đ. Đặng Văn Bi, Thủ Đức, Hồ Chí Minh",
+            "types": ["cell_phone_store", "establishment"], "rating": 4.1, "userRatingCount": 12, "googleMapsUri": "https://maps.google.com/?cid=1",
+            "reviews": [{"rating": 1, "relativePublishTimeDescription": "2 tuần trước", "text": {"text": "Cọc rồi không giao máy, lừa đảo"}},
+                        {"rating": 5, "text": {"text": "Máy đẹp"}}]}
+    other = dict(shop, id="p2", formattedAddress="53 Đặng Văn Bi, Thủ Đức")
+    monkeypatch.setattr(live_intel, "place_search", lambda q: ("ok", [other, shop] if q.startswith("171") else [other]))
+    cfg = Config()
+    cfg.assistant.allow_network = True
+    art = ingest_text("Shop: 171 Đường Đặng Văn Bi, Thủ Đức, Tphcm\n📍 99 Lê Lợi, Q1, HCM\n[right] em ở 5 Lê Duẩn, Q1, HCM", SourceType.CHAT)
+    assert art.addresses == ["99 Lê Lợi, Q1, HCM", "171 Đường Đặng Văn Bi, Thủ Đức, Tphcm"]
+    got = {(f.evidence["target"], f.evidence["check"]): f.evidence for f in ThreatIntelAnalyzer()._address_reports(art, cfg)}
+    hit = got[("171 Đường Đặng Văn Bi, Thủ Đức, Tphcm", "place_reviews")]
+    assert hit["status"] == "hit" and hit["detail"] == "Táo Xanh: 4.1★ (12 đánh giá), 1 bình luận than phiền"
+    assert hit["reviews"][0] == "1★ 2 tuần trước: Cọc rồi không giao máy, lừa đảo" and hit["url"]
+    assert got[("99 Lê Lợi, Q1, HCM", "place_reviews")]["status"] == "miss"
+    cfg.assistant.allow_network = False
+    assert {f.evidence["status"] for f in ThreatIntelAnalyzer()._address_reports(art, cfg)} == {"not_checked"}
+
+
+def test_geocode_retries_without_the_house_number(monkeypatch):
+    from detectors import live_intel
+    asked = []
+
+    def fake(q):
+        asked.append(q)
+        return None if q[0].isdigit() else {"address": {"suburb": "Trường Thọ", "state": "Thành phố Hồ Chí Minh", "ISO3166-2-lvl4": "VN-SG"}}
+
+    monkeypatch.setattr(live_intel, "_nominatim", fake)
+    live_intel._geo.clear()
+    assert live_intel.geocode("171 Đặng Văn Bi (Phường Thủ Đức, TP Hồ Chí Minh mới)") == (
+        "no_match", "Trường Thọ, Thành phố Hồ Chí Minh", "Thành phố Hồ Chí Minh", "VN-SG")
+    assert asked == ["171 Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh", "Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh"]

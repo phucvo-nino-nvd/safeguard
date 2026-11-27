@@ -66,6 +66,7 @@
 .tipRight { left: auto; right: -4px; }
 .hot:hover .tip, .hot:focus-visible .tip { display: flex; }
 .advice { color: var(--muted); }
+.note { color: var(--fg); font-weight: 500; }
 
 .chat { display: flex; flex-direction: column; gap: 8px; padding: 14px 12px; border-radius: 20px; background: #f3f1ee; color: #1c1c1f; font-size: 13px; line-height: 1.4; }
 .b { max-width: 80%; padding: 6px 10px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }

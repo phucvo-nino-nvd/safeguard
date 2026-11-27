@@ -571,7 +571,7 @@ def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypat
         case = api.get(f"/assess/{sid}").json()
         assert any(f["id"] == "IMAGE_FOUND_ONLINE" and f["severity"] == "medium" for f in case["findings"])
         assert {"target": "sp.png", "kind": "image", "check": "reverse_image", "status": "hit",
-                "detail": "7 trang, 2 ảnh trùng hoàn toàn"} in case["checks"]
+                "detail": "7 trang, 2 ảnh trùng hoàn toàn", "reviews": [], "url": None} in case["checks"]
         assert "reverse_image" not in case["not_checked"]
     finally:
         a.db_path, a.settings_path = orig

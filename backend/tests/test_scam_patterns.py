@@ -198,6 +198,8 @@ def test_community_warning_is_a_medium_unverified_report_and_bank_notices_do_not
 def test_installment_promise_with_upfront_money_is_high_and_zero_down_alone_is_low():
     f = _run_text("IPhone 13 PRO MAX Quốc Tế - Hồ sơ tốt đưa trước 0đ - Hồ sơ xấu đưa trước 4tr3 bao duyệt 100%")["SCAM_LOAN_UPFRONT"]
     assert f.severity == Severity.HIGH and any("4tr3" in p for p in f.evidence["matched_phrases"])
+    notes = f.evidence["phrase_notes"]
+    assert {notes[p] for p in f.evidence["matched_phrases"]} == {"Lời hứa bao duyệt dù hồ sơ xấu", "Đòi đưa tiền trước để được duyệt"}
     assert _run_text("13PRO MAX 128/256/512 GÓP Bao Nợ Xấu")["SCAM_LOAN_UPFRONT"].severity == Severity.LOW
     for benign in ("Bán iPhone 13 giá 9tr, cọc trước 500k giữ máy.", "Trả góp qua thẻ tín dụng, duyệt trong 15 phút.",
                    "Hồ sơ tốt đưa trước 0đ, góp qua Home Credit"):

@@ -636,7 +636,9 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                     "Người bán hứa duyệt trả góp kể cả khi có nợ xấu. Bên cho vay thật luôn thẩm định hồ sơ: "
                     "đọc kỹ hợp đồng và không trả bất kỳ khoản nào trước khi có máy."
                 ),
-                evidence={"matched_phrases": upfront + promise},
+                evidence={"matched_phrases": upfront + promise,
+                          "phrase_notes": {**{p: "Lời hứa bao duyệt dù hồ sơ xấu" for p in promise},
+                                           **{p: "Đòi đưa tiền trước để được duyệt" for p in upfront}}},
                 confidence=0.85 if upfront else 0.5,
                 recommendation="Không đưa tiền trước để 'bao duyệt'. Chỉ trả khi đã cầm máy và hợp đồng trả góp có tên công ty tài chính thật.",
                 tags=["scam", "advance-fee", "installment"],

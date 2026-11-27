@@ -39,6 +39,7 @@ from core import settings_store
 from core.config import Config
 from core.domains import registered_domain
 from core.logging import get_logger
+from core.textutils import fold_vi
 from detectors.live_intel import reverse_image
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
@@ -60,6 +61,19 @@ _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!
 _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
 _EMAIL_RE = re.compile(r"(?<![/\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE_START = re.compile(r"\+|0|84|1[89]00")
+_PROVINCES = (
+    "hcm|ho chi minh|sai gon|ha noi|da nang|hai phong|can tho|an giang|ba ria vung tau|vung tau|bac giang|bac kan|"
+    "bac lieu|bac ninh|ben tre|binh dinh|binh duong|binh phuoc|binh thuan|ca mau|cao bang|dak ?lak|dak ?nong|"
+    "dien bien|dong nai|dong thap|gia lai|ha giang|ha nam|ha tinh|hai duong|hau giang|hoa binh|hung yen|khanh hoa|"
+    "kien giang|kon tum|lai chau|lam dong|lang son|lao cai|long an|nam dinh|nghe an|ninh binh|ninh thuan|phu tho|"
+    "phu yen|quang binh|quang nam|quang ngai|quang ninh|quang tri|soc trang|son la|tay ninh|thai binh|thai nguyen|"
+    "thanh hoa|thua thien hue|hue|tien giang|tra vinh|tuyen quang|vinh long|vinh phuc|yen bai")
+_ADDRESS_RE = re.compile(
+    r"(?<![\w/])\d+[a-z]?(?:/\d+[a-z]?)*[ \t]+[a-z][\w.]*(?:[ \t]+[\w.]+){1,5}?"
+    r"(?:[ \t]*[,-][ \t]*[^,\n-]{1,30}?){0,4}?[ \t]*[,-][ \t]*"
+    rf"(?:(?:tp|thanh pho|tinh)\.?[ \t]*)?(?:{_PROVINCES})\b")
+_PIN_RE = re.compile(r"📍[ \t]*([^\n]+)(?:\n[ \t]*\(([^\n)]*)\))?")
+_MAX_ADDRESSES = 3
 
 # OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
@@ -108,6 +122,22 @@ def extract_entities(text: str) -> dict:
             "emails": list(dict.fromkeys(emails))}
 
 
+def extract_addresses(text: str) -> list[str]:
+    """Street addresses and 📍 locations, skipping the buyer's own [right] lines."""
+    text = "\n".join(ln for ln in (text or "")[:MAX_INGEST_CHARS].splitlines() if not ln.lstrip().startswith("[right]"))
+    found: list[str] = []
+    for m in _PIN_RE.finditer(text):
+        head = re.split(r"[\u2000-\U0010ffff]", m.group(1), maxsplit=1)[0]
+        found.append(", ".join(x.strip(" ,") for x in (head, m.group(2) or "") if x.strip(" ,")))
+    folded, nfc = fold_vi(text)
+    found += [nfc[m.start():m.end()] for m in _ADDRESS_RE.finditer(folded.lower())]
+    out: dict[str, str] = {}
+    for a in found:
+        a = " ".join(a.split())
+        out.setdefault(fold_vi(a)[0].lower(), a)
+    return [a for a in out.values() if a][:_MAX_ADDRESSES]
+
+
 def _url_item(url: str, source: str) -> UrlItem:
     href = url if "://" in url else f"http://{url}"
     return UrlItem(href=href, source=source, host=href.split("://", 1)[-1].split("/", 1)[0].lower(),
@@ -137,6 +167,7 @@ def _artifact_from_text(
         body_text=text or None,
         urls=[_url_item(u, "ocr") for u in ent["urls"]],
         phones=ent["phones"],
+        addresses=extract_addresses(text),
         handles=ent["handles"],
         emails=ent["emails"],
         image_sha256=image_sha256,
@@ -226,6 +257,7 @@ def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:
         artifact.urls = [u for u in artifact.urls if u.source != "ocr"] + [_url_item(u, "ocr") for u in ent["urls"]]
         artifact.phones = ent["phones"]
         artifact.emails = ent["emails"]
+        artifact.addresses = extract_addresses(artifact.body_text)
         _merge_sender(artifact, artifact.sender_hint)
     return artifact
 

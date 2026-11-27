@@ -18,7 +18,7 @@ from core.config import Config
 from core.domains import domain_of_email, email_domains, registered_domain
 from detectors.schema import Category, Finding, Severity
 from intake.schema import EmailArtifact
-from core.textutils import defang
+from core.textutils import defang, fold_vi
 from detectors import live_intel
 from investigator.websearch import web_search
 from common.threat_feeds import ThreatIntelStore
@@ -33,6 +33,16 @@ _LIVE = {
 
 _WEB_MAX = 4
 _SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
+
+
+_COMPLAINT = re.compile(r"lua|scam|canh bao|boc phot|to cao|khong giao|khong nhan|hang gia|hang dom|mat coc|chan so|"
+                        r"block|bom hang|khong tra|treo dau de")
+_STREET = re.compile(r"\d+[\w/-]*\s+[^,()]+")
+_STREET_WORDS = {"duong", "pho", "so", "d", "hem", "ngo", "kiet"}
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"\w+", fold_vi(text)[0].lower()))
 
 
 def _mentions(text: str, key: str, kind: str) -> bool:
@@ -90,6 +100,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             store.close()
         out.extend(self._image_web(artifact))
         out.extend(self._web_reports(artifact, config))
+        out.extend(self._address_reports(artifact, config))
 
         if not out:
             out.append(self.finding(
@@ -130,6 +141,49 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             return list(pool.map(run, targets[:_WEB_MAX]))
+
+    def _address_reports(self, artifact, config) -> list[Finding]:
+        if not artifact.addresses:
+            return []
+        if not config.assistant.allow_network:
+            return [self._address(p, "geocode", "not_checked", "tắt mạng") for p in artifact.addresses]
+        out: list[Finding] = []
+        for p in artifact.addresses:
+            status, detail, area, code = live_intel.geocode(p)
+            out.append(self._address(p, "geocode", status, detail, area=area, code=code))
+            if _STREET.search(p):
+                out.append(self._shop(p))
+        return out
+
+    def _shop(self, place: str) -> Finding:
+        status, found = live_intel.place_search(place)
+        if status != "ok":
+            return self._address(place, "place_reviews", status, found[0].get("error") if found else None)
+        want = _words(_STREET.search(place).group(0)) - _STREET_WORDS
+        shop = next((x for x in found if {"establishment", "point_of_interest"} & set(x.get("types", []))
+                     and want <= _words(x.get("formattedAddress", ""))), None)
+        if shop is None:
+            return self._address(place, "place_reviews", "miss", "không thấy cửa hàng nào ở địa chỉ này trên Google Maps")
+        reviews = [f"{r.get('rating', '?')}★ {r.get('relativePublishTimeDescription', '')}: "
+                   f"{(r.get('originalText') or r.get('text') or {}).get('text', '').strip()}"
+                   for r in shop.get("reviews", [])]
+        bad = [r for r in reviews if _COMPLAINT.search(fold_vi(r)[0].lower())]
+        rating, count = shop.get("rating"), shop.get("userRatingCount") or 0
+        name = (shop.get("displayName") or {}).get("text", "?")
+        stars = f"{rating}★ ({count} đánh giá)" if rating is not None else "chưa có đánh giá"
+        return self._address(place, "place_reviews",
+                             "hit" if bad or (rating is not None and rating < 3 and count >= 3) else "no_match",
+                             f"{name}: {stars}" + (f", {len(bad)} bình luận than phiền" if bad else ""),
+                             reviews=reviews, url=shop.get("googleMapsUri"))
+
+    def _address(self, place: str, check: str, status: str, detail, **extra) -> Finding:
+        return self.finding(
+            id="INTEL_ADDRESS", severity=Severity.INFO,
+            title=f"Địa chỉ: {place}",
+            description="Tra địa chỉ trên bản đồ và Google Maps: chỉ để đối chiếu, không tính điểm.",
+            evidence={"target": place, "check": check, "status": status, "detail": detail, **extra},
+            confidence=1.0, tags=["intel", "online", "address"],
+        )
 
     def _web_report(self, kind: str, value: str, status: str, detail: str, results: list[dict]) -> Finding:
         return self.finding(
