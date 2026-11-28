@@ -269,7 +269,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     hit = get_artifact(att["artifact_id"])
     if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
         hit = (None, AnalysisResult.model_validate_json(saved))
-    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
+    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
     if hit is not None and not (live_skipped and config.assistant.allow_network):
         return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
