@@ -239,8 +239,8 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 							<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
 						</div>
 						<div className={s.legend}>
-							<span data-g="fact">Dữ kiện lấy từ bằng chứng</span>
-							<span data-g="look">Quét và tra cứu thấy</span>
+							<span data-g="fact">Thông tin giao dịch</span>
+							<span data-g="look">Dấu hiệu và kết quả tra cứu</span>
 							<span data-g="skip">Chưa kiểm tra được</span>
 						</div>
 						{rows}
