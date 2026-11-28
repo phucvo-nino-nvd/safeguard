@@ -39,6 +39,49 @@ def make_client(config: Config):
     return MockLlmClient(config) if config.assistant.backend == "mock" else LlmClient(config)
 
 
+def _format_client_error(exc: Exception, *, backend: str, model: str, base_url: str, timeout: float) -> str:
+    """Return a concise, actionable diagnostic message for LLM transport failures."""
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        resp = exc.response
+        status = resp.status_code
+        detail = ""
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and "error" in body:
+                err = body["error"]
+                if isinstance(err, dict):
+                    detail = str(err.get("message") or "").strip()
+                elif isinstance(err, str):
+                    detail = err.strip()
+                elif err is not None:
+                    detail = str(err).strip()
+        except Exception:  # noqa: BLE001 — non-JSON HTTP error body
+            detail = ""
+        if not detail:
+            detail = (getattr(resp, "text", "") or "").strip()[:240]
+        if backend == "ollama" and status == 404 and ("not found" in detail.lower() or "model" in detail.lower()):
+            return (
+                f"Ollama HTTP 404 (HTTPError): Không tìm thấy model '{model}'. "
+                f"Hãy chạy 'ollama pull {model}' hoặc chọn model đang có (ví dụ qwen3.5:4b) trong Cài đặt."
+            )
+        base = f"HTTP {status} ({type(exc).__name__}, {backend}/{model})"
+        return f"{base}: {detail}" if detail else base
+    if isinstance(exc, requests.ConnectionError):
+        if backend == "ollama":
+            return (
+                f"Không kết nối được Ollama tại {base_url or 'http://localhost:11434'} (ConnectionError). "
+                "Hãy bật Ollama ('ollama serve') hoặc kiểm tra Base URL trong Cài đặt."
+            )
+        return f"Không kết nối được API LLM tại {base_url or backend} (ConnectionError)."
+    if isinstance(exc, requests.Timeout):
+        return (
+            f"LLM ({backend}/{model}) quá thời gian chờ {timeout:g}s (Timeout). "
+            "Nếu dùng model local lớn, hãy thử lại sau khi model đã nạp xong."
+        )
+    msg = str(exc).strip()
+    return f"{type(exc).__name__}: {msg[:180]}" if msg else type(exc).__name__
+
+
 # --------------------------------------------------------------------------- #
 class LlmClient:
     def __init__(self, config: Config):
@@ -64,8 +107,15 @@ class LlmClient:
             else:
                 res = self._ollama_chat(messages, images, tools, json_schema)
         except Exception as exc:  # noqa: BLE001 — never raise into the assistant
-            log.debug("chat failed: %s", exc)
-            return ChatResult(error=type(exc).__name__)
+            err = _format_client_error(
+                exc,
+                backend=self.ac.backend,
+                model=self._model_for(images),
+                base_url=self.ac.base_url,
+                timeout=self.ac.timeout,
+            )
+            log.warning("chat failed: %s", err)
+            return ChatResult(error=err)
         return ChatResult(content=m.unmask(res.content), tool_calls=m.unmask_any(res.tool_calls), error=res.error)
 
     # -- streaming -----------------------------------------------------------
@@ -83,18 +133,28 @@ class LlmClient:
                 inner = self._ollama_stream(messages, images)
             yield from _unmask_stream(inner, m)
         except Exception as exc:  # noqa: BLE001
-            log.debug("stream failed: %s", exc)
-            yield ("error", type(exc).__name__)
+            err = _format_client_error(
+                exc,
+                backend=self.ac.backend,
+                model=self._model_for(images),
+                base_url=self.ac.base_url,
+                timeout=self.ac.timeout,
+            )
+            log.warning("stream failed: %s", err)
+            yield ("error", err)
 
     # -- Ollama --------------------------------------------------------------
     def _ollama_payload(self, messages, images, tools, stream: bool, json_schema=None) -> dict:
         msgs = _attach_images(list(messages), images)
+        model = self._model_for(images)
         payload: dict[str, Any] = {
-            "model": self._model_for(images),
+            "model": model,
             "messages": msgs,
             "stream": stream,
             "options": {"temperature": self.ac.temperature, "num_ctx": self.ac.num_ctx},
         }
+        if model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
+            payload["think"] = False
         if tools:
             # Ollama needs the OpenAI-style envelope; a bare {name,description,parameters} makes it
             # bind an EMPTY tool name, which then gets dropped and the tool never runs.

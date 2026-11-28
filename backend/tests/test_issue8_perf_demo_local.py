@@ -303,6 +303,11 @@ def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
     cfg.assistant.backend = "ollama"
     assert im._ollama_vision_ocr(raw, cfg) == "STK 190000008888"
     assert posted[0][0].endswith("/api/chat")
+    assert "think" not in posted[0][1]
+
+    cfg.assistant.vision_model = "qwen3.5:4b"
+    assert im._ollama_vision_ocr(raw, cfg) == "STK 190000008888"
+    assert posted[-1][1]["think"] is False
 
 
 # --------------------------------------------------------------------------- #
@@ -424,3 +429,107 @@ def test_copilot_fallback_uses_seller_evidence_when_product_is_none():
         evidence_texts=["[left] Bán ThinkPad T14 Gen 2 zin"],
     )
     assert kit_upgrade.category_label == "Laptop / ThinkPad"
+
+
+# --------------------------------------------------------------------------- #
+# 5. Ollama Diagnostics, Thinking-Model Toggle & Model Discovery
+# --------------------------------------------------------------------------- #
+def test_format_client_error_diagnostics():
+    import requests
+    from investigator.client import _format_client_error
+
+    resp_404 = SimpleNamespace(
+        status_code=404,
+        text='{"error":"model \'llama3.1\' not found"}',
+        json=lambda: {"error": "model 'llama3.1' not found"},
+    )
+    err_404 = _format_client_error(
+        requests.HTTPError("404 Client Error", response=resp_404),
+        backend="ollama",
+        model="llama3.1",
+        base_url="http://localhost:11434",
+        timeout=60.0,
+    )
+    assert "404" in err_404
+    assert "HTTPError" in err_404
+    assert "ollama pull llama3.1" in err_404
+
+    err_conn = _format_client_error(
+        requests.ConnectionError("refused"),
+        backend="ollama",
+        model="qwen3.5:4b",
+        base_url="http://localhost:11434",
+        timeout=60.0,
+    )
+    assert "ConnectionError" in err_conn
+    assert "ollama serve" in err_conn
+    assert "http://localhost:11434" in err_conn
+
+    err_timeout = _format_client_error(
+        requests.Timeout("timed out"),
+        backend="ollama",
+        model="qwen3.5:4b",
+        base_url="http://localhost:11434",
+        timeout=45.0,
+    )
+    assert "Timeout" in err_timeout
+    assert "45s" in err_timeout
+    assert "ollama/qwen3.5:4b" in err_timeout
+
+
+def test_ollama_payload_disables_thinking_for_thinking_models():
+    from investigator.client import LlmClient
+
+    cfg = Config()
+    cfg.assistant.backend = "ollama"
+    cfg.assistant.model = "qwen3.5:4b"
+    payload_qwen3 = LlmClient(cfg)._ollama_payload([{"role": "user", "content": "hi"}], None, None, stream=False)
+    assert payload_qwen3["think"] is False
+
+    cfg.assistant.model = "llama3.1"
+    payload_llama = LlmClient(cfg)._ollama_payload([{"role": "user", "content": "hi"}], None, None, stream=False)
+    assert "think" not in payload_llama
+
+
+def test_settings_ollama_models_endpoint(monkeypatch):
+    import requests
+    import investigator.main as inv_main
+
+    cfg = Config()
+    cfg.assistant.backend = "ollama"
+    cfg.assistant.base_url = "http://localhost:11434"
+    monkeypatch.setattr(inv_main.settings_store, "effective", lambda: cfg)
+
+    monkeypatch.setattr(
+        requests,
+        "get",
+        lambda url, timeout=2.0: SimpleNamespace(
+            status_code=200,
+            json=lambda: {
+                "models": [
+                    {"name": "nomic-embed-text:latest"},
+                    {"name": "qwen3.5:4b"},
+                ]
+            },
+        ),
+    )
+    client = TestClient(app)
+    r_ok = client.get("/settings/ollama-models")
+    assert r_ok.status_code == 200
+    body_ok = r_ok.json()
+    assert body_ok["reachable"] is True
+    assert body_ok["models"] == ["nomic-embed-text:latest", "qwen3.5:4b"]
+    assert body_ok["recommended_model"] == "qwen3.5:4b"
+    assert body_ok["recommended_vision_model"] == "qwen3.5:4b"
+
+    def _raise_conn(*_a, **_kw):
+        raise requests.ConnectionError("offline")
+
+    monkeypatch.setattr(requests, "get", _raise_conn)
+    r_off = client.get("/settings/ollama-models")
+    assert r_off.status_code == 200
+    body_off = r_off.json()
+    assert body_off["reachable"] is False
+    assert body_off["models"] == []
+    assert body_off["recommended_model"] is None
+    assert body_off["recommended_vision_model"] is None

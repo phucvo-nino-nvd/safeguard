@@ -32,7 +32,7 @@ import re
 import statistics
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
@@ -484,21 +484,24 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
         import requests
 
         url = f"{config.assistant.base_url.rstrip('/')}/api/chat"
+        payload: dict[str, Any] = {
+            "model": config.assistant.vision_model,
+            "stream": False,
+            "messages": [{
+                "role": "user",
+                "content": (
+                    "Đọc và trích xuất nguyên văn toàn bộ chữ trong ảnh chụp này, "
+                    "giữ nguyên số điện thoại, số tài khoản, giá tiền và đường link. "
+                    "Chỉ trả về văn bản đọc được."
+                ),
+                "images": [base64.b64encode(raw).decode("ascii")],
+            }],
+        }
+        if config.assistant.vision_model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
+            payload["think"] = False
         resp = requests.post(
             url,
-            json={
-                "model": config.assistant.vision_model,
-                "stream": False,
-                "messages": [{
-                    "role": "user",
-                    "content": (
-                        "Đọc và trích xuất nguyên văn toàn bộ chữ trong ảnh chụp này, "
-                        "giữ nguyên số điện thoại, số tài khoản, giá tiền và đường link. "
-                        "Chỉ trả về văn bản đọc được."
-                    ),
-                    "images": [base64.b64encode(raw).decode("ascii")],
-                }],
-            },
+            json=payload,
             timeout=(3.0, 45.0),
         )
         resp.raise_for_status()

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useToast } from '@/components/toast';
 import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { errorText } from '@/lib/format';
-import { getSettings, getStatus, saveSettings, type AssistantSettings } from '@/shared/api/client';
+import { getOllamaModels, getSettings, getStatus, saveSettings, type AssistantSettings, type OllamaModelsInfo } from '@/shared/api/client';
 import s from './settings.module.css';
 
 const KEYS = {
@@ -34,11 +34,14 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [hasKey, setHasKey] = useState(true);
+	const [ollamaInfo, setOllamaInfo] = useState<OllamaModelsInfo | null>(null);
+	const [presetWarn, setPresetWarn] = useState('');
 
 	useEffect(() => {
 		getSettings().then(setValues, (e) => setError(errorText(e)));
 		getStatus().then((st) => setHasKey(st.datalab_key !== false), () => {});
-	}, []);
+		if (!privacy) getOllamaModels().then(setOllamaInfo, () => {});
+	}, [privacy]);
 
 	if (error || !values)
 		return (
@@ -71,10 +74,13 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 				{input(String(values[key] ?? ''))}
 			</label>
 		);
-	const text = (key: string, type = 'text') => (value: string) => <input type={type} value={value} onChange={(e) => set(key, e.target.value)} />;
+	const text = (key: string, type = 'text', list?: string) => (value: string) => (
+		<input type={type} list={list} value={value} onChange={(e) => set(key, e.target.value)} />
+	);
 
 	const save = async () => {
 		setBusy(true);
+		setPresetWarn('');
 		try {
 			await saveSettings(Object.fromEntries(KEYS[privacy ? 'privacy' : 'model'].filter((k) => k in values).map((k) => [k, values[k]])));
 			reloadStatus();
@@ -86,13 +92,36 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 		}
 	};
 
-	const applyPreset = async (title: string, patch: AssistantSettings) => {
+	const applyPreset = async (preset: (typeof PRESETS)[number]) => {
 		setBusy(true);
+		setPresetWarn('');
 		try {
-			await saveSettings(patch);
-			setValues((prev) => (prev ? { ...prev, ...patch } : prev));
+			let effectivePatch = preset.patch;
+			let successNotice = `Đã chuyển sang ${preset.title}`;
+			let missingOllamaMsg = '';
+
+			if (preset.patch.backend === 'ollama') {
+				const info = await getOllamaModels().catch(() => ollamaInfo);
+				if (info) setOllamaInfo(info);
+				if (info?.reachable && info.models.length > 0) {
+					const resolvedModel = info.recommended_model ?? info.models[0];
+					const resolvedVision = info.recommended_vision_model ?? resolvedModel;
+					effectivePatch = { ...preset.patch, model: resolvedModel, vision_model: resolvedVision };
+					successNotice = `Đã áp dụng: ${preset.title} (model ${resolvedModel}).`;
+				} else {
+					missingOllamaMsg = `Đã lưu Chế độ Local, nhưng chưa tìm thấy model Ollama tại ${info?.base_url ?? 'http://localhost:11434'}. Hãy bật Ollama và cài model (ví dụ: ollama pull qwen3.5:4b).`;
+				}
+			}
+
+			await saveSettings(effectivePatch);
+			setValues((prev) => (prev ? { ...prev, ...effectivePatch } : prev));
 			reloadStatus();
-			toast(`Đã chuyển sang ${title}`, true);
+			if (missingOllamaMsg) {
+				setPresetWarn(missingOllamaMsg);
+				toast(missingOllamaMsg, false);
+			} else {
+				toast(successNotice, true);
+			}
 		} catch (e) {
 			toast(errorText(e));
 		} finally {
@@ -100,8 +129,30 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 		}
 	};
 
+	const ollamaHint = (() => {
+		if (presetWarn) return { text: presetWarn, warn: true };
+		if (!ollamaInfo) return null;
+		if (ollamaInfo.reachable && ollamaInfo.models.length > 0) {
+			return {
+				text: `Ollama local sẵn sàng (${ollamaInfo.models.join(', ')}) — sẽ tự chọn ${ollamaInfo.recommended_model ?? ollamaInfo.models[0]}.`,
+				warn: false,
+			};
+		}
+		if (!ollamaInfo.reachable) {
+			return {
+				text: `Chưa phát hiện Ollama tại ${ollamaInfo.base_url} (nếu dùng Online Cloud thì không cần Ollama).`,
+				warn: true,
+			};
+		}
+		return {
+			text: `Ollama đang chạy tại ${ollamaInfo.base_url} nhưng chưa cài model nào (hãy chạy ollama pull qwen3.5:4b).`,
+			warn: true,
+		};
+	})();
+
 	const isCloudActive = values.backend !== 'ollama' && !!values.allow_network;
 	const isLocalActive = values.backend === 'ollama' && !values.allow_network;
+	const modelList = values.backend === 'ollama' ? 'ollama-models' : undefined;
 
 	return (
 		<>
@@ -128,7 +179,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 											type="button"
 											className={`${s.presetBtn} ${active ? s.presetActive : ''}`}
 											disabled={busy}
-											onClick={() => void applyPreset(preset.title, preset.patch)}
+											onClick={() => void applyPreset(preset)}
 										>
 											<b>{preset.title}</b>
 											<small>{preset.desc}</small>
@@ -136,6 +187,11 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 									);
 								})}
 							</div>
+							{ollamaHint && (
+								<p className={ollamaHint.warn ? s.presetHintWarn : s.presetHint} role={ollamaHint.warn ? 'status' : undefined}>
+									{ollamaHint.text}
+								</p>
+							)}
 						</section>
 					)}
 					{!privacy && (
@@ -151,9 +207,16 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 									))}
 								</select>
 							))}
-							{field('model', 'Mô hình', text('model'))}
-							{field('vision_model', 'Mô hình vision', text('vision_model'))}
+							{field('model', 'Mô hình', text('model', 'text', modelList))}
+							{field('vision_model', 'Mô hình vision', text('vision_model', 'text', modelList))}
 							{field('base_url', 'Địa chỉ máy chủ', text('base_url', 'url'))}
+							{values.backend === 'ollama' && (
+								<datalist id="ollama-models">
+									{(ollamaInfo?.models ?? []).map((m) => (
+										<option key={m} value={m} />
+									))}
+								</datalist>
+							)}
 						</section>
 					)}
 					{privacy && (
