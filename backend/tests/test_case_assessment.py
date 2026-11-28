@@ -191,6 +191,10 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
     got = {f.evidence["target"]: f.evidence for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
     assert got["0707 011 995"]["status"] == "hit" and len(got["0707 011 995"]["results"]) == 1
     assert got["jee.talent@gmail.com"]["status"] == "no_match"
+    fs = {f.evidence["target"]: f for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
+    engine = am.RiskEngine(cfg)
+    assert fs["0707 011 995"].severity == "medium" and 8 < engine._finding_p(fs["0707 011 995"]) * 100 < 10
+    assert engine._finding_p(fs["jee.talent@gmail.com"]) == 0 and engine.score([fs["0707 011 995"]]).score < 30
 
 
 def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
@@ -287,6 +291,8 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
     hit = got[("171 Đường Đặng Văn Bi, Thủ Đức, Tphcm", "place_reviews")]
     assert hit["status"] == "hit" and hit["detail"] == "Táo Xanh: 4.1★ (12 đánh giá), 1 bình luận than phiền"
     assert hit["reviews"][0] == "1★ 2 tuần trước: Cọc rồi không giao máy, lừa đảo" and hit["url"]
+    scored = [f for f in ThreatIntelAnalyzer()._address_reports(art, cfg) if f.severity != "info"]
+    assert [f.evidence["check"] for f in scored] == ["place_reviews"] and am.RiskEngine(cfg).score(scored).score < 10
     assert got[("99 Lê Lợi, Q1, HCM", "place_reviews")]["status"] == "miss"
     cfg.assistant.allow_network = False
     assert {f.evidence["status"] for f in ThreatIntelAnalyzer()._address_reports(art, cfg)} == {"not_checked"}

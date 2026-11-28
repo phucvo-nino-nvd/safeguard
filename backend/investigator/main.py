@@ -38,7 +38,8 @@ SYSTEM_PROMPT = (
     "deal is safe to continue and what to verify before paying.\n"
     "A <case> block gives SafeGuard's assessment of this purchase, computed by code from the "
     "uploaded evidence. It is the authority:\n"
-    "- The user already sees the verdict and score on a card above your answer: do not restate them, and never "
+    "- The user already sees the verdict and a risk score on a card above your answer: do not restate them or "
+    "guess a number, and never "
     "write raw codes such as verification_required, high_risk or no_match. Your answer must agree with the verdict: "
     "never call the deal safe or soften it; 'not enough evidence' is NOT 'probably fine'.\n"
     "- Answer what the user just asked first. If they added evidence or information, say what it shows and "
@@ -269,7 +270,7 @@ class Assistant:
                      key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)[:6]
         case = {
             "verdict": a.verdict if isinstance(a.verdict, str) else a.verdict.value,
-            "score": a.score, "summary": a.summary,
+            "summary": a.summary,
             "findings": [{"id": f.id, "severity": _sev(f), "title": f.title,
                           "quotes": [c["quote"] for c in f.evidence.get("facts", [])]} for f in top],
             "unknown_facts": [_UNKNOWN.get(m, m) for m in a.missing], "not_checked": a.not_checked,

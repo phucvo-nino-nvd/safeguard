@@ -32,6 +32,7 @@ _LIVE = {
 
 
 _WEB_MAX = 4
+_REPORT_CONFIDENCE = 0.4
 _SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
 
 
@@ -177,22 +178,31 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                              reviews=reviews, url=shop.get("googleMapsUri"))
 
     def _address(self, place: str, check: str, status: str, detail, **extra) -> Finding:
+        scored = check == "place_reviews" and status == "hit"
         return self.finding(
-            id="INTEL_ADDRESS", severity=Severity.INFO,
-            title=f"Địa chỉ: {place}",
-            description="Tra địa chỉ trên bản đồ và Google Maps: chỉ để đối chiếu, không tính điểm.",
-            evidence={"target": place, "check": check, "status": status, "detail": detail, **extra},
-            confidence=1.0, tags=["intel", "online", "address"],
+            id="INTEL_ADDRESS", severity=Severity.MEDIUM if scored else Severity.INFO,
+            title="Cửa hàng ở địa chỉ người bán bị than phiền trên Google Maps" if scored else f"Địa chỉ: {place}",
+            description=(f"{detail}. Bình luận trên Google Maps là lời kể chưa xác minh, và chưa chắc người bán "
+                         "chính là cửa hàng này." if scored else
+                         "Tra địa chỉ trên bản đồ và Google Maps: chỉ để đối chiếu, không tính điểm."),
+            evidence={"target": place, "check": check, "status": status, "detail": detail,
+                      "matched_phrases": [place] if scored else [], **extra},
+            confidence=_REPORT_CONFIDENCE if scored else 1.0, tags=["intel", "online", "address"],
+            recommendation="Đọc các bình luận trên Google Maps và hỏi người bán về chúng trước khi trả tiền." if scored else None,
         )
 
     def _web_report(self, kind: str, value: str, status: str, detail: str, results: list[dict]) -> Finding:
+        scored = status == "hit"
         return self.finding(
-            id="INTEL_WEB_SEARCH", severity=Severity.INFO,
-            title=f"Tìm web: {value}",
-            description="Kết quả tìm '<giá trị> lừa đảo' trên web: lời kể chưa xác minh, không tính điểm.",
+            id="INTEL_WEB_SEARCH", severity=Severity.MEDIUM if scored else Severity.INFO,
+            title=f"Có trang web nhắc {value} kèm 'lừa đảo'" if scored else f"Tìm web: {value}",
+            description=(f"{detail}. Đây là lời kể chưa xác minh: có thể trùng số hoặc bị tố oan, nên chỉ cộng ít điểm."
+                         if scored else "Kết quả tìm '<giá trị> lừa đảo' trên web: lời kể chưa xác minh, không tính điểm."),
             evidence={"target": value, "kind": kind, "status": status, "detail": detail,
+                      "matched_phrases": [value] if scored else [],
                       "results": [{"title": r["title"], "url": defang(r["url"])} for r in results[:3]]},
-            confidence=1.0, tags=["intel", "online", "web-search"],
+            confidence=_REPORT_CONFIDENCE if scored else 1.0, tags=["intel", "online", "web-search"],
+            recommendation="Mở các trang đó đọc kỹ nội dung tố cáo trước khi giao dịch." if scored else None,
         )
 
     # ------------------------------------------------------------------ #
