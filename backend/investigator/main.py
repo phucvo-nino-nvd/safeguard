@@ -62,9 +62,9 @@ SYSTEM_PROMPT = (
     "- 'checks' lists every phone/email/domain in the evidence and what each lookup found: hit, no_match "
     "(not in a known list, which is NEVER proof of safety), not_checked, tool_error. Report them "
     "with those exact meanings.\n"
-    "  Address checks (kind 'address'): 'geocode' no_match = the address was found on OpenStreetMap, miss = not found "
+    "  Address checks (kind 'address'): 'geocode' ok = the address was found on OpenStreetMap, miss = not found "
     "(OSM lacks many house numbers, so a miss alone is weak); 'same_area' hit = the seller's addresses fall in different "
-    "provinces, worth asking about; no_match = they agree. Being on the map never proves the seller is there. "
+    "provinces, worth asking about; ok = they agree. Being on the map never proves the seller is there. "
     "'place_reviews' = the Google Maps shop at that address: name, stars and its latest reviews in `reviews`. Read them: "
     "complaints (lừa, không giao, hàng giả, mất cọc…) are red flags, quote them; also say whether the shop name matches "
     "the seller. miss = no shop listed there (weak alone). Good reviews never prove the person in the chat runs that shop.\n"
@@ -105,7 +105,8 @@ _UNKNOWN = {
     "payment_method": "cách thanh toán", "seller_identity": "người bán là ai",
 }
 _LAYOUT_REMINDER = ("Reminder: the 'Điểm đáng ngờ' table holds only red flags the evidence shows. An unknown fact "
-                    "is never a table row, it goes under 'Cần thêm bằng chứng'. Earlier answers that did otherwise "
+                    "is never a table row, it goes under 'Cần thêm bằng chứng'. Neither is a check that found nothing or failed "
+                    "(no_match, ok, miss, not_checked, tool_error): only a check with status hit can be a row. Earlier answers that did otherwise "
                     "were wrong: do not copy their structure.")
 
 

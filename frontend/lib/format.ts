@@ -34,27 +34,27 @@ const STATUS = { hit: 'báo nguy hiểm', no_match: 'không có', not_checked: '
 
 export const checkText = (c: Check) => {
 	if (c.check === 'geocode')
-		return {
-			no_match: `có trên bản đồ OpenStreetMap${c.detail ? `: ${c.detail}` : ''} (không chứng minh người bán ở đó)`,
+		return ({
+			ok: `có trên bản đồ OpenStreetMap${c.detail ? `: ${c.detail}` : ''} (không chứng minh người bán ở đó)`,
 			miss: 'không tìm thấy trên OpenStreetMap (nhiều số nhà chưa có trên đó, chưa phải dấu hiệu xấu)',
 			hit: '',
 			not_checked: 'chưa tra bản đồ (bật 🌐 Mạng)',
 			tool_error: `lỗi khi tra bản đồ${c.detail ? ` (${c.detail})` : ''}`,
-		}[c.status];
+		} as Record<string, string>)[c.status];
 	if (c.check === 'place_reviews')
 		return [
-			{
+			({
 				hit: `${c.detail}. Có đánh giá thấp hoặc bình luận than phiền`,
 				no_match: `${c.detail}. Không thấy bình luận than phiền (không chứng minh người bán là cửa hàng này)`,
 				miss: 'không thấy cửa hàng nào ở địa chỉ này trên Google Maps',
 				not_checked: 'chưa tra Google Maps (thiếu GOOGLE_PLACE_API_KEY hoặc tắt 🌐 Mạng)',
 				tool_error: `lỗi khi tra Google Maps${c.detail ? ` (${c.detail})` : ''}`,
-			}[c.status],
+			} as Record<string, string>)[c.status],
 			...(c.reviews ?? []),
 		].join('\n');
 	if (c.check === 'same_area')
 		return c.status === 'hit' ? `các địa chỉ nằm ở tỉnh/thành khác nhau: ${c.detail}` : `các địa chỉ cùng ở ${c.detail}`;
-	const st = c.status as Exclude<Check['status'], 'miss'>;
+	const st = c.status as Exclude<Check['status'], 'miss' | 'ok'>;
 	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[st]}${c.detail ? ` (${c.detail})` : ''}`;
 	if (c.check === 'reverse_image')
 		return {

@@ -188,7 +188,7 @@ def _nominatim(query: str) -> Optional[dict]:
 
 
 def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
-    """(status, detail, province, province code). status: no_match = found on the map, miss = not found, tool_error."""
+    """(status, detail, province, province code). status: ok = found on the map, miss = not found, tool_error."""
     key = " ".join(_NOISE.sub(" ", place).split())
     if key in _geo:
         return _geo[key]
@@ -205,7 +205,7 @@ def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str
         a = row.get("address") or {}
         area = a.get("state") or a.get("city")
         local = a.get("suburb") or a.get("quarter") or a.get("city_district") or a.get("town") or a.get("county")
-        res = ("no_match", ", ".join(x for x in (local, area) if x) or None, area, a.get("ISO3166-2-lvl4"))
+        res = ("ok", ", ".join(x for x in (local, area) if x) or None, area, a.get("ISO3166-2-lvl4"))
     _geo[key] = res
     return res
 

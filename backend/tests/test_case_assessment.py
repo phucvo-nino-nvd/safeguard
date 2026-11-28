@@ -254,15 +254,15 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
     from assessor.schema import AnalysisResult
     def res(*fs):
         return AnalysisResult.model_construct(findings=list(fs), iocs=[], analyzer_status={})
-    hcm = res(_addr("171 Đặng Văn Bi, Thủ Đức", "geocode", "no_match", "Trường Thọ, TP HCM", area="Thành phố Hồ Chí Minh", code="VN-SG"),
+    hcm = res(_addr("171 Đặng Văn Bi, Thủ Đức", "geocode", "ok", "Trường Thọ, TP HCM", area="Thành phố Hồ Chí Minh", code="VN-SG"),
               _addr("171 Đặng Văn Bi, Thủ Đức", "place_reviews", "miss"))
-    hcm2 = res(_addr("Thủ Đức, Tp Hồ Chí Minh", "geocode", "no_match", "Thủ Đức", area="Hồ Chí Minh", code="VN-SG"))
-    hn = res(_addr("Hoàn Kiếm, Hà Nội", "geocode", "no_match", "Hoàn Kiếm", area="Hà Nội", code="VN-HN"))
+    hcm2 = res(_addr("Thủ Đức, Tp Hồ Chí Minh", "geocode", "ok", "Thủ Đức", area="Hồ Chí Minh", code="VN-SG"))
+    hn = res(_addr("Hoàn Kiếm, Hà Nội", "geocode", "ok", "Hoàn Kiếm", area="Hà Nội", code="VN-HN"))
     def checks(*results):
         return {(c.target, c.check): c for c in am._checks([({"artifact_id": str(i)}, r) for i, r in enumerate(results)])}
     same = checks(hcm, hcm2)
     assert same[("171 Đặng Văn Bi, Thủ Đức", "place_reviews")].status == "miss"
-    assert (same[("Các địa chỉ trên", "same_area")].status, same[("Các địa chỉ trên", "same_area")].detail) == ("no_match", "Thành phố Hồ Chí Minh")
+    assert (same[("Các địa chỉ trên", "same_area")].status, same[("Các địa chỉ trên", "same_area")].detail) == ("ok", "Thành phố Hồ Chí Minh")
     assert checks(hcm, hn)[("Các địa chỉ trên", "same_area")].status == "hit"
     assert ("Các địa chỉ trên", "same_area") not in checks(hcm)
 
@@ -272,7 +272,7 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
     from detectors.analyzers.threat_intel import ThreatIntelAnalyzer
     from intake.main import ingest_text
     from intake.schema import SourceType
-    monkeypatch.setattr(live_intel, "geocode", lambda p: ("no_match", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
+    monkeypatch.setattr(live_intel, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
     shop = {"id": "p1", "displayName": {"text": "Táo Xanh"}, "formattedAddress": "171 Đ. Đặng Văn Bi, Thủ Đức, Hồ Chí Minh",
             "types": ["cell_phone_store", "establishment"], "rating": 4.1, "userRatingCount": 12, "googleMapsUri": "https://maps.google.com/?cid=1",
             "reviews": [{"rating": 1, "relativePublishTimeDescription": "2 tuần trước", "text": {"text": "Cọc rồi không giao máy, lừa đảo"}},
@@ -303,5 +303,5 @@ def test_geocode_retries_without_the_house_number(monkeypatch):
     monkeypatch.setattr(live_intel, "_nominatim", fake)
     live_intel._geo.clear()
     assert live_intel.geocode("171 Đặng Văn Bi (Phường Thủ Đức, TP Hồ Chí Minh mới)") == (
-        "no_match", "Trường Thọ, Thành phố Hồ Chí Minh", "Thành phố Hồ Chí Minh", "VN-SG")
+        "ok", "Trường Thọ, Thành phố Hồ Chí Minh", "Thành phố Hồ Chí Minh", "VN-SG")
     assert asked == ["171 Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh", "Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh"]

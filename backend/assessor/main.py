@@ -315,7 +315,7 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
             for f in shown]
 
 
-_RANK = {"hit": 3, "no_match": 2, "miss": 2, "tool_error": 1, "not_checked": 0}
+_RANK = {"hit": 3, "no_match": 2, "ok": 2, "miss": 2, "tool_error": 1, "not_checked": 0}
 _AGE = {"WEB_DOMAIN_YOUNG": "hit", "WEB_DOMAIN_AGE": "no_match",
         "WEB_RDAP_NODATA": "tool_error", "WEB_RDAP_NODATE": "tool_error"}
 
@@ -367,9 +367,9 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             elif f.id == "WEB_FETCH_FAILED" and ev.get("probe") == "RDAP":
                 put(Check(target=ev["target"], kind="domain", check="domain_age", status="tool_error",
                           detail=ev.get("error")))
-    if sum(c.check == "geocode" and c.status == "no_match" for c in out.values()) >= 2:
+    if sum(c.check == "geocode" and c.status == "ok" for c in out.values()) >= 2:
         put(Check(target="Các địa chỉ trên", kind="address", check="same_area",
-                  status="hit" if len(areas) > 1 else "no_match", detail=" / ".join(areas.values())))
+                  status="hit" if len(areas) > 1 else "ok", detail=" / ".join(areas.values())))
     return list(out.values())
 
 
