@@ -1,4 +1,4 @@
-export type Inline = { t: 'text' | 'b' | 'i' | 'code'; v: string };
+export type Inline = { t: 'text' | 'b' | 'i' | 'code' | 'br'; v: string };
 export type Item = { text: Inline[]; sub: Inline[][] };
 export type Block =
 	| { t: 'p'; lines: Inline[][] }
@@ -8,7 +8,7 @@ export type Block =
 	| { t: 'table'; head: Inline[][]; rows: Inline[][][] }
 	| { t: 'hr' };
 
-const INLINE = /\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*(\S(?:.*?\S)?)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
+const INLINE = /\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*(\S(?:.*?\S)?)\*|\[([^\]]+)\]\(([^)\s]+)\)|(<br\s*\/?>)/gi;
 const FENCE = /^\s*```/;
 const H = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
@@ -25,6 +25,7 @@ export function inline(s: string): Inline[] {
 		if (m[1] ?? m[2]) out.push({ t: 'b', v: m[1] ?? m[2] });
 		else if (m[3]) out.push({ t: 'code', v: m[3] });
 		else if (m[4]) out.push({ t: 'i', v: m[4] });
+		else if (m[7]) out.push({ t: 'br', v: '' });
 		else out.push({ t: 'text', v: `${m[5]} (${m[6]})` });
 		last = m.index + m[0].length;
 	}

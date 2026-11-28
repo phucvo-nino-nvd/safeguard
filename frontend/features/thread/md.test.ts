@@ -9,3 +9,9 @@ test('bold, lists and paragraphs from an assistant reply', () => {
 	assert.deepEqual(b[2].t === 'ul' && b[2].items[1].text, [{ t: 'text', v: 'giá ' }, { t: 'text', v: 'link (https://x.y)' }]);
 	assert.equal(b[3].t === 'ol' && b[3].items.length, 2);
 });
+
+test('<br> inside a table cell is a line break, not literal text', () => {
+	const [t] = parse('| a | b |\n|---|---|\n| x <br> y<br/>z | **k** |');
+	assert.ok(t.t === 'table');
+	assert.deepEqual(t.rows[0][0], [{ t: 'text', v: 'x ' }, { t: 'br', v: '' }, { t: 'text', v: ' y' }, { t: 'br', v: '' }, { t: 'text', v: 'z' }]);
+});

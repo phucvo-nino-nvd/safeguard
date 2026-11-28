@@ -4,7 +4,7 @@ import s from './thread.module.css';
 
 const span = (xs: Inline[]) =>
 	xs.map((x, i) =>
-		x.t === 'b' ? <strong key={i}>{x.v}</strong> : x.t === 'i' ? <em key={i}>{x.v}</em> : x.t === 'code' ? <code key={i}>{x.v}</code> : <Fragment key={i}>{x.v}</Fragment>,
+		x.t === 'br' ? <br key={i} /> : x.t === 'b' ? <strong key={i}>{x.v}</strong> : x.t === 'i' ? <em key={i}>{x.v}</em> : x.t === 'code' ? <code key={i}>{x.v}</code> : <Fragment key={i}>{x.v}</Fragment>,
 	);
 
 export function Markdown({ text }: { text: string }) {
