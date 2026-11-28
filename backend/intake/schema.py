@@ -198,6 +198,7 @@ class EmailArtifact(Model):
     image_sha256: Optional[str] = Field(None, description="SHA-256 of the source screenshot, if any")
     product_photo: bool = False
     image_web: Optional[dict] = None
+    product_vision: Optional[dict] = None
     ocr_engine: Optional[str] = Field(None, description="OCR engine used, e.g. 'datalab'")
     ocr_confidence: Optional[float] = Field(None, description="Median OCR confidence 0..1")
     ocr_theme: Optional[str] = Field(None, description="Detected screenshot theme: 'light'|'dark'")

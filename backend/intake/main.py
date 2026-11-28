@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -41,6 +42,7 @@ from core.domains import registered_domain
 from core.logging import get_logger
 from core.textutils import fold_vi
 from detectors.live_intel import reverse_image
+from detectors.vision_inspect import inspect_product_image
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
@@ -566,9 +568,23 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 kind = "image"
                 if product:
                     artifact.product_photo = True
-                    status, detail, pages = (reverse_image(raw, artifact.image_sha256 or "")
-                                             if cfg.assistant.allow_network else ("not_checked", "tắt mạng", []))
-                    artifact.image_web = {"status": status, "detail": detail, "pages": pages}
+                    sha = artifact.image_sha256 or ""
+                    if cfg.assistant.allow_network:
+                        with ThreadPoolExecutor(max_workers=2) as pool:
+                            f_web = pool.submit(reverse_image, raw, sha)
+                            f_vis = pool.submit(inspect_product_image, raw, sha, cfg)
+                            try:
+                                status, detail, pages = f_web.result()
+                                artifact.image_web = {"status": status, "detail": detail, "pages": pages}
+                            except Exception as exc:  # noqa: BLE001
+                                artifact.image_web = {"status": "tool_error", "detail": type(exc).__name__, "pages": []}
+                            try:
+                                artifact.product_vision = f_vis.result()
+                            except Exception as exc:  # noqa: BLE001
+                                artifact.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
+                    else:
+                        artifact.image_web = {"status": "not_checked", "detail": "tắt mạng", "pages": []}
+                        artifact.product_vision = {"status": "not_checked", "detail": "tắt mạng"}
                 MEDIA_DIR.mkdir(parents=True, exist_ok=True)
                 ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
                 ref.write_bytes(raw)

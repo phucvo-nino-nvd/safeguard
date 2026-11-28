@@ -113,3 +113,121 @@ test('checkText formats blacklist not_checked differently for phone vs email', (
 	const emailCheck = { target: 'a@b.com', kind: 'email' as const, check: 'blacklist' as const, status: 'not_checked' as const };
 	assert.equal(checkText(emailCheck), 'chưa có danh sách email lừa đảo để tra');
 });
+
+test('checkChip and checkText format market_price checks in hit, ok, and miss states', () => {
+	const hitCheck = {
+		target: 'iPhone 15 Pro Max 256GB',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'hit' as const,
+		detail: 'giá rao 12.000.000đ thấp hơn 50% so với mặt bằng 24.000.000đ',
+	};
+	assert.deepEqual(checkChip(hitCheck), { name: 'Giá thị trường', state: 'giá rao 12.000.000đ thấp hơn 50% so với mặt bằng 24.000.000đ' });
+	assert.equal(checkText(hitCheck), 'Giá thị trường: giá rao 12.000.000đ thấp hơn 50% so với mặt bằng 24.000.000đ');
+
+	const hitNoDetail = {
+		target: 'iPhone 15 Pro Max 256GB',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'hit' as const,
+	};
+	assert.deepEqual(checkChip(hitNoDetail), { name: 'Giá thị trường', state: 'rẻ bất thường' });
+	assert.equal(checkText(hitNoDetail), 'Giá thị trường: rẻ bất thường so với mặt bằng chung');
+
+	const okCheck = {
+		target: 'iPhone 15 Pro Max 256GB',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'ok' as const,
+		detail: 'trong khoảng 23-26 triệu',
+	};
+	assert.deepEqual(checkChip(okCheck), { name: 'Giá thị trường', state: 'trong khoảng 23-26 triệu' });
+	assert.equal(checkText(okCheck), 'Giá thị trường: trong khoảng 23-26 triệu');
+
+	const okNoDetail = {
+		target: 'iPhone 15 Pro Max 256GB',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'ok' as const,
+	};
+	assert.deepEqual(checkChip(okNoDetail), { name: 'Giá thị trường', state: 'hợp lý' });
+	assert.equal(checkText(okNoDetail), 'Giá thị trường: trong vùng giá tham chiếu');
+
+	const missCheck = {
+		target: 'Sản phẩm lạ',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'miss' as const,
+		detail: 'không tìm thấy mẫu tương đương',
+	};
+	assert.deepEqual(checkChip(missCheck), { name: 'Giá thị trường', state: 'chưa đủ dữ liệu' });
+	assert.equal(checkText(missCheck), 'không tìm thấy mẫu tương đương');
+
+	const missNoDetail = {
+		target: 'Sản phẩm lạ',
+		kind: 'product' as const,
+		check: 'market_price' as const,
+		status: 'miss' as const,
+	};
+	assert.deepEqual(checkChip(missNoDetail), { name: 'Giá thị trường', state: 'chưa đủ dữ liệu' });
+	assert.equal(checkText(missNoDetail), 'chưa đủ dữ liệu giá tham chiếu');
+});
+
+test('checkChip and checkText format product_vision checks in hit, ok, and not_checked states', () => {
+	const hitCheck = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'hit' as const,
+		detail: 'ảnh có watermark sàn thương mại',
+	};
+	assert.deepEqual(checkChip(hitCheck), { name: 'Soi ảnh AI Vision', state: 'ảnh có watermark sàn thương mại' });
+	assert.equal(checkText(hitCheck), 'Cảnh báo ảnh sản phẩm: ảnh có watermark sàn thương mại');
+
+	const hitNoDetail = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'hit' as const,
+	};
+	assert.deepEqual(checkChip(hitNoDetail), { name: 'Soi ảnh AI Vision', state: 'có dấu hiệu bất thường' });
+	assert.equal(checkText(hitNoDetail), 'Cảnh báo ảnh sản phẩm: có dấu hiệu ảnh mạng hoặc không khớp lời rao');
+
+	const okCheck = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'ok' as const,
+		detail: 'ảnh chụp thực tế khớp mô tả',
+	};
+	assert.deepEqual(checkChip(okCheck), { name: 'Soi ảnh AI Vision', state: 'ảnh chụp thực tế khớp mô tả' });
+	assert.equal(checkText(okCheck), 'Nhận xét AI Vision: ảnh chụp thực tế khớp mô tả');
+
+	const okNoDetail = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'ok' as const,
+	};
+	assert.deepEqual(checkChip(okNoDetail), { name: 'Soi ảnh AI Vision', state: 'đã soi ảnh' });
+	assert.equal(checkText(okNoDetail), 'Nhận xét AI Vision: đã kiểm tra ngoại trang ảnh sản phẩm');
+
+	const notCheckedCheck = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'not_checked' as const,
+		detail: 'đã tắt mạng',
+	};
+	assert.deepEqual(checkChip(notCheckedCheck), { name: 'Soi ảnh AI Vision', state: 'chưa tra' });
+	assert.equal(checkText(notCheckedCheck), 'đã tắt mạng');
+
+	const notCheckedNoDetail = {
+		target: 'sp.jpg',
+		kind: 'image' as const,
+		check: 'product_vision' as const,
+		status: 'not_checked' as const,
+	};
+	assert.deepEqual(checkChip(notCheckedNoDetail), { name: 'Soi ảnh AI Vision', state: 'chưa tra' });
+	assert.equal(checkText(notCheckedNoDetail), 'chưa soi ảnh bằng AI Vision (thiếu OPENROUTER_API_KEY hoặc tắt 🌐 Mạng)');
+});

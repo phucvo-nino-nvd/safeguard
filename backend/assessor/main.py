@@ -43,6 +43,7 @@ from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
 from core.textutils import defang, fold_vi, match_phrases
 from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
+from detectors.market_price import check_market_price
 from extractor.schema import Fact, TransactionFacts
 from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
@@ -359,6 +360,27 @@ _AGE = {"WEB_DOMAIN_YOUNG": "hit", "WEB_DOMAIN_AGE": "no_match",
         "WEB_RDAP_NODATA": "tool_error", "WEB_RDAP_NODATE": "tool_error"}
 
 
+def _vision_detail(ev: dict) -> Optional[str]:
+    """Summarize AI Vision condition, visible defects, missing angles, and authenticity flags."""
+    if ev.get("status") != "ok":
+        return None
+    parts: list[str] = []
+    if ev.get("condition_summary"):
+        parts.append(str(ev["condition_summary"]))
+    elif ev.get("item_detected"):
+        parts.append(str(ev["item_detected"]))
+    defects = [str(x) for x in (ev.get("visible_defects") or []) if x]
+    if defects:
+        parts.append(f"Nhược điểm: {', '.join(defects)}")
+    missing = [str(x) for x in (ev.get("missing_angles") or []) if x]
+    if missing:
+        parts.append(f"Cần xin thêm góc: {', '.join(missing)}")
+    flags = [str(x) for x in (ev.get("authenticity_flags") or []) if x]
+    if flags:
+        parts.append(f"Cảnh báo ảnh: {', '.join(flags)}")
+    return " · ".join(parts) or None
+
+
 def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[Check]:
     out: dict[tuple[str, str], Check] = {}
     areas: dict[str, str] = {}
@@ -394,6 +416,19 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             elif f.id == "INTEL_REVERSE_IMAGE":
                 put(Check(target=att.get("filename") or att["artifact_id"], kind="image", check="reverse_image",
                           status=ev["status"], detail=ev.get("detail")))
+            elif f.id == "INTEL_PRODUCT_VISION":
+                status = (
+                    "hit"
+                    if (ev.get("status") == "ok" and ev.get("authenticity_flags"))
+                    else ev.get("status", "not_checked")
+                )
+                put(Check(
+                    target=att.get("filename") or att["artifact_id"],
+                    kind="image",
+                    check="product_vision",
+                    status=status,
+                    detail=_vision_detail(ev) or ev.get("detail"),
+                ))
             elif f.id == "INTEL_LIVE":
                 for src, (status, detail) in ev["checks"].items():
                     put(Check(target=ev["domain"], kind="domain", check=src, status=status, detail=detail))
@@ -495,6 +530,26 @@ def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> lis
             item = dict(q)
             item["_source"] = a["artifact_id"]
             item["_quote"] = format_vietqr_line(q)
+            out.append(item)
+    return out
+
+
+def _case_product_visions(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
+    """Collect stored AI Vision product inspection reports (status=='ok') with provenance."""
+    out: list[dict] = []
+    for a in atts:
+        raw = store.get_artifact_json(session_id, a["artifact_id"])
+        if not raw:
+            continue
+        try:
+            art = EmailArtifact.model_validate_json(raw)
+        except Exception:  # noqa: BLE001
+            continue
+        vis = getattr(art, "product_vision", None)
+        if isinstance(vis, dict) and vis.get("status") == "ok":
+            item = dict(vis)
+            item["_source"] = a["artifact_id"]
+            item["_file"] = a.get("filename")
             out.append(item)
     return out
 
@@ -794,17 +849,48 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
     vietqrs = _case_vietqrs(store, session_id, atts)
+    product_visions = _case_product_visions(store, session_id, atts)
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     per_checks = _checks(per_evidence)
     tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
-        tagged += [(f, None) for f in detect_transaction(facts, vietqrs=vietqrs, checks=per_checks)]
+        tagged += [
+            (f, None)
+            for f in detect_transaction(
+                facts,
+                vietqrs=vietqrs,
+                checks=per_checks,
+                product_visions=product_visions,
+            )
+        ]
     bank_findings, bank_checks = _bank_account_reputation(facts, vietqrs, config)
     tagged += [(f, None) for f in bank_findings]
+    price_findings, price_checks = check_market_price(facts, config)
+    tagged += [(f, None) for f in price_findings]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
-    checks = per_checks + _vietqr_checks(vietqrs, findings) + bank_checks + _channel_checks(facts, findings)
+    if any(f.id == "IMAGE_VISUAL_MISMATCH" for f in findings):
+        mismatch_sources = {
+            loc.get("source")
+            for f in findings
+            if f.id == "IMAGE_VISUAL_MISMATCH"
+            for loc in (f.evidence or {}).get("facts", [])
+            if loc.get("source")
+        }
+        vision_checks = [c for c in per_checks if c.check == "product_vision"]
+        matched = [
+            c for c in vision_checks if any(eid in mismatch_sources for eid in c.evidence_ids)
+        ]
+        for c in (matched or vision_checks):
+            c.status = "hit"
+    checks = (
+        per_checks
+        + _vietqr_checks(vietqrs, findings)
+        + bank_checks
+        + price_checks
+        + _channel_checks(facts, findings)
+    )
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
     stale = facts is not None and set(facts.based_on) != evidence_ids
@@ -835,7 +921,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                                   score=res.score if res else None, tools=_tools(res),
                                   facts=_facts_from(facts, a["artifact_id"])) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
-        missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
+        missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match", "ok", "miss")}],
         checks=checks, transfer_gate=transfer_gate,
     )
 

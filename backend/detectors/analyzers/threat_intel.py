@@ -110,6 +110,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         finally:
             store.close()
         out.extend(self._image_web(artifact))
+        out.extend(self._image_vision(artifact))
         out.extend(self._web_reports(artifact, config))
         out.extend(self._address_reports(artifact, config))
 
@@ -322,6 +323,38 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 confidence=0.8,
                 recommendation="Yêu cầu người bán quay video hoặc chụp hàng kèm giấy ghi tên bạn và ngày hôm nay.",
                 tags=["intel", "online", "image", "stolen-photo"],
+            ))
+        return out
+
+    def _image_vision(self, artifact) -> list[Finding]:
+        """Emit INFO vision inspection finding and score only explicit authenticity flags."""
+        vis = getattr(artifact, "product_vision", None)
+        if not vis:
+            return []
+        out = [self.finding(
+            id="INTEL_PRODUCT_VISION",
+            severity=Severity.INFO,
+            title="Kiểm tra ảnh sản phẩm bằng AI Vision",
+            description="Phân tích ngoại trang, góc chụp còn thiếu và dấu hiệu ảnh mạng/chụp lại màn hình.",
+            evidence=dict(vis),
+            confidence=1.0,
+            tags=["intel", "online", "image", "vision"],
+        )]
+        flags = [str(x) for x in (vis.get("authenticity_flags") or []) if x]
+        if vis.get("status") == "ok" and flags:
+            out.append(self.finding(
+                id="IMAGE_STOCK_SUSPECT",
+                severity=Severity.MEDIUM,
+                title="Ảnh sản phẩm có dấu hiệu ảnh mạng / chụp lại màn hình",
+                description=f"AI Vision phát hiện dấu hiệu ảnh không tự chụp: {', '.join(flags)}.",
+                evidence={
+                    "authenticity_flags": flags,
+                    "item_detected": vis.get("item_detected", ""),
+                    "model": vis.get("model"),
+                },
+                confidence=0.65,
+                recommendation="Yêu cầu người bán chụp ảnh thật cầm tay hoặc quay video kèm giấy ghi tên bạn và ngày hôm nay.",
+                tags=["intel", "online", "image", "vision"],
             ))
         return out
 
