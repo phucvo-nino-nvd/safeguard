@@ -311,3 +311,16 @@ def test_geocode_retries_without_the_house_number(monkeypatch):
     assert live_intel.geocode("171 Đặng Văn Bi (Phường Thủ Đức, TP Hồ Chí Minh mới)") == (
         "ok", "Trường Thọ, Thành phố Hồ Chí Minh", "Thành phố Hồ Chí Minh", "VN-SG")
     assert asked == ["171 Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh", "Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh"]
+
+
+def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monkeypatch):
+    import store.main as sm
+    cfg, st, sid = _case(tmp_path, texts=("Cọc trước 2tr nhé",))
+    cfg.assistant.allow_network = False
+    calls = []
+    real = am.analyze_artifact
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: calls.append(1) or real(art, c))
+    first = am.assess_case(st, sid, cfg)
+    sm._cache.clear()
+    again = am.assess_case(st, sid, cfg)
+    assert len(calls) == 1 and again.score == first.score

@@ -61,7 +61,7 @@ class SessionStore:
     def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(SESSIONS_DDL)
         have = {r[1] for r in conn.execute("PRAGMA table_info(attachments)")}
-        for col in ("text", "artifact"):  # DBs created before these columns existed
+        for col in ("text", "artifact", "result"):  # DBs created before these columns existed
             if col not in have:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
         if "titled" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
@@ -168,13 +168,14 @@ class SessionStore:
     # -- attachments ---------------------------------------------------------
     def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
                        sha256: Optional[str] = None, bytes_ref: Optional[str] = None,
-                       text: Optional[str] = None, artifact_json: Optional[str] = None) -> dict:
+                       text: Optional[str] = None, artifact_json: Optional[str] = None,
+                       result_json: Optional[str] = None) -> dict:
         aid = uuid.uuid4().hex[:16]
         conn = self.connect()
         conn.execute(
-            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json))
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact,result) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json, result_json))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
@@ -194,6 +195,17 @@ class SessionStore:
             "SELECT artifact FROM attachments WHERE session_id=? AND artifact_id=? AND artifact IS NOT NULL "
             "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id)).fetchone()
         return r[0] if r else None
+
+    def get_result_json(self, sid: str, artifact_id: str) -> Optional[str]:
+        r = self.connect().execute(
+            "SELECT result FROM attachments WHERE session_id=? AND artifact_id=? AND result IS NOT NULL "
+            "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id)).fetchone()
+        return r[0] if r else None
+
+    def set_result_json(self, sid: str, artifact_id: str, result_json: str) -> None:
+        conn = self.connect()
+        conn.execute("UPDATE attachments SET result=? WHERE session_id=? AND artifact_id=?", (result_json, sid, artifact_id))
+        conn.commit()
 
     # -- extracted facts (versions) -----------------------------------------
     def add_facts(self, sid: str, based_on: list[str], facts_json: str, model: Optional[str]) -> dict:

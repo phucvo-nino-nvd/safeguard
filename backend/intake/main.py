@@ -516,7 +516,8 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
         store.add_attachment(
             session_id, artifact.artifact_id, name, kind, sha256=artifact.image_sha256, bytes_ref=bytes_ref,
             text=evidence_text(artifact),
-            artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}))
+            artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
+            result_json=result.model_dump_json())
         verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
         return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind, "verdict": verdict,
                              "score": result.score})
