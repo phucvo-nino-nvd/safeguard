@@ -104,7 +104,7 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
         combined = result.p_ai * result.confidence
         if result.label == "ai" and combined >= 0.45:
             severity = Severity.MEDIUM
-        elif result.p_ai >= _LABEL_HUMAN and result.label != "human" and combined >= 0.15:
+        elif result.label == "ai" and combined >= 0.15:
             severity = Severity.LOW
         else:
             severity = Severity.INFO
@@ -121,9 +121,9 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
             note += " LLM-judge enabled but no backend reachable — skipped."
 
         title = {
-            "ai": "Email body likely written by an LLM",
-            "uncertain": "Email body authorship uncertain",
-            "human": "Email body reads as human-written",
+            "ai": "Nội dung có vẻ do AI viết",
+            "uncertain": "Chưa rõ nội dung do người hay AI viết",
+            "human": "Nội dung có vẻ do người viết",
         }[result.label]
 
         signals_clause = (

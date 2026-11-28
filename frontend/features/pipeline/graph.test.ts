@@ -78,3 +78,8 @@ test('while scoring, results stay hidden; a failed assess marks the checks as to
 	assert.equal(failed.detect.st, 'err');
 	assert.equal(failed.score.st, 'err');
 });
+
+test('a link input is titled by its site, not the whole URL', () => {
+	const n = byId(buildGraph({ inputs: [{ key: 'u', kind: 'url', name: 'https://www.agoda.com/vi-vn/x/hotel.html?countryId=38&adults=2', phase: 'done' }], extract: { phase: 'wait' }, scoring: 'wait' }));
+	assert.equal(n['in-url'].title, 'agoda.com');
+});

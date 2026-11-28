@@ -66,6 +66,14 @@ function readResult(group: Input[], a?: Assessment): Partial<FlowNode> {
 	return hits.length ? found(hits) : NONE;
 }
 
+const hostOf = (url: string) => {
+	try {
+		return new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).hostname.replace(/^www\./, '');
+	} catch {
+		return url;
+	}
+};
+
 const phaseOf = (group: Input[]): Phase =>
 	group.every((x) => x.phase === 'done') ? 'done' : group.every((x) => x.phase === 'wait') ? 'wait' : 'run';
 
@@ -78,8 +86,9 @@ export function buildGraph({ inputs, extract, scoring, a, failed }: Run): FlowNo
 		const group = inputs.filter((x) => x.kind === kind);
 		const id = `in-${kind}`;
 		const meta = INPUT[kind];
-		const title = group.length === 1 ? group[0].name : `${group.length} ${meta.many}`;
-		const sub = group.length === 1 ? meta.sub : group.map((x) => x.name).join(', ');
+		const names = group.map((x) => (kind === 'url' ? hostOf(x.name) : x.name));
+		const title = group.length === 1 ? names[0] : `${group.length} ${meta.many}`;
+		const sub = group.length === 1 ? meta.sub : names.join(', ');
 		nodes.push({ id, col: 0, icon: meta.icon, title, sub, from: [], phase: 'done', count: group.length });
 		const reader = READER[kind];
 		if (!reader) {

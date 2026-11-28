@@ -181,3 +181,11 @@ def test_judge_coerce_parses_messy_json() -> None:
     assert parsed["phishing_intent"] == 0.9
     assert llm_judge._coerce("not json at all") is None
     assert llm_judge._coerce('{"reasoning": "no p_ai here"}') is None
+
+
+def test_an_uncertain_guess_is_not_a_risk_signal(config: Config, monkeypatch) -> None:
+    a = AiAuthorshipAnalyzer()
+    art = parse_file(str(FIXTURES / "benign_transactional.eml"))
+    real = a._score
+    monkeypatch.setattr(a, "_score", lambda text, c: real(text, c).model_copy(update={"p_ai": 0.5, "confidence": 0.78, "label": "uncertain"}))
+    assert [f.severity for f in a.analyze(art, config)] == [Severity.INFO.value]
