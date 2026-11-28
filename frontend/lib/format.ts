@@ -54,6 +54,14 @@ export const checkText = (c: Check) => {
 		].join('\n');
 	if (c.check === 'same_area')
 		return c.status === 'hit' ? `các địa chỉ nằm ở tỉnh/thành khác nhau: ${c.detail}` : `các địa chỉ cùng ở ${c.detail}`;
+	if (c.check === 'vietqr')
+		return ({
+			hit: `VietQR phát hiện sai lệch thông tin${c.detail ? `: ${c.detail}` : ''}`,
+			no_match: `VietQR đã giải mã${c.detail ? `: ${c.detail}` : ''}`,
+			ok: `VietQR đã giải mã${c.detail ? `: ${c.detail}` : ''}`,
+			not_checked: 'chưa giải mã VietQR',
+			tool_error: `lỗi giải mã VietQR${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
 	const st = c.status as Exclude<Check['status'], 'miss' | 'ok'>;
 	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[st]}${c.detail ? ` (${c.detail})` : ''}`;
 	if (c.check === 'reverse_image')
@@ -112,7 +120,10 @@ const CHECK_NAME: Record<Check['check'], string> = {
 	geocode: 'Bản đồ',
 	same_area: 'Cùng khu vực',
 	place_reviews: 'Google Maps',
+	vietqr: 'Giải mã VietQR',
 };
+
+export const formatVnd = (n?: number | null) => (n != null && Number.isFinite(n) ? `${Math.round(n).toLocaleString('vi-VN')} đ` : '');
 
 export const checkChip = (c: Check) => {
 	const state =
@@ -120,7 +131,9 @@ export const checkChip = (c: Check) => {
 			? 'chưa tra'
 			: c.status === 'tool_error'
 				? 'lỗi'
-				: c.check === 'geocode'
+				: c.check === 'vietqr'
+					? c.status === 'hit' ? c.detail || 'lệch thông tin' : c.detail || 'đã đọc'
+					: c.check === 'geocode'
 					? c.status === 'miss' ? 'không thấy' : c.detail || 'có trên bản đồ'
 					: c.check === 'place_reviews'
 						? c.status === 'hit' ? 'có than phiền' : c.status === 'miss' ? 'không thấy' : c.detail?.split(': ').pop() || 'có cửa hàng'

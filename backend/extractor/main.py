@@ -114,6 +114,8 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
 
     if kept.get("asking_price") is None:
         kept["asking_price"] = _price_by_rule(evidence)
+    if kept.get("deposit") is None:
+        kept["deposit"] = _deposit_from_requests(kept["seller_requests"])
     price, deposit = kept.get("asking_price"), kept.get("deposit")
     return TransactionFacts(
         **kept,
@@ -135,6 +137,20 @@ def _norm(s: str) -> str:
 _AMOUNT = r"\d+(?:[.,]\d+)*\s*(?:trieu|tr|k|nghin|vnd|d)\d*\b"
 _PRICE_RULES = (re.compile(rf"(?m)^[ \t]*\d{{1,3}}(?:[.,]\d{{3}}){{2,3}}[ \t]*(?:vnd|d)\b"),
                 re.compile(rf"\b(?:gia ban|gia|za|price)[ \t]*[:=-]?[ \t]*{_AMOUNT}"))
+_DEPOSIT_REQ = re.compile(
+    r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc))\b"
+)
+
+
+def _deposit_from_requests(requests: list[Fact]) -> Optional[Fact]:
+    """Promote a deposit ask from seller_requests when the LLM left `deposit` null."""
+    for r in requests:
+        folded = fold_vi(f"{r.value} {r.quote}")[0].lower()
+        if _FINANCING.search(folded):
+            continue
+        if _DEPOSIT_REQ.search(folded) and (amt := parse_vnd(r.quote)) and amt > 0:
+            return r
+    return None
 
 
 def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:

@@ -31,6 +31,7 @@ from detectors.analyzers.web_live import WebLiveAnalyzer
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from extractor.schema import Fact, TransactionFacts
 from intake.schema import EmailArtifact
+from intake.vietqr import format_vietqr_line, format_vnd
 
 log = get_logger("detectors")
 
@@ -186,7 +187,7 @@ def _names_match(holder: str, seller: str) -> bool:
     return bool(h and s) and (h[-1] in s or s[-1] in h)
 
 
-def detect_transaction(facts: TransactionFacts) -> list[Finding]:
+def detect_transaction(facts: TransactionFacts, vietqrs: Optional[list[dict]] = None) -> list[Finding]:
     """Second-hand purchase risk rules over grounded facts. Missing facts raise nothing here —
     deciding that "not enough evidence" is NOT "safe" is the assessor's job."""
     out: list[Finding] = []
@@ -246,4 +247,37 @@ def detect_transaction(facts: TransactionFacts) -> list[Finding]:
                         "Người bán ép quyết định gấp ('kẻo người khác mua', 'chốt nhanh').",
                         pressure, confidence=0.6,
                         recommendation="Cứ từ từ; người bán thật sẽ chờ bạn kiểm tra."))
+
+    if vietqrs:
+        expected_fact = facts.deposit if facts.deposit_vnd else (facts.asking_price if facts.asking_price_vnd else None)
+        expected_vnd = facts.deposit_vnd or facts.asking_price_vnd
+        fact_acct_digits = re.sub(r"\D", "", facts.bank_account_number.value) if facts.bank_account_number else ""
+        for qr in vietqrs:
+            qr_src = qr.get("_source") or "vietqr"
+            qr_quote = qr.get("_quote") or format_vietqr_line(qr)
+            qr_amt = qr.get("amount_vnd")
+            if qr_amt and expected_vnd and qr_amt > expected_vnd:
+                cite = ([expected_fact] if expected_fact is not None else []) + [
+                    Fact(value=format_vnd(qr_amt), source=qr_src, quote=qr_quote)
+                ]
+                out.append(_txn(
+                    "TXN_VIETQR_AMOUNT_MISMATCH", Severity.HIGH,
+                    "Số tiền trong mã VietQR cao hơn thoả thuận",
+                    f"Mã QR nhúng số tiền {format_vnd(qr_amt)}, cao hơn mức thoả thuận {format_vnd(expected_vnd)}.",
+                    cite, confidence=0.85,
+                    recommendation="Không quét mã QR có số tiền cao hơn thoả thuận; kiểm tra kỹ số tiền trước khi chuyển.",
+                    qr_amount_vnd=qr_amt, expected_vnd=expected_vnd,
+                ))
+            qr_acct = qr.get("account_number")
+            if fact_acct_digits and qr_acct:
+                qr_digits = re.sub(r"\D", "", str(qr_acct))
+                if qr_digits and fact_acct_digits != qr_digits:
+                    out.append(_txn(
+                        "TXN_VIETQR_ACCOUNT_MISMATCH", Severity.MEDIUM,
+                        "Số tài khoản trong mã VietQR khác với tin nhắn",
+                        f"Tin nhắn ghi STK {facts.bank_account_number.value} nhưng mã VietQR chuyển tới STK {qr_acct}.",
+                        [facts.bank_account_number, Fact(value=str(qr_acct), source=qr_src, quote=qr_quote)],
+                        confidence=0.7,
+                        recommendation="Kiểm tra lại lý do số tài khoản QR khác với số tài khoản đã nhắn trước khi chuyển.",
+                    ))
     return out

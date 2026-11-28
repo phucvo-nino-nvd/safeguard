@@ -36,7 +36,7 @@ from core.config import Config
 from core.logging import get_logger
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
-                             SignalContribution, Verdict)
+                             SignalContribution, TransferGate, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
 from core.textutils import fold_vi, match_phrases
@@ -44,6 +44,7 @@ from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
 from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
+from intake.vietqr import format_vietqr_line, format_vnd
 from store.main import SessionStore, get_artifact, open_session_store, remember
 
 log = get_logger("risk_engine")
@@ -472,6 +473,126 @@ def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
     return list(best.values())
 
 
+def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
+    """Collect decoded VietQR payloads from stored artifacts, attaching _source and _quote."""
+    out: list[dict] = []
+    for a in atts:
+        raw = store.get_artifact_json(session_id, a["artifact_id"])
+        if not raw:
+            continue
+        try:
+            art = EmailArtifact.model_validate_json(raw)
+        except Exception:  # noqa: BLE001
+            continue
+        for q in art.vietqr:
+            item = dict(q)
+            item["_source"] = a["artifact_id"]
+            item["_quote"] = format_vietqr_line(q)
+            out.append(item)
+    return out
+
+
+def _vietqr_checks(vietqrs: list[dict], findings: list[Finding]) -> list[Check]:
+    """Emit one Check(kind='vietqr', check='vietqr') per decoded VietQR."""
+    hit = any(f.id in ("TXN_VIETQR_AMOUNT_MISMATCH", "TXN_VIETQR_ACCOUNT_MISMATCH") for f in findings)
+    out: list[Check] = []
+    for q in vietqrs:
+        bank = q.get("bank_name") or q.get("bank_bin") or "Ngân hàng"
+        stk = q.get("account_number") or "?"
+        parts = []
+        if q.get("receiver_name"):
+            parts.append(f"Chủ TK: {q['receiver_name']}")
+        if q.get("amount_vnd") is not None:
+            parts.append(f"Số tiền: {format_vnd(q['amount_vnd'])}")
+        if q.get("purpose"):
+            parts.append(f"Nội dung: {q['purpose']}")
+        if q.get("crc_valid") is False:
+            parts.append("CRC không hợp lệ")
+        out.append(Check(
+            target=f"{bank} · {stk}",
+            kind="vietqr",
+            check="vietqr",
+            status="hit" if hit else "ok",
+            detail=" | ".join(parts) or None,
+            evidence_ids=[q["_source"]] if q.get("_source") else [],
+        ))
+    return out
+
+
+def _transfer_gate(
+    verdict: CaseVerdict,
+    findings: list[Finding],
+    facts: Optional[TransactionFacts],
+    vietqrs: list[dict],
+) -> Optional[TransferGate]:
+    """Build the pre-transfer decision gate when payment/deposit/STK/VietQR signals exist."""
+    txn_triggers = {
+        "TXN_DEPOSIT_BEFORE_INSPECTION",
+        "TXN_HIGH_DEPOSIT_RATIO",
+        "TXN_VIETQR_AMOUNT_MISMATCH",
+        "TXN_VIETQR_ACCOUNT_MISMATCH",
+        "TXN_OTP_REQUEST",
+    }
+    has_signal = (
+        bool(vietqrs)
+        or bool(facts and (facts.bank_account_number or facts.deposit or facts.deposit_vnd))
+        or any(f.id in txn_triggers for f in findings)
+    )
+    if not has_signal:
+        return None
+
+    has_qr_amt_mismatch = any(f.id == "TXN_VIETQR_AMOUNT_MISMATCH" for f in findings)
+    if verdict == CaseVerdict.HIGH_RISK or has_qr_amt_mismatch:
+        action = "stop"
+        title = "DỪNG CHUYỂN TIỀN"
+        detail = (
+            "Phát hiện dấu hiệu rủi ro cao hoặc sai lệch số tiền trên mã VietQR. "
+            "Tuyệt đối không chuyển khoản, không đặt cọc và không gửi mã OTP."
+        )
+    elif verdict in (CaseVerdict.SUSPICIOUS, CaseVerdict.VERIFICATION_REQUIRED):
+        action = "caution"
+        title = "KHÔNG CHUYỂN TRƯỚC — CHỈ COD ĐỒNG KIỂM HOẶC GẶP TRỰC TIẾP"
+        detail = (
+            "Chưa đủ cơ sở an toàn để chuyển tiền trước. Hãy hẹn gặp trực tiếp kiểm tra hàng "
+            "hoặc yêu cầu giao hàng COD cho phép đồng kiểm trước khi thanh toán."
+        )
+    else:
+        action = "verify_and_cap"
+        title = "CHỈ CHUYỂN KHI ĐÃ XÁC MINH ĐỦ THÔNG TIN"
+        detail = (
+            "Đối chiếu kỹ tên chủ tài khoản, số tiền và kiểm tra tình trạng máy thực tế "
+            "trước khi xác nhận thanh toán."
+        )
+
+    bank_name = (
+        (facts.bank_name.value if facts and facts.bank_name else None)
+        or next((q.get("bank_name") for q in vietqrs if q.get("bank_name")), None)
+    )
+    account_number = (
+        (facts.bank_account_number.value if facts and facts.bank_account_number else None)
+        or next((q.get("account_number") for q in vietqrs if q.get("account_number")), None)
+    )
+    account_holder = (
+        (facts.account_holder.value if facts and facts.account_holder else None)
+        or next((q.get("receiver_name") for q in vietqrs if q.get("receiver_name")), None)
+    )
+    amount_vnd = (facts.deposit_vnd or facts.asking_price_vnd) if facts else None
+    qr_amount_vnd = next((q.get("amount_vnd") for q in vietqrs if q.get("amount_vnd") is not None), None)
+    purpose = next((q.get("purpose") for q in vietqrs if q.get("purpose")), None)
+
+    return TransferGate(
+        action=action,
+        title=title,
+        detail=detail,
+        bank_name=bank_name,
+        account_number=account_number,
+        account_holder=account_holder,
+        amount_vnd=amount_vnd,
+        qr_amount_vnd=qr_amount_vnd,
+        purpose=purpose,
+    )
+
+
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
@@ -480,14 +601,15 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     atts = store.get_attachments(session_id)
     engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
+    vietqrs = _case_vietqrs(store, session_id, atts)
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
-        tagged += [(f, None) for f in detect_transaction(facts)]
+        tagged += [(f, None) for f in detect_transaction(facts, vietqrs=vietqrs)]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
-    checks = _checks(per_evidence)
+    checks = _checks(per_evidence) + _vietqr_checks(vietqrs, findings)
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
     stale = facts is not None and set(facts.based_on) != evidence_ids
@@ -508,6 +630,8 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     else:
         verdict = CaseVerdict.VERIFICATION_REQUIRED
 
+    transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
+
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
@@ -517,7 +641,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                                   facts=_facts_from(facts, a["artifact_id"])) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
-        checks=checks,
+        checks=checks, transfer_gate=transfer_gate,
     )
 
 
@@ -551,8 +675,12 @@ def assess_report(session_id: str) -> HTMLResponse:
     try:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
+        atts = store.get_attachments(session_id)
+        versions = store.get_facts(session_id)
+        facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+        vietqrs = _case_vietqrs(store, session_id, atts)
         assessment = assess_case(store, session_id, settings_store.effective())
-        html = render_report(assessment, store.get_attachments(session_id))
+        html = render_report(assessment, atts, facts=facts, vietqrs=vietqrs)
     finally:
         store.close()
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})
