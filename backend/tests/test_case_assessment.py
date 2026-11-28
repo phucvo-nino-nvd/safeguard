@@ -339,3 +339,13 @@ def test_each_evidence_lists_the_tools_that_ran_on_it():
     assert (tools["scam_patterns"].found, tools["threat_intel"].found) == (["Bao duyệt"], [])
     assert (tools["web_live"].status, tools["web_live"].detail) == ("degraded", "WEB_LIVE_SKIPPED")
     assert tools["content_nlp"].status == "error" and am._tools(None) == []
+
+
+def test_each_evidence_lists_the_key_facts_quoted_from_it():
+    from extractor.schema import Fact, TransactionFacts
+    f = TransactionFacts(product=Fact(value="iPhone", source="e1", quote="iPhone"),
+                         asking_price=Fact(value="9tr9", source="e2", quote="9.900.000 đ"),
+                         seller_contacts=[Fact(value="0902", source="e2", quote="0902")])
+    assert am._facts_from(f, "e1") == ["product"]
+    assert am._facts_from(f, "e2") == ["asking_price", "seller_identity"]
+    assert am._facts_from(None, "e1") == []

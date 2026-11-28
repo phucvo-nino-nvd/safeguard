@@ -378,6 +378,15 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
     return list(out.values())
 
 
+def _facts_from(facts: Optional[TransactionFacts], eid: str) -> list[str]:
+    if facts is None:
+        return []
+    keys = [k for k in _KEY_FACTS if getattr(facts, k) is not None and getattr(facts, k).source == eid]
+    if any(f.source == eid for f in [facts.seller_name, *facts.seller_contacts] if f is not None):
+        keys.append("seller_identity")
+    return keys
+
+
 def _tools(res: Optional[AnalysisResult]) -> list[ToolRun]:
     if res is None:
         return []
@@ -476,7 +485,8 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         findings=findings, contributions=scored.contributions,
         reasons=_reasons(findings, per_evidence, engine),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
-                                  score=res.score if res else None, tools=_tools(res)) for a, res in per_evidence],
+                                  score=res.score if res else None, tools=_tools(res),
+                                  facts=_facts_from(facts, a["artifact_id"])) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
         checks=checks,

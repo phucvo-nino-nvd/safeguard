@@ -9,43 +9,41 @@ const CELLS = 20;
 const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ' };
 
 const TOOL: Record<string, string> = {
-	scam_patterns: 'Quét kịch bản lừa đảo',
-	content_nlp: 'Quét lời thúc ép, giả danh',
-	ai_authorship: 'Nhận diện chữ do AI viết',
-	url_analyzer: 'Tra URL',
-	platform_verify: 'Xác minh link của sàn',
-	web_live: 'Kiểm tra trang đích, tuổi tên miền',
-	threat_intel: 'Tra danh sách cảnh báo',
+	scam_patterns: 'Kịch bản lừa đảo',
+	content_nlp: 'Lời thúc ép, giả danh',
+	ai_authorship: 'Chữ do AI viết',
+	url_analyzer: 'Phân tích link',
+	platform_verify: 'Đối chiếu link với sàn',
+	web_live: 'Mở trang đích',
+	threat_intel: 'Danh sách cảnh báo',
 	header_forensics: 'Header email',
 	attachment_analyzer: 'Tệp đính kèm',
 };
 const EMAIL_ONLY = new Set(['header_forensics', 'attachment_analyzer']);
 
-function Tools({ att, tools }: { att: Attachment; tools: ToolRun[] }) {
+type Chip = { key: string; st: string; name: string; state: string };
+
+function toolChips(att: Attachment, tools: ToolRun[]): Chip[] {
+	return tools
+		.filter((t) => !EMAIL_ONLY.has(t.name) || att.kind === 'eml')
+		.flatMap((t) => {
+			const name = TOOL[t.name] ?? t.name;
+			if (t.status === 'error') return [{ key: t.name, st: 'tool_error', name, state: 'lỗi khi chạy' }];
+			if (t.status !== 'ok') return [{ key: t.name, st: 'not_checked', name, state: t.status === 'skipped' ? 'đang tắt' : 'bỏ qua' }];
+			if (!t.found.length) return [{ key: t.name, st: 'no_match', name, state: 'không thấy dấu hiệu' }];
+			return t.found.map((f) => ({ key: `${t.name}|${f}`, st: 'hit', name, state: f }));
+		});
+}
+
+function Chips({ list }: { list: Chip[] }) {
 	return (
-		<ul className={s.tools}>
-			{tools
-				.filter((t) => !EMAIL_ONLY.has(t.name) || att.kind === 'eml')
-				.map((t) => {
-					const off = t.status === 'skipped' ? 'đang tắt' : t.status === 'degraded' ? 'bỏ qua, chưa bật mạng' : t.status === 'error' ? 'lỗi khi chạy' : null;
-					return (
-						<li key={t.name}>
-							<b>{TOOL[t.name] ?? t.name}:</b>
-							{off ? (
-								<em data-st="not_checked">{off}</em>
-							) : t.found.length ? (
-								t.found.map((f) => (
-									<em key={f} data-st="hit">
-										{f}
-									</em>
-								))
-							) : (
-								<em data-st="no_match">không phát hiện vấn đề</em>
-							)}
-						</li>
-					);
-				})}
-		</ul>
+		<div className={s.chips}>
+			{list.map((c) => (
+				<span key={c.key} className={s.chip} data-st={c.st}>
+					<b>{c.name}</b> {c.state}
+				</span>
+			))}
+		</div>
 	);
 }
 
@@ -91,7 +89,15 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 	const rows = attachments.map((att, i) => {
 		const own = marks[att.artifact_id] ?? [];
 		const mine = checks.filter((c) => c.evidence_ids?.includes(att.artifact_id));
-		const tools = a.evidence.find((e) => e.evidence_id === att.artifact_id)?.tools ?? [];
+		const ev = a.evidence.find((e) => e.evidence_id === att.artifact_id);
+		const facts = ev?.facts ?? [];
+		const chips = toolChips(att, ev?.tools ?? []);
+		const ran = chips.filter((c) => c.st === 'hit' || c.st === 'tool_error');
+		const look = mine.filter((c) => c.status === 'hit' || (c.status !== 'not_checked' && c.check !== 'virustotal' && !['không có', 'không thấy'].includes(checkChip(c).state)));
+		const skipped = [
+			...chips.filter((c) => c.st === 'not_checked'),
+			...mine.filter((c) => c.status === 'not_checked').map((c) => ({ key: `${c.target}|${c.check}`, st: 'not_checked', name: checkChip(c).name, state: c.target })),
+		];
 		const view =
 			att.image && att.boxes?.length ? (
 				<Screenshot src={evidenceImageUrl(caseId, att.id)} boxes={att.boxes} marks={own} />
@@ -112,8 +118,23 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 						<b>Bằng chứng {i + 1}</b>
 						<small>{att.filename}</small>
 					</header>
-					<Tools att={att} tools={tools} />
-					{mine.length > 0 && <Targets checks={mine} />}
+					{facts.length > 0 && (
+						<div className={s.grp} data-g="fact">
+							<Chips list={FACTS.filter(([k]) => facts.includes(k)).map(([k, name]) => ({ key: k, st: 'fact', name, state: 'đã rõ' }))} />
+						</div>
+					)}
+					{ran.length + look.length > 0 && (
+						<div className={s.grp} data-g="look">
+							{ran.length > 0 && <Chips list={ran} />}
+							{look.length > 0 && <Targets checks={look} />}
+						</div>
+					)}
+					{!facts.length && !ran.length && !look.length && !skipped.length && <span className={s.hint}>Không phát hiện gì ở bằng chứng này.</span>}
+					{skipped.length > 0 && (
+						<div className={s.grp} data-g="skip">
+							<Chips list={skipped} />
+						</div>
+					)}
 				</section>
 			</div>
 		);
@@ -151,8 +172,6 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 						<small className={hits ? 's-critical' : undefined}>{hits ? `${hits} cảnh báo` : `${checks.length} lượt, không có cảnh báo`}</small>
 					</header>
 					<Targets checks={shared} />
-					{shared.length < checks.length && <span className={s.hint}>Từng lượt tra nằm cạnh bằng chứng của nó bên dưới.</span>}
-					<span className={s.hint}>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
 				</section>
 			)}
 			{a.not_checked.length > 0 && (
@@ -214,7 +233,16 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 				{miss}
 				{rows.length > 0 && (
 					<div className={s.shots}>
-						{unboxed.length < a.reasons.length && <span className={s.hint}>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
+						<div className={s.hints}>
+							{unboxed.length < a.reasons.length && <span>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
+							<span>Từng lượt tra nằm cạnh bằng chứng của nó.</span>
+							<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
+						</div>
+						<div className={s.legend}>
+							<span data-g="fact">Dữ kiện lấy từ bằng chứng</span>
+							<span data-g="look">Quét và tra cứu thấy</span>
+							<span data-g="skip">Chưa kiểm tra được</span>
+						</div>
 						{rows}
 					</div>
 				)}
