@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import sqlite3
 import zipfile
 from datetime import datetime, timezone
@@ -26,8 +27,96 @@ import requests
 from core.config import ROOT, Config
 from core.domains import is_private_ip, registered_domain
 from core.logging import get_logger
+from core.textutils import fold_vi
 
 log = get_logger("threat_intel")
+
+SNAPSHOT_SEED_VERSION = "2"
+
+_BANK_ALIASES: dict[str, str] = {
+    "vietcombank": "vcb",
+    "ngan hang ngoai thuong": "vcb",
+    "vcb": "vcb",
+    "970436": "vcb",
+    "techcombank": "tcb",
+    "tcb": "tcb",
+    "970407": "tcb",
+    "mbbank": "mb",
+    "mb bank": "mb",
+    "mb": "mb",
+    "970422": "mb",
+    "bidv": "bidv",
+    "970418": "bidv",
+    "acb": "acb",
+    "970416": "acb",
+    "tpbank": "tpb",
+    "tpb": "tpb",
+    "970423": "tpb",
+    "vpbank": "vpb",
+    "vpb": "vpb",
+    "970432": "vpb",
+    "agribank": "agribank",
+    "970405": "agribank",
+    "vietinbank": "vietinbank",
+    "ctg": "vietinbank",
+    "970415": "vietinbank",
+    "sacombank": "sacombank",
+    "stb": "sacombank",
+    "970403": "sacombank",
+    "vib": "vib",
+    "970441": "vib",
+    "shb": "shb",
+    "970443": "shb",
+    "ocb": "ocb",
+    "970448": "ocb",
+    "msb": "msb",
+    "970426": "msb",
+    "momo": "momo",
+    "zalopay": "zalopay",
+}
+
+_BANK_CLEANED_EXACT: dict[str, str] = {
+    re.sub(r"[^a-z0-9]", "", k): v for k, v in _BANK_ALIASES.items()
+}
+_BANK_CLEANED_ORDERED: list[tuple[str, str]] = sorted(
+    _BANK_CLEANED_EXACT.items(), key=lambda kv: len(kv[0]), reverse=True
+)
+
+
+def _bank_key(bank: Optional[str]) -> Optional[str]:
+    """Normalize a Vietnamese bank name/BIN/short-code into a canonical short key."""
+    cleaned = re.sub(r"[^a-z0-9]", "", fold_vi(bank or "")[0].lower())
+    if not cleaned:
+        return None
+    if cleaned in _BANK_CLEANED_EXACT:
+        return _BANK_CLEANED_EXACT[cleaned]
+    for alias, canonical in _BANK_CLEANED_ORDERED:
+        if alias in cleaned:
+            return canonical
+    return cleaned
+
+
+def normalize_phone(phone: Optional[str]) -> str:
+    """Normalize a phone string: VN +84/84 (11-12 digits) -> leading 0; keep foreign +prefix."""
+    raw = (phone or "").strip()
+    digits = re.sub(r"\D", "", raw)
+    if not digits:
+        return ""
+    if raw.startswith("+84") or (digits.startswith("84") and len(digits) in (11, 12) and not raw.startswith("0")):
+        return "0" + digits[2:]
+    if raw.startswith("+"):
+        return "+" + digits
+    return digits
+
+
+def normalize_bank_account(account: Optional[str], bank: Optional[str] = None) -> tuple[str, Optional[str]]:
+    """Return ``(digits, canonical_bank_key)`` from ``account`` (optionally ``bank:acct``) and ``bank``."""
+    if account and ":" in account and not bank:
+        bank_part, acct_part = account.split(":", 1)
+    else:
+        bank_part, acct_part = bank, account
+    digits = re.sub(r"\D", "", acct_part or "")
+    return digits, _bank_key(bank_part)
 
 # Free, no-key feeds. URLs are best-effort; a fetch failure degrades gracefully.
 _FEED_URLS = {
@@ -56,7 +145,7 @@ class ThreatIntelStore:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._conn = sqlite3.connect(str(self.db_path))
             self._ensure_schema(self._conn)
-            if self._is_empty(self._conn):
+            if self._is_empty(self._conn) or self._needs_snapshot_upgrade(self._conn):
                 self._load_snapshot(self._conn)
         return self._conn
 
@@ -71,7 +160,7 @@ class ThreatIntelStore:
             """
             CREATE TABLE IF NOT EXISTS indicators (
                 value TEXT NOT NULL,
-                kind  TEXT NOT NULL,          -- 'url' | 'domain' | 'ip'
+                kind  TEXT NOT NULL,          -- 'url' | 'domain' | 'ip' | 'phone' | 'bank_account'
                 verdict TEXT NOT NULL,        -- 'malicious' | 'allow'
                 source TEXT NOT NULL,
                 added TEXT NOT NULL,
@@ -88,6 +177,11 @@ class ThreatIntelStore:
     def _is_empty(conn: sqlite3.Connection) -> bool:
         return conn.execute("SELECT COUNT(*) FROM indicators").fetchone()[0] == 0
 
+    def _needs_snapshot_upgrade(self, conn: sqlite3.Connection) -> bool:
+        return self.snapshot_path.is_file() and (
+            conn.execute("SELECT value FROM meta WHERE key='snapshot_seed_version'").fetchone() or (None,)
+        )[0] != SNAPSHOT_SEED_VERSION
+
     def _load_snapshot(self, conn: sqlite3.Connection) -> None:
         if not self.snapshot_path.is_file():
             log.info("no embedded snapshot at %s", self.snapshot_path)
@@ -103,12 +197,25 @@ class ThreatIntelStore:
                 value = rec.get("value")
                 if not isinstance(value, str) or not value:
                     continue  # skip a malformed line rather than aborting the whole bootstrap
-                rows.append((value.lower(), rec.get("kind", "domain"),
-                             rec.get("verdict", "malicious"), rec.get("source", "bootstrap"), now))
+                kind = rec.get("kind", "domain")
+                if kind == "phone":
+                    norm = normalize_phone(value)
+                    if not norm:
+                        continue
+                elif kind == "bank_account":
+                    digits, bkey = normalize_bank_account(value)
+                    if len(digits) < 6:
+                        continue
+                    norm = f"{bkey}:{digits}" if bkey else digits
+                else:
+                    norm = value.lower()
+                rows.append((norm, kind, rec.get("verdict", "malicious"), rec.get("source", "bootstrap"), now))
             except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
                 continue
         conn.executemany(
-            "INSERT OR REPLACE INTO indicators(value,kind,verdict,source,added) VALUES (?,?,?,?,?)", rows)
+            "INSERT OR IGNORE INTO indicators(value,kind,verdict,source,added) VALUES (?,?,?,?,?)", rows)
+        conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('snapshot_seed_version', ?)",
+                     (SNAPSHOT_SEED_VERSION,))
         conn.commit()
         log.info("bootstrapped %d indicators from snapshot", len(rows))
 
@@ -148,6 +255,72 @@ class ThreatIntelStore:
         rows = conn.execute(
             "SELECT verdict, source FROM indicators WHERE kind='ip' AND value=?", (ip,)).fetchall()
         return self._verdict_from_rows(rows)
+
+    def lookup_phone(self, phone: Optional[str]) -> dict:
+        """Look up a normalized phone number in the local threat-intel store."""
+        norm = normalize_phone(phone)
+        if not norm:
+            return _rep("unknown")
+        conn = self.connect()
+        rows = conn.execute(
+            "SELECT verdict, source FROM indicators WHERE kind='phone' AND value=?",
+            (norm,),
+        ).fetchall()
+        return self._verdict_from_rows(rows)
+
+    def lookup_bank_account(self, account: Optional[str], bank: Optional[str] = None) -> dict:
+        """Look up a bank account (optionally scoped by bank key) in the local store."""
+        digits, bkey = normalize_bank_account(account, bank)
+        if len(digits) < 6:
+            return _rep("unknown")
+        conn = self.connect()
+        if bkey:
+            rows = conn.execute(
+                "SELECT verdict, source FROM indicators WHERE kind='bank_account' AND value IN (?, ?)",
+                (digits, f"{bkey}:{digits}"),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT verdict, source FROM indicators WHERE kind='bank_account' AND (value=? OR value LIKE ?)",
+                (digits, f"%:{digits}"),
+            ).fetchall()
+        return self._verdict_from_rows(rows)
+
+    def add_indicator(
+        self,
+        kind: str,
+        value: str,
+        *,
+        verdict: str = "malicious",
+        source: str = "community-report",
+        bank: Optional[str] = None,
+    ) -> dict:
+        """Validate, normalize, and persist an indicator into the local store."""
+        if kind not in ("url", "domain", "ip", "phone", "bank_account"):
+            raise ValueError(f"invalid kind: {kind}")
+        if verdict not in ("malicious", "allow"):
+            raise ValueError(f"invalid verdict: {verdict}")
+        if kind == "phone":
+            norm = normalize_phone(value)
+            if len(re.sub(r"\D", "", norm)) < 7:
+                raise ValueError("invalid phone number")
+        elif kind == "bank_account":
+            digits, bkey = normalize_bank_account(value, bank)
+            if not (6 <= len(digits) <= 20):
+                raise ValueError("invalid bank account number")
+            norm = f"{bkey}:{digits}" if bkey else digits
+        else:
+            norm = (value or "").strip().lower()
+            if not norm:
+                raise ValueError("empty indicator value")
+        conn = self.connect()
+        now = _now()
+        conn.execute(
+            "INSERT OR REPLACE INTO indicators(value,kind,verdict,source,added) VALUES (?,?,?,?,?)",
+            (norm, kind, verdict, source, now),
+        )
+        conn.commit()
+        return {"kind": kind, "value": norm, "verdict": verdict, "source": source, "added": now}
 
     @staticmethod
     def _verdict_from_rows(rows: list) -> dict:

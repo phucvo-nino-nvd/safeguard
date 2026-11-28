@@ -25,7 +25,7 @@ from pydantic import ValidationError
 from core import settings_store
 from core.textutils import fold_vi
 from detectors.main import detect_transaction
-from extractor.schema import ExtractedFacts, ExtractRequest, Fact, FactsVersion, TransactionFacts
+from extractor.schema import ChannelProfile, ExtractedFacts, ExtractRequest, Fact, FactsVersion, TransactionFacts
 from investigator.client import make_client
 from store.main import open_session_store
 
@@ -57,8 +57,63 @@ SYSTEM_PROMPT = (
     "- asking_price: the listing's price line (e.g. '9.900.000 đ') or the seller's 'Giá/Zá: 9tr8'. 'Zá' is slang for 'Giá'.\n"
     "- seller_claims = what the seller asserts; seller_requests = what the seller asks the buyer to do. "
     "Never attribute a [right] line to the seller.\n"
+    "- channel_profile: if the evidence shows a Facebook group/profile, Chợ Tốt profile, or shop page "
+    "(channel_kind, name, members_count, posts_per_day, created_or_active_since, badges such as "
+    "'Tài khoản mới' or 'Đã khóa trang cá nhân'), fill it with exact verbatim quotes.\n"
     "- Reply with JSON matching the schema only."
 )
+
+
+_CHANNEL_SCALARS = ("name", "members_count", "posts_per_day", "created_or_active_since")
+
+
+def _ground_channel(
+    ch: ChannelProfile,
+    evidence: dict[str, str],
+    ungrounded: Optional[list[str]] = None,
+) -> Optional[ChannelProfile]:
+    """Keep only grounded sub-facts inside ``ChannelProfile``; return None if nothing survives."""
+    dropped = False
+    updates: dict = {}
+    for field in _CHANNEL_SCALARS:
+        f = getattr(ch, field)
+        if f is not None and not _grounded(f, evidence):
+            updates[field] = None
+            dropped = True
+        else:
+            updates[field] = f
+    kept_badges = [b for b in ch.badges if _grounded(b, evidence)]
+    if len(kept_badges) < len(ch.badges):
+        dropped = True
+    updates["badges"] = kept_badges
+    if dropped and ungrounded is not None:
+        ungrounded.append("channel_profile")
+    if not any(updates[k] for k in _CHANNEL_SCALARS) and not kept_badges:
+        return None
+    return ChannelProfile(channel_kind=ch.channel_kind, **updates)
+
+
+def _merge_channel(
+    cur: Optional[ChannelProfile],
+    old: Optional[ChannelProfile],
+    evidence: dict[str, str],
+) -> Optional[ChannelProfile]:
+    """Carry over grounded sub-facts from ``old`` when ``cur`` omitted them."""
+    if old is None:
+        return cur
+    old_g = _ground_channel(old, evidence)
+    if old_g is None:
+        return cur
+    if cur is None:
+        return old_g
+    merged: dict = {
+        "channel_kind": cur.channel_kind if cur.channel_kind != "other" else old_g.channel_kind,
+    }
+    for field in _CHANNEL_SCALARS:
+        merged[field] = getattr(cur, field) or getattr(old_g, field)
+    seen = {_norm(b.quote) for b in cur.badges}
+    merged["badges"] = list(cur.badges) + [b for b in old_g.badges if _norm(b.quote) not in seen]
+    return ChannelProfile(**merged)
 
 
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
@@ -79,7 +134,9 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
     ungrounded: list[str] = []
     for name in ExtractedFacts.model_fields:
         val = getattr(raw, name)
-        if isinstance(val, list):
+        if name == "channel_profile":
+            kept[name] = _ground_channel(val, evidence, ungrounded) if val is not None else None
+        elif isinstance(val, list):
             kept[name] = [f for f in val if _grounded(f, evidence)]
             if len(kept[name]) < len(val):
                 ungrounded.append(name)
@@ -91,7 +148,9 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
     if previous is not None:
         for name in ExtractedFacts.model_fields:
             old = getattr(previous, name)
-            if isinstance(old, list):
+            if name == "channel_profile":
+                kept[name] = _merge_channel(kept.get(name), old, evidence)
+            elif isinstance(old, list):
                 seen = {_norm(f.quote) for f in kept[name]}
                 kept[name] += [f for f in old if _grounded(f, evidence) and _norm(f.quote) not in seen]
             elif old is not None and kept.get(name) is None and _grounded(old, evidence):

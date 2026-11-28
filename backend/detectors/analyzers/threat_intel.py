@@ -21,7 +21,7 @@ from intake.schema import EmailArtifact
 from core.textutils import defang, fold_vi
 from detectors import live_intel
 from investigator.websearch import web_search
-from common.threat_feeds import ThreatIntelStore
+from common.threat_feeds import ThreatIntelStore, normalize_phone
 
 _LIVE = {
     "safe_browsing": lambda d: (Severity.CRITICAL, "Google Safe Browsing báo link này nguy hiểm"),
@@ -70,6 +70,15 @@ class _Recorded:
     def lookup_ip(self, value):
         return self._keep(value, self.store.lookup_ip(value))
 
+    def lookup_phone(self, value):
+        rep = self.store.lookup_phone(value)
+        if value:
+            self.seen[value.lower()] = rep["reputation"]
+        norm = normalize_phone(value)
+        if norm:
+            self.seen[norm] = rep["reputation"]
+        return rep
+
 
 class ThreatIntelAnalyzer(BaseAnalyzer):
     name = "threat_intel"
@@ -95,6 +104,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             out.extend(self._check_domains(artifact, rec))
             out.extend(self._check_urls(artifact, rec, config))
             out.extend(self._check_ips(artifact, rec))
+            out.extend(self._check_phones(artifact, rec))
             for addr in [artifact.return_path, *artifact.reply_to, *artifact.emails]:
                 rec.lookup_domain(registered_domain(domain_of_email(addr)))
         finally:
@@ -326,5 +336,52 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                     description=f"{ip} is flagged by threat intelligence ({rep['detail']}).",
                     evidence={"ip": ip, "sources": rep["sources"]},
                     confidence=0.8, tags=["intel", "reputation", "ip"], defense_ref="D3-IPR",
+                ))
+        return out
+
+    def _check_phones(self, artifact, rec: _Recorded) -> list[Finding]:
+        """Check extracted phones against the offline blacklist and abnormal prefix rules."""
+        out: list[Finding] = []
+        for phone in dict.fromkeys(artifact.phones):
+            rep = rec.lookup_phone(phone)
+            if rep["reputation"] == "malicious":
+                out.append(self.finding(
+                    id="INTEL_MALICIOUS_PHONE",
+                    severity=Severity.HIGH,
+                    title=f"Số điện thoại '{phone}' nằm trong danh sách lừa đảo",
+                    description=f"Số điện thoại {phone} khớp danh sách cảnh báo lừa đảo nội bộ ({rep['detail']}).",
+                    evidence={
+                        "phone": phone,
+                        "normalized": normalize_phone(phone),
+                        "sources": rep["sources"],
+                        "matched_phrases": [phone],
+                    },
+                    confidence=0.85,
+                    recommendation="Dừng giao dịch, không chuyển tiền hay cung cấp mã OTP cho số điện thoại này.",
+                    tags=["intel", "reputation", "phone"],
+                ))
+            compact = re.sub(r"[\s.\-()]+", "", phone.strip())
+            digits = re.sub(r"\D", "", compact)
+            if compact.startswith("+") and not compact.startswith("+84"):
+                out.append(self.finding(
+                    id="INTEL_PHONE_ABNORMAL_PREFIX",
+                    severity=Severity.LOW,
+                    title=f"Số điện thoại quốc tế ngoài Việt Nam ({phone})",
+                    description="Giao dịch nội địa nhưng dùng đầu số quốc tế ngoài +84 — cần xác minh kỹ danh tính người liên hệ.",
+                    evidence={"phone": phone, "reason": "international_non_vn", "matched_phrases": [phone]},
+                    confidence=0.4,
+                    recommendation="Xác minh rõ lý do dùng số nước ngoài trước khi chuyển tiền.",
+                    tags=["intel", "phone", "prefix"],
+                ))
+            elif digits.startswith("1900"):
+                out.append(self.finding(
+                    id="INTEL_PHONE_ABNORMAL_PREFIX",
+                    severity=Severity.LOW,
+                    title=f"Đầu số tổng đài thu cước 1900 ({phone})",
+                    description="Đầu số 1900 tính cước theo phút và hay bị lợi dụng giả danh hỗ trợ — kiểm tra lại hotline chính thức.",
+                    evidence={"phone": phone, "reason": "premium_1900", "matched_phrases": [phone]},
+                    confidence=0.4,
+                    recommendation="Không gọi lại số 1900 lạ từ tin nhắn; tra hotline trên trang chính thức.",
+                    tags=["intel", "phone", "prefix"],
                 ))
         return out

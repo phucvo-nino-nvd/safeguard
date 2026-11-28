@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,17 @@ class Fact(Model):
     value: str = Field(..., description="The fact in a few words, original language")
     source: str = Field(..., description="id of the evidence block the quote is copied from")
     quote: str = Field(..., description="Short span copied character-for-character from that evidence")
+
+
+class ChannelProfile(Model):
+    """Seller channel/group/profile metadata observed in screenshots or listings."""
+
+    channel_kind: Literal["fb_group", "fb_profile", "chotot_profile", "shop_page", "other"] = "other"
+    name: Optional[Fact] = Field(None, description="Group, shop, or seller profile name")
+    members_count: Optional[Fact] = Field(None, description="Member or follower count text, e.g. '120 thành viên'")
+    posts_per_day: Optional[Fact] = Field(None, description="Posting activity text, e.g. '0 bài viết hôm nay'")
+    created_or_active_since: Optional[Fact] = Field(None, description="Creation or join date, e.g. 'Tạo 03/2026'")
+    badges: list[Fact] = Field(default_factory=list, description="Trust/status badges such as 'Tài khoản mới' or 'Đã khóa trang cá nhân'")
 
 
 class ExtractedFacts(Model):
@@ -36,6 +47,10 @@ class ExtractedFacts(Model):
     seller_requests: list[Fact] = Field(
         default_factory=list,
         description="What the seller asks the buyer to do: cọc trước, chuyển khoản ngoài sàn, gửi OTP, bấm link…")
+    channel_profile: Optional[ChannelProfile] = Field(
+        None,
+        description="Seller channel/group/profile metadata (name, member/follower count, posts/day, creation/join date, badges)",
+    )
 
 
 class TransactionFacts(ExtractedFacts):
