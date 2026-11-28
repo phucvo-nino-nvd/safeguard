@@ -370,3 +370,21 @@ def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
     att = st.get_attachments(b)[0]
     st.delete_attachment(b, att["id"])
     assert not img.exists()
+
+
+def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, monkeypatch):
+    import store.main as sm
+    from detectors.analyzers import web_live as W
+    cfg, st, sid = _case(tmp_path, texts=())
+    cfg.assistant.allow_network = True
+    st.add_attachment(sid, "u1", "https://shop.vn/a", "url", text="https://shop.vn/a")
+    st.add_facts(sid, ["u1"], "{}", "m")
+    reads, extracts = [], []
+    monkeypatch.setattr(W, "page_text", lambda url, c: reads.append(url) or "Bán iPhone 13 giá 9.900.000đ")
+    monkeypatch.setattr(am, "_reextract", lambda store, s, c: extracts.append(s))
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
+    am.assess_case(st, sid, cfg)
+    sm._cache.clear()
+    am.assess_case(st, sid, cfg)
+    assert reads == ["https://shop.vn/a"] and extracts == [sid]
+    assert st.get_attachments(sid)[0]["text"].endswith("Bán iPhone 13 giá 9.900.000đ")

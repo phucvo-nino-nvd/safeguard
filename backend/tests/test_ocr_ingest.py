@@ -253,3 +253,15 @@ def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
     assert W.page_text("https://x.vn/a", cfg) is None
     cfg.assistant.allow_network = True
     assert W.page_text("https://x.vn/a", cfg) == "Bán iPhone 13 & phụ kiện\nGiá 9.900.000đ\nLiên hệ 0902673608\nHồ sơ xấu đưa trước 4tr3"
+
+
+def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
+    from core.config import Config
+    from detectors.analyzers import web_live as W
+    md = ("Title: Swandor Cam Ranh\n\nURL Source: https://agoda.com/x\n\nMarkdown Content:\n"
+          "![logo](https://cdn/x.svg)\n[Chỗ ở](https://agoda.com/)\n\n12\n\nLô D13, Đại lộ Nguyễn Tất Thành, Nha Trang\n")
+    monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, "<div id='spa'></div>", None))
+    monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_resolve", lambda self, h: ["1.1.1.1"])
+    monkeypatch.setattr(W.requests, "get", lambda *a, **k: type("R", (), {"status_code": 200, "text": md})())
+    cfg = Config(); cfg.assistant.allow_network = True
+    assert W.page_text("https://agoda.com/x", cfg) == "Swandor Cam Ranh\nChỗ ở\nLô D13, Đại lộ Nguyễn Tất Thành, Nha Trang"

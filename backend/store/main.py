@@ -38,7 +38,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-RESULT_VERSION = 2
+RESULT_VERSION = 3
 
 class SessionStore:
     def __init__(self, config: Config):
@@ -210,6 +210,12 @@ class SessionStore:
             "SELECT result FROM attachments WHERE session_id=? AND artifact_id=? AND result IS NOT NULL AND result_v=? "
             "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id, RESULT_VERSION)).fetchone()
         return r[0] if r else None
+
+    def set_evidence(self, sid: str, artifact_id: str, text: str, artifact_json: str) -> None:
+        conn = self.connect()
+        conn.execute("UPDATE attachments SET text=?, artifact=? WHERE session_id=? AND artifact_id=?",
+                     (text, artifact_json, sid, artifact_id))
+        conn.commit()
 
     def set_result_json(self, sid: str, artifact_id: str, result_json: str) -> None:
         conn = self.connect()

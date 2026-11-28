@@ -36,6 +36,7 @@ from __future__ import annotations
 import base64
 import binascii
 import html as _html
+import os
 import re
 import socket
 import ssl
@@ -744,12 +745,45 @@ _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
 _BREAK = re.compile(r"</?(?:p|div|br|li|h[1-6]|tr|section|article|header|footer)\b[^>]*>", re.I)
 
 
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _keep(line: str) -> bool:
+    return len(line) >= 12 or len(line.split()) >= 2
+
+
+def reader_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
+    host = _host_of(href)
+    if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
+        return None
+    key = os.environ.get("JINA_API_KEY")
+    try:
+        resp = requests.get(f"https://r.jina.ai/{href}", timeout=30,
+                            headers={"X-Retain-Images": "none", **({"Authorization": f"Bearer {key}"} if key else {})})
+    except Exception:  # noqa: BLE001
+        return None
+    if resp.status_code != 200:
+        return None
+    md = resp.text.split("Markdown Content:", 1)
+    title = next((x[6:].strip() for x in md[0].splitlines() if x.startswith("Title:")), "")
+    body = _MD_LINK.sub(r"\1", _MD_IMAGE.sub("", md[-1]))
+    lines = [" ".join(x.strip(" #*>-|").split()) for x in [title, *body.splitlines()]]
+    text = "\n".join(dict.fromkeys(x for x in lines if x and _keep(x)))
+    return text[:limit] or None
+
+
 def page_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
     if not (config.web_live.allow_network or config.assistant.allow_network):
         return None
     _, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
-    if err or not html:
-        return None
+    static = None if err or not html else _static_text(html, limit)
+    if static and len(static) >= 200:
+        return static
+    return reader_text(href, config, limit) or static
+
+
+def _static_text(html: str, limit: int) -> Optional[str]:
     head = [m.group(1) for m in _TITLE.finditer(html)][:1]
     head += [c.group(1) for m in _META.finditer(html) if (c := _CONTENT.search(m.group(0)))]
     body = _BREAK.sub("\n", _DROP.sub(" ", html))

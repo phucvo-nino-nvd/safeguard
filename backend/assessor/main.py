@@ -273,6 +273,8 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     if hit is not None and not (live_skipped and config.assistant.allow_network):
         return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
+    if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
+        raw = _read_page(store, session_id, att, config) or raw
     if raw:
         artifact = refresh_entities(EmailArtifact.model_validate_json(raw))
     elif att.get("text"):
@@ -283,6 +285,33 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     remember(artifact, result)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
     return result
+
+
+def _read_page(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[str]:
+    from detectors.analyzers.web_live import page_text
+    from intake.main import evidence_text, ingest_text
+    url = att["text"].strip()
+    page = page_text(url, config)
+    if not page:
+        return None
+    artifact = ingest_text(f"{url}\n{page}", SourceType.URL)
+    artifact.artifact_id = att["artifact_id"]
+    raw = artifact.model_dump_json()
+    store.set_evidence(session_id, att["artifact_id"], evidence_text(artifact), raw)
+    att["text"] = evidence_text(artifact)
+    _reextract(store, session_id, config)
+    return raw
+
+
+def _reextract(store: SessionStore, session_id: str, config: Config) -> None:
+    from extractor.main import extract_session
+    from investigator.client import make_client
+    if not store.get_facts(session_id):
+        return
+    try:
+        extract_session(store, session_id, make_client(config), config.assistant.model)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("re-extract after page read failed: %s", exc)
 
 
 def _quotes(f: Finding) -> list[str]:
@@ -449,11 +478,10 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     Deterministic, no LLM call: it reads what the evidence upload and /extract stored.
     """
     atts = store.get_attachments(session_id)
-    versions = store.get_facts(session_id)
-    facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
-
     engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
+    versions = store.get_facts(session_id)
+    facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
         tagged += [(f, None) for f in detect_transaction(facts)]
