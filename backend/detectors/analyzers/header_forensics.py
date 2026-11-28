@@ -123,7 +123,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_RECEIVED_MISSING_TIMESTAMP",
                     severity=Severity.LOW,
-                    title="Received hop(s) without a timestamp",
+                    title="Chặng chuyển thư không có thời gian",
                     description=(
                         "One or more hops carry no parseable date, so inter-hop timing "
                         "cannot be validated for those segments."
@@ -146,7 +146,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_RECEIVED_NEGATIVE_DELAY",
                         severity=Severity.MEDIUM,
-                        title="Time travel in delivery path",
+                        title="Thời gian chuyển thư bị ngược",
                         description=(
                             f"Hop {h.index} is timestamped {abs(d):.0f}s *before* the older "
                             "hop below it. A newer hop cannot precede an older one; a "
@@ -163,7 +163,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_RECEIVED_HUGE_GAP",
                         severity=Severity.LOW,
-                        title="Large gap between delivery hops",
+                        title="Khoảng trễ lớn giữa các chặng chuyển thư",
                         description=(
                             f"Hop {h.index} sat {d / 3600:.1f}h after the previous hop. "
                             "Unusually long dwell can indicate a parked or spliced message."
@@ -187,7 +187,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_RECEIVED_PRIVATE_ZIGZAG",
                         severity=Severity.MEDIUM,
-                        title="Public->private->public hop zig-zag",
+                        title="Đường chuyển thư đi vòng qua mạng nội bộ",
                         description=(
                             "A private/reserved IP appears between two public hops. Internet "
                             "transit does not detour through private address space; a "
@@ -212,7 +212,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_RECEIVED_PRIVATE_ORIGIN",
                     severity=Severity.LOW,
-                    title="Private IP at expected public origin",
+                    title="Nơi gửi là địa chỉ IP nội bộ",
                     description=(
                         f"The oldest hop presents a private/reserved source IP "
                         f"({oldest.from_ip}) where a public internet sender is expected."
@@ -239,7 +239,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_SPF_FAIL",
                     severity=Severity.MEDIUM,
-                    title="Declared SPF fail",
+                    title="Email không qua kiểm tra SPF",
                     description="The receiving MTA reported SPF=fail: the sending IP is not "
                     "authorised for the envelope-from domain.",
                     category=Category.AUTH,
@@ -257,7 +257,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_SPF_SOFTFAIL",
                     severity=Severity.LOW,
-                    title="Declared SPF softfail",
+                    title="Email không chắc qua kiểm tra SPF",
                     description="SPF=softfail: the domain's policy discourages but does not "
                     "forbid this sending IP (~all).",
                     category=Category.AUTH,
@@ -365,7 +365,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_FROM_RETURNPATH_MISMATCH",
                     severity=Severity.MEDIUM,
-                    title="From and Return-Path domains diverge",
+                    title="Tên miền người gửi khác tên miền nhận thư trả về",
                     description=(
                         f"Visible From is '{from_dom}' but bounces (Return-Path / envelope "
                         f"sender) go to '{rp_dom}'. Legitimate senders normally align these; "
@@ -391,7 +391,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_REPLYTO_MISMATCH",
                         severity=Severity.MEDIUM,
-                        title="Reply-To domain differs from From",
+                        title="Thư trả lời sẽ gửi tới tên miền khác người gửi",
                         description=(
                             f"Replies would be routed to '{rt_dom}', not the sender's own "
                             f"domain '{from_dom}'. This silently diverts responses and is a "
@@ -415,7 +415,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_SENDER_MISMATCH",
                     severity=Severity.LOW,
-                    title="Sender domain differs from From",
+                    title="Tên miền Sender khác người gửi",
                     description=(
                         f"The Sender header ('{sender_dom}') differs from From ('{from_dom}'). "
                         "Common for mailing lists, but worth noting on unexpected mail."
@@ -459,7 +459,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_DISPLAY_NAME_BRAND_SPOOF",
                         severity=Severity.HIGH,
-                        title=f"Display name impersonates '{brand}'",
+                        title=f"Tên người gửi giả danh '{brand}'",
                         description=(
                             f"The From display name '{artifact.from_name}' invokes the brand "
                             f"'{brand}', but the sending domain '{from_dom}' does not belong "
@@ -502,7 +502,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     self.finding(
                         id="HEADER_LOOKALIKE_SENDER_DOMAIN",
                         severity=Severity.HIGH,
-                        title=f"Sender domain looks like '{brand}'",
+                        title=f"Tên miền người gửi nhái '{brand}'",
                         description=(
                             f"The sending domain '{from_dom}' contains a label '{tok}' that "
                             f"matches the brand '{brand}' via {kind}. Likely a "

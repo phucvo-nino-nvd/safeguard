@@ -197,7 +197,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_EMPTY_OR_TRUNCATED",
                     severity=Severity.LOW,
-                    title=f"Empty or truncated attachment: {name}",
+                    title=f"Tệp đính kèm rỗng hoặc bị cắt: {name}",
                     description="Attachment has zero bytes (truncated or stripped); cannot inspect content.",
                     evidence=base_evidence,
                     confidence=0.6,
@@ -253,7 +253,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_DOUBLE_EXTENSION",
                     severity=Severity.HIGH,
-                    title=f"Deceptive double extension: {name}",
+                    title=f"Tệp giả đuôi kép: {name}",
                     description=(
                         f"Filename ends in an executable extension '.{final}' behind a "
                         f"document-looking one ('.{exts[-2]}'). Classic disguise to trick "
@@ -270,7 +270,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_EXECUTABLE_EXTENSION",
                     severity=Severity.HIGH,
-                    title=f"Executable attachment: {name}",
+                    title=f"Tệp đính kèm là chương trình chạy được: {name}",
                     description=f"Attachment carries a directly-executable extension '.{final}'.",
                     evidence={**base, "extension_chain": exts},
                     confidence=0.85,
@@ -293,7 +293,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id="ATTACH_TYPE_MISMATCH",
                 severity=Severity.HIGH,
-                title=f"Declared type does not match real bytes: {att.filename}",
+                title=f"Loại tệp khai báo không khớp nội dung thật: {att.filename}",
                 description=(
                     f"Extension '.{final}' implies {sorted(expected)}, but the leading bytes "
                     f"identify a '{magic_type}' file. The label is likely forged to bypass "
@@ -320,7 +320,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_ZIP_UNREADABLE",
                     severity=Severity.LOW,
-                    title=f"Unreadable ZIP container: {name}",
+                    title=f"Không đọc được tệp ZIP: {name}",
                     description=f"Bytes start like a ZIP but the archive could not be listed: {exc}.",
                     evidence={**base, "error": str(exc)},
                     confidence=0.5,
@@ -368,7 +368,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_MACRO_AUTOEXEC",
                     severity=Severity.HIGH,
-                    title=f"Auto-executing macro with execution primitive: {name}",
+                    title=f"Macro tự chạy và có lệnh thực thi: {name}",
                     description=(
                         f"vbaProject.bin contains autoexec trigger(s) {autoexec} together with "
                         f"execution keyword(s) {suspicious}. An autoexec procedure (e.g. AutoOpen / "
@@ -387,7 +387,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_MACRO_AUTOEXEC",
                     severity=Severity.HIGH,
-                    title=f"Auto-executing macro trigger: {name}",
+                    title=f"Macro tự chạy khi mở tệp: {name}",
                     description=(
                         f"vbaProject.bin contains autoexec trigger(s) {autoexec} that run automatically "
                         "on document open. Detected via static byte scan; nothing was executed."
@@ -403,7 +403,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_MACRO_PRESENT",
                     severity=Severity.MEDIUM,
-                    title=f"Office macro present: {name}",
+                    title=f"Tệp Office có macro: {name}",
                     description=(
                         "The OOXML document embeds a VBA project (vbaProject.bin). No autoexec "
                         "trigger was seen in a static scan, but macros are a common payload host."
@@ -473,7 +473,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_ARCHIVE_ENCRYPTED",
                     severity=Severity.MEDIUM,
-                    title=f"Password-protected archive: {name}",
+                    title=f"Tệp nén có mật khẩu: {name}",
                     description=(
                         "Archive is encrypted, so its contents cannot be inspected statically. "
                         "Password-protected archives are frequently used to smuggle malware past "
@@ -497,7 +497,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_ARCHIVE_EXECUTABLE_ENTRY",
                     severity=Severity.HIGH,
-                    title=f"Archive contains executable/masquerading entries: {name}",
+                    title=f"Tệp nén chứa chương trình hoặc tệp giả dạng: {name}",
                     description=(
                         f"Zip entries with executable or double extensions: {bad_entries[:10]}. "
                         "Archiving an executable is a common way to bypass attachment filters."
@@ -513,7 +513,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_ARCHIVE_NESTED",
                     severity=Severity.LOW,
-                    title=f"Nested archive inside {name}",
+                    title=f"Tệp nén lồng trong {name}",
                     description=(
                         f"Archive contains further archive(s): {nested[:10]}. Nesting is used to "
                         "frustrate scanners and hide payloads."

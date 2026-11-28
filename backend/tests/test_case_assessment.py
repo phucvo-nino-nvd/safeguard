@@ -327,6 +327,12 @@ def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monke
     sm._cache.clear()
     again = am.assess_case(st, sid, cfg)
     assert len(calls) == 1 and again.score == first.score
+    monkeypatch.setattr(sm, "RESULT_VERSION", sm.RESULT_VERSION + 1)
+    sm._cache.clear()
+    am.assess_case(st, sid, cfg)
+    sm._cache.clear()
+    am.assess_case(st, sid, cfg)
+    assert len(calls) == 2
 
 
 def test_each_evidence_lists_the_tools_that_ran_on_it():

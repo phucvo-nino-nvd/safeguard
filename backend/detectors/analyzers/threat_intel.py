@@ -220,7 +220,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             if rep["reputation"] == "malicious":
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_DOMAIN", severity=Severity.HIGH,
-                    title=f"Domain '{dom}' is on a phishing feed",
+                    title=f"Tên miền '{dom}' nằm trong danh sách lừa đảo",
                     description=f"'{dom}' matches the local threat-intel data ({rep['detail']}).",
                     evidence={"domain": dom, "sources": rep["sources"]},
                     confidence=0.85, recommendation="Block and report. Treat any link as hostile.",
@@ -237,7 +237,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             if rep["reputation"] == "malicious" and dom["reputation"] != "malicious":
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_URL", severity=Severity.HIGH,
-                    title="URL flagged by threat intelligence",
+                    title="Link nằm trong danh sách cảnh báo",
                     description=f"The link is flagged malicious ({rep.get('detail') or 'listed'}).",
                     evidence={"href": defang(u.href), "sources": rep["sources"]},
                     confidence=0.85, tags=["intel", "reputation", "url"],
@@ -322,7 +322,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             if rep["reputation"] == "malicious":
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_IP", severity=Severity.HIGH,
-                    title=f"Origin IP {ip} has a bad reputation",
+                    title=f"IP gửi {ip} có tiếng xấu",
                     description=f"{ip} is flagged by threat intelligence ({rep['detail']}).",
                     evidence={"ip": ip, "sources": rep["sources"]},
                     confidence=0.8, tags=["intel", "reputation", "ip"], defense_ref="D3-IPR",

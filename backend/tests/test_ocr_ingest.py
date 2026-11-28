@@ -233,3 +233,10 @@ def test_addresses_from_pins_and_street_lines_not_from_buyer_or_prices():
     assert extract_addresses("Địa chỉ: 45/2B Nguyễn Trãi, P.3, Q.5, TP.HCM") == ["45/2B Nguyễn Trãi, P.3, Q.5, TP.HCM"]
     for none in ("Bán 2 máy, HCM", "Giá 9tr8, ship toàn quốc, HCM", "13PRO MAX 128/256/512 GÓP", "[right] em ở 12 Lê Lợi, Q1, HCM"):
         assert extract_addresses(none) == []
+
+
+def test_only_real_phone_shapes_count_as_phones():
+    from intake.main import extract_entities
+    assert extract_entities("0355-62599-90108 STK 0123456789012")["phones"] == []
+    assert extract_entities("gọi 0902.673.608 hoặc +84 902 673 608, tổng đài 1900 1234")["phones"] == [
+        "0902.673.608", "+84 902 673 608", "1900 1234"]

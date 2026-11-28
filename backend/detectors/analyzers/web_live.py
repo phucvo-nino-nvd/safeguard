@@ -267,7 +267,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             return []
         return [self.finding(
             id="WEB_REDIRECT_DECODED", severity=Severity.MEDIUM,
-            title="Hidden redirect target decoded from URL",
+            title="Link giấu một địa chỉ đích khác bên trong",
             description=(
                 "A query parameter encodes a different destination (base64/url-encoded). "
                 "The visible link masks where the click actually lands."
@@ -357,7 +357,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if age_days < _YOUNG_DOMAIN_DAYS:
             return [self.finding(
                 id="WEB_DOMAIN_YOUNG", severity=Severity.HIGH,
-                title=f"Destination domain '{domain}' is only {age_days} days old",
+                title=f"Tên miền '{domain}' mới đăng ký {age_days} ngày",
                 description=(
                     f"'{domain}' was registered on {reg.date().isoformat()} ({age_days}d ago). "
                     "Freshly registered domains are a hallmark of phishing infrastructure."
@@ -420,7 +420,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if recent:
             return out + [self.finding(
                 id="WEB_CT_RECENT", severity=Severity.MEDIUM,
-                title=f"Very recent TLS certificate for {domain}",
+                title=f"Chứng chỉ bảo mật của {domain} vừa mới cấp",
                 description=(
                     f"A certificate for '{domain}' was issued on {newest.date().isoformat()} — "
                     "fresh certificates often accompany just-stood-up phishing pages."
@@ -446,7 +446,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if age_days < _YOUNG_DOMAIN_DAYS:
             return self.finding(
                 id="WEB_DOMAIN_YOUNG", severity=Severity.MEDIUM,
-                title=f"Domain '{domain}' got its first certificate {age_days} days ago",
+                title=f"Tên miền '{domain}' mới có chứng chỉ bảo mật đầu tiên {age_days} ngày trước",
                 description=(
                     f"No registration date (RDAP has none for this TLD); the first certificate for '{domain}' "
                     f"was issued {first.date().isoformat()}. The domain may be older, but a site this new is a risk sign."
@@ -524,7 +524,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if detect_credential_form(html):
             out.append(self.finding(
                 id="WEB_CREDENTIAL_FORM", severity=Severity.HIGH,
-                title=f"Credential-harvesting form on {page_host}",
+                title=f"Trang {page_host} có ô đòi nhập mật khẩu",
                 description=(
                     "The page hosts a login/password form. On a link arriving via message, "
                     "this is a classic credential-phishing landing page."
@@ -538,7 +538,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             if is_external_action(action, page_host):
                 out.append(self.finding(
                     id="WEB_EXTERNAL_FORM_ACTION", severity=Severity.HIGH,
-                    title=f"Form on {page_host} submits to an external domain",
+                    title=f"Biểu mẫu trên {page_host} gửi dữ liệu sang tên miền khác",
                     description=(
                         f"A form posts to '{_host_of(action)}', a different registrable domain "
                         "than the page — data typed here leaves for a third party."
@@ -551,7 +551,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if _OBFUSCATED_JS_RE.search(html):
             out.append(self.finding(
                 id="WEB_OBFUSCATED_JS", severity=Severity.MEDIUM,
-                title=f"Obfuscated JavaScript on {page_host}",
+                title=f"Trang {page_host} có mã JavaScript bị làm rối",
                 description=(
                     "The page contains packed/base64/hex-encoded JavaScript. Obfuscation is "
                     "commonly used to hide credential exfiltration or redirect logic."

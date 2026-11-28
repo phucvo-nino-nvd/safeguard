@@ -366,7 +366,7 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_HIDDEN_TEXT",
                 severity=Severity.MEDIUM,
-                title="Hidden text detected in the HTML body",
+                title="Có chữ bị ẩn trong nội dung email",
                 description=(
                     "The HTML contains text styled to be invisible to humans "
                     "(white-on-white, display:none, opacity:0, or font-size:0). This is a "

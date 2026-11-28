@@ -744,7 +744,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             artifact,
             id="SCAM_QR_URL",
             severity=Severity.MEDIUM,
-            title="QR code in the image links out (possible quishing)",
+            title="Mã QR trong ảnh dẫn ra một link (có thể là lừa qua QR)",
             description=(
                 "The screenshot contains a QR code that resolves to a link. QR codes hide the "
                 "destination from the human eye and increasingly route victims to credential or "

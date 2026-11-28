@@ -60,7 +60,17 @@ MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
 _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
 _EMAIL_RE = re.compile(r"(?<![/\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE_START = re.compile(r"\+|0|84|1[89]00")
+
+
+def _is_phone(raw: str) -> bool:
+    d = re.sub(r"\D", "", raw)
+    if d.startswith("84") and not raw.startswith("0"):
+        return len(d) in (11, 12)
+    if d.startswith("0"):
+        return len(d) == 10 or (len(d) == 11 and d.startswith("02"))
+    if d.startswith(("1800", "1900")):
+        return 8 <= len(d) <= 10
+    return raw.startswith("+") and 8 <= len(d) <= 15
 _PROVINCES = (
     "hcm|ho chi minh|sai gon|ha noi|da nang|hai phong|can tho|an giang|ba ria vung tau|vung tau|bac giang|bac kan|"
     "bac lieu|bac ninh|ben tre|binh dinh|binh duong|binh phuoc|binh thuan|ca mau|cao bang|dak ?lak|dak ?nong|"
@@ -114,8 +124,7 @@ def extract_entities(text: str) -> dict:
             if cand and cand not in seen:
                 seen.add(cand)
                 urls.append(cand)
-    phones = [m.group(0).strip() for m in _PHONE_RE.finditer(text)
-              if 6 <= len(re.sub(r"\D", "", m.group(0))) <= 15 and _PHONE_START.match(m.group(0))]
+    phones = [m.group(0).strip() for m in _PHONE_RE.finditer(text) if _is_phone(m.group(0).strip())]
     handles = [f"@{m.group(1)}" for m in _HANDLE_RE.finditer(text)]
     emails = [m.group(0) for m in _EMAIL_RE.finditer(text)]
     return {"urls": urls, "phones": list(dict.fromkeys(phones)), "handles": list(dict.fromkeys(handles)),

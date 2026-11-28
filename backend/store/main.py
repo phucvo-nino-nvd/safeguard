@@ -38,6 +38,8 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+RESULT_VERSION = 2
+
 class SessionStore:
     def __init__(self, config: Config):
         self.db_path = ROOT / config.assistant.db_path
@@ -64,6 +66,8 @@ class SessionStore:
         for col in ("text", "artifact", "result"):  # DBs created before these columns existed
             if col not in have:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
+        if "result_v" not in have:
+            conn.execute("ALTER TABLE attachments ADD COLUMN result_v INTEGER")
         if "titled" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
             conn.execute("ALTER TABLE sessions ADD COLUMN titled INTEGER NOT NULL DEFAULT 0")
         conn.commit()
@@ -173,9 +177,9 @@ class SessionStore:
         aid = uuid.uuid4().hex[:16]
         conn = self.connect()
         conn.execute(
-            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact,result) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json, result_json))
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact,result,result_v) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json, result_json, RESULT_VERSION))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
@@ -198,13 +202,14 @@ class SessionStore:
 
     def get_result_json(self, sid: str, artifact_id: str) -> Optional[str]:
         r = self.connect().execute(
-            "SELECT result FROM attachments WHERE session_id=? AND artifact_id=? AND result IS NOT NULL "
-            "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id)).fetchone()
+            "SELECT result FROM attachments WHERE session_id=? AND artifact_id=? AND result IS NOT NULL AND result_v=? "
+            "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id, RESULT_VERSION)).fetchone()
         return r[0] if r else None
 
     def set_result_json(self, sid: str, artifact_id: str, result_json: str) -> None:
         conn = self.connect()
-        conn.execute("UPDATE attachments SET result=? WHERE session_id=? AND artifact_id=?", (result_json, sid, artifact_id))
+        conn.execute("UPDATE attachments SET result=?, result_v=? WHERE session_id=? AND artifact_id=?",
+                     (result_json, RESULT_VERSION, sid, artifact_id))
         conn.commit()
 
     # -- extracted facts (versions) -----------------------------------------

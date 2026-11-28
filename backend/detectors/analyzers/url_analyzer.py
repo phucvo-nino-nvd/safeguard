@@ -163,7 +163,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_DANGEROUS_SCHEME",
                 severity=Severity.MEDIUM,
-                title=f"Link uses a non-web scheme ({scheme}:)",
+                title=f"Link không phải trang web ({scheme}:)",
                 description=(
                     f"The link uses the '{scheme}:' scheme, which can smuggle inline "
                     "payloads or script rather than navigate to a page."
@@ -196,7 +196,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_BRAND_IN_SUBDOMAIN",
                 severity=Severity.HIGH,
-                title=f"Brand name '{matched_brands[0]}' hidden in the subdomain",
+                title=f"Tên '{matched_brands[0]}' bị giấu trong tên miền phụ",
                 description=(
                     f"'{matched_brands[0]}' appears as a subdomain label of the "
                     f"unrelated registered domain '{reg}'. The browser only trusts "
@@ -214,7 +214,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_PUNYCODE_HOST",
                 severity=Severity.MEDIUM,
-                title="Punycode (IDN) host — possible homoglyph spoof",
+                title="Tên miền dùng ký tự lạ, có thể nhái chữ giống hệt",
                 description=(
                     f"Host '{host}' is punycode-encoded (xn--). Internationalised "
                     "domain names are frequently used to register visual lookalikes "
@@ -233,7 +233,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="URL_HOMOGLYPH_BRAND",
                     severity=Severity.HIGH,
-                    title=f"Homoglyph host resolves to brand '{hit}'",
+                    title=f"Tên miền dùng chữ nhìn giống '{hit}'",
                     description=(
                         f"Registered domain '{reg}' contains confusable characters; "
                         f"its ASCII skeleton '{reg_skel}' matches the brand '{hit}'. "
@@ -255,7 +255,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_SHORTENER",
                 severity=Severity.MEDIUM,
-                title=f"Link hidden behind shortener '{reg}'",
+                title=f"Link bị giấu sau dịch vụ rút gọn '{reg}'",
                 description=(
                     f"The destination is masked by the URL shortener '{reg}'. The real "
                     "landing page cannot be seen without following the redirect."
@@ -296,7 +296,7 @@ class UrlAnalyzer(BaseAnalyzer):
         return [self.finding(
             id="URL_DISPLAY_HREF_MISMATCH",
             severity=Severity.HIGH,
-            title="Displayed link text points to a different domain than the href",
+            title="Chữ hiển thị của link khác nơi link thật sự dẫn tới",
             description=(
                 f"The link text reads '{disp_host}' (domain '{disp_reg}') but the href "
                 f"actually goes to '{host}' (domain '{reg}'). The visible text is a decoy."
@@ -327,7 +327,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 return [self.finding(
                     id="URL_TYPOSQUAT",
                     severity=Severity.HIGH,
-                    title=f"Domain looks like a typosquat of '{brand}'",
+                    title=f"Tên miền nhái '{brand}'",
                     description=(
                         f"The domain label '{label}' is {dist} edit(s) from the brand "
                         f"'{brand}' — close enough to be a deliberate misspelling."
@@ -355,7 +355,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_IP_HOST",
                 severity=Severity.MEDIUM,
-                title="Link points to a raw IP address",
+                title="Link trỏ thẳng tới địa chỉ IP",
                 description=(
                     f"The host is a raw IP ({host}){' — a private/internal address' if priv else ''}. "
                     "Legitimate brands use named domains, not bare IPs."
@@ -373,7 +373,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_USERINFO_AUTHORITY",
                 severity=Severity.HIGH,
-                title="Link embeds userinfo before the real host",
+                title="Link chèn chữ đánh lừa trước tên miền thật",
                 description=(
                     f"The authority contains '{userinfo}@' before the real host '{host}'. "
                     "Everything before the '@' is ignored by the browser and is used to "
@@ -390,7 +390,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_EXCESSIVE_SUBDOMAINS",
                 severity=Severity.LOW,
-                title="Unusually deep subdomain chain",
+                title="Tên miền có quá nhiều tầng",
                 description=(
                     f"The host has {len(subs)} subdomain labels ({'.'.join(subs)}), a "
                     "pattern used to bury a hostile registered domain or pad brand names."
@@ -407,7 +407,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_NONSTANDARD_PORT",
                 severity=Severity.LOW,
-                title=f"Link uses a non-standard port ({port})",
+                title=f"Link dùng cổng lạ ({port})",
                 description=(
                     f"The URL targets port {port} over {scheme or 'an unknown scheme'}, "
                     "unusual for a public brand endpoint."
@@ -422,7 +422,7 @@ class UrlAnalyzer(BaseAnalyzer):
             out.append(self.finding(
                 id="URL_ENCODED_HOST",
                 severity=Severity.MEDIUM,
-                title="Percent-encoding inside the host",
+                title="Tên miền bị mã hóa ký tự",
                 description=(
                     f"The host '{host}' contains percent-encoded bytes, a trick to "
                     "obscure the true destination from casual inspection."
@@ -448,7 +448,7 @@ class UrlAnalyzer(BaseAnalyzer):
         return [self.finding(
             id="URL_LURE_DOMAIN",
             severity=Severity.MEDIUM,
-            title="Domain built from credential-lure keywords",
+            title="Tên miền ghép từ các từ dụ đăng nhập",
             description=(
                 f"The registered domain '{reg}' is assembled from account/verification "
                 f"lure words ({', '.join(tokens)}). Legitimate services rarely register "
@@ -529,7 +529,7 @@ class UrlAnalyzer(BaseAnalyzer):
             if blocked and blocked[0] == "internal":
                 out.append(self.finding(
                     id="URL_REDIRECT_BLOCKED_INTERNAL", severity=Severity.HIGH,
-                    title="Redirect targets an internal address — blocked",
+                    title="Link chuyển hướng vào địa chỉ nội bộ, đã chặn",
                     description=(
                         f"A hop in this link's redirect chain pointed at '{blocked[1]}', which "
                         "resolves to a private/internal address. Scop3 refused to dial it. A "
@@ -543,7 +543,7 @@ class UrlAnalyzer(BaseAnalyzer):
             elif blocked and blocked[0] == "host":
                 out.append(self.finding(
                     id="URL_REDIRECT_BLOCKED_HOST", severity=Severity.MEDIUM,
-                    title="Redirect left the allowlist — stopped",
+                    title="Link chuyển hướng ra ngoài danh sách cho phép, đã dừng",
                     description=(
                         f"The redirect chain tried to reach '{blocked[1]}', which is not on the "
                         "configured host_allowlist, so resolution stopped there."
@@ -555,7 +555,7 @@ class UrlAnalyzer(BaseAnalyzer):
             if excessive:
                 out.append(self.finding(
                     id="URL_REDIRECT_EXCESSIVE", severity=Severity.MEDIUM,
-                    title="Excessive redirect chain",
+                    title="Link chuyển hướng quá nhiều lần",
                     description=(f"The link kept redirecting past the cap of {ucfg.max_redirects} hops."),
                     evidence={"href": fanged, "max_redirects": ucfg.max_redirects},
                     confidence=0.6, tags=["url", "redirect"],
@@ -564,7 +564,7 @@ class UrlAnalyzer(BaseAnalyzer):
             if final_host and final_host != host0 and not blocked:
                 out.append(self.finding(
                     id="URL_REDIRECT_LANDING", severity=Severity.MEDIUM,
-                    title="Link redirects to a different host",
+                    title="Link chuyển hướng sang tên miền khác",
                     description=(
                         f"The link resolved (via HEAD, no page rendered) from '{host0}' to a "
                         f"different landing host '{final_host}'."

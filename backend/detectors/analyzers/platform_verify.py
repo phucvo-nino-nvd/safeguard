@@ -306,7 +306,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
             brand, why = evoked
             out.append(self.finding(
                 id="BRAND_IMPERSONATION", severity=Severity.HIGH,
-                title=f"Brand impersonation: host evokes '{brand}' but domain is not official",
+                title=f"Giả danh '{brand}': link mang tên thương hiệu nhưng không phải tên miền chính thức",
                 description=(
                     f"The host '{host}' evokes the brand '{brand}' ({why}), yet its registrable "
                     f"domain '{reg}' is not among {brand}'s official domains. The browser trusts "
@@ -335,7 +335,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
             if not (evoked and evoked[0] == brand and _split_domain(target)[0] in host.split(".")):
                 out.append(self.finding(
                     id="BRAND_TYPOSQUAT", severity=Severity.HIGH,
-                    title=f"Typosquat of official domain '{target}'",
+                    title=f"Tên miền nhái tên miền chính thức '{target}'",
                     description=(
                         f"'{reg}' is a near-miss permutation of '{brand}'s official domain "
                         f"'{target}' (character edit / homoglyph / TLD swap). Registering a "
