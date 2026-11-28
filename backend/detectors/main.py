@@ -50,7 +50,9 @@ _SAFE_PAYMENT = _rx(r"\bcod\b", r"\bnhan\s+hang\s+(?:roi\s+)?(?:moi\s+)?(?:tra|t
                     r"\bgiao\s+dich\s+truc\s+tiep\b", r"\bcash\s+on\s+delivery\b", r"\bin\s+person\b")
 _AVOID_MEETING = _rx(r"\b(?:dang\s+)?o\s+xa\b", r"\bkhong\s+(?:the\s+)?gap\s+(?:duoc|truc\s+tiep|mat)\b",
                      r"\bchi\s+(?:ship|gui\s+hang|giao\s+qua)\b", r"\b(?:di\s+cong\s+tac|o\s+nuoc\s+ngoai)\b",
-                     r"\bkhong\s+(?:cho\s+)?xem\s+(?:may|hang)\b", r"\bcan'?t\s+meet\b", r"\bshipping\s+only\b")
+                     r"\bkhong\s+(?:cho\s+)?xem\s+(?:may|hang)\b",
+                     r"\bkhong\s+(?:cho\s+|the\s+)?(?:qua|den|ghe|ra|toi)\s+(?:shop|cua\s+hang|tiem)\b",
+                     r"\bcan'?t\s+meet\b", r"\bshipping\s+only\b")
 _OFF_PLATFORM = _rx(r"\b(?:qua|sang|ib|inbox|nhan\s+tin|lien\s+he)\s+(?:qua\s+)?(?:zalo|telegram|facebook|fb|messenger)\b",
                     r"\bngoai\s+(?:san|app)\b", r"\bkhong\s+(?:qua|dung)\s+(?:san|shopee|lazada|cho\s+tot)\b",
                     r"\bhuy\s+don\b", r"\boutside\s+(?:the\s+)?(?:platform|app)\b")
@@ -320,7 +322,213 @@ def _detect_channel_trust(facts: TransactionFacts, *, today: Optional[date] = No
     )]
 
 
-def detect_transaction(facts: TransactionFacts, vietqrs: Optional[list[dict]] = None) -> list[Finding]:
+_IN_PERSON_SHOP = _rx(
+    r"\b(?:qua|den|ghe|ra|toi)\s+(?:shop|cua\s+hang|tiem)\b",
+    r"\b(?:xem|check|test|kiem\s+tra)\s+(?:may|hang)\s+(?:thoai\s+mai|truc\s+tiep|tai\s+cho)\b",
+)
+_HOLD_REASON = _rx(
+    r"\b(?:giu\s+(?:may|hang|do|slot)|hen\s+(?:ngay|cuoi\s+tuan|qua\s+lay)|cuoi\s+tuan\s+(?:qua|len|ghe)|de\s+danh|cho\s+(?:qua|den)\s+lay)\b"
+)
+_BIZ_ACCOUNT = re.compile(
+    r"\b(?:cong\s+ty|cty|tnhh|co\s+phan|cp|khach\s+san|hotel|resort|homestay|villa|hostel|du\s+lich|travel|hospitality|group|doanh\s+nghiep|ho\s+kinh\s+doanh|hkd|lodge|retreat)\b",
+    re.IGNORECASE,
+)
+_LODGING_STOP = {
+    "phong", "dat", "book", "booking", "khach", "san", "hotel", "resort", "homestay", "villa", "hostel",
+    "dem", "view", "bien", "nui", "gia", "re", "combo", "voucher", "deluxe", "vip", "standard", "suite",
+    "doi", "don", "family", "cuoi", "tuan", "da", "lat", "nang", "phu", "quoc", "nha", "trang", "vung",
+    "tau", "ha", "noi", "hcm", "tp", "sapa", "hoi", "an",
+}
+_LODGING_EXPLICIT = re.compile(r"\b(?:khach\s+san|hotel|resort|villa)\b", re.IGNORECASE)
+_LODGING_REFUSE_OFFICIAL = _rx(
+    r"\bkhong\s+(?:nhan|cho)\s+thanh\s+toan\s+(?:tai\s+quay|khi\s+nhan\s+phong|qua\s+(?:booking|agoda|traveloka|app|san))\b",
+    r"\bkhong\s+qua\s+(?:booking|agoda|traveloka|app|san)\b",
+    r"\bchi\s+(?:nhan\s+)?(?:ck|chuyen\s+khoan)\s+truc\s+tiep\b",
+)
+_URL_IN_TEXT = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+_SE_RULES: dict[str, tuple[Severity, float, str, str, str]] = {
+    "artificial_scarcity": (
+        Severity.LOW,
+        0.6,
+        "Thao túng tâm lý: tạo khan hiếm giả",
+        "Người bán tạo cảm giác sắp hết hàng/nhiều người hỏi để thúc ép bạn quyết định vội vàng.",
+        "Giữ bình tĩnh kiểm chứng đầy đủ; không chuyển cọc chỉ vì sợ mất suất.",
+    ),
+    "time_pressure": (
+        Severity.MEDIUM,
+        0.65,
+        "Thao túng tâm lý: ép quyết định gấp",
+        "Người bán đặt giới hạn thời gian ngắn ép chuyển tiền ngay.",
+        "Từ chối chuyển khoản khi đang bị hối thúc; dành thời gian kiểm tra kỹ thông tin.",
+    ),
+    "channel_isolation": (
+        Severity.MEDIUM,
+        0.7,
+        "Thao túng tâm lý: kéo ra khỏi kênh có bảo vệ",
+        "Người bán tìm cách chuyển giao dịch sang kênh riêng tư không có bảo vệ người mua.",
+        "Giữ liên hệ và thanh toán qua nền tảng có bảo vệ hoặc giao dịch trực tiếp.",
+    ),
+    "authority_spoof": (
+        Severity.MEDIUM,
+        0.7,
+        "Thao túng tâm lý: mượn danh uy tín / tổ chức",
+        "Người bán viện dẫn danh nghĩa công ty/chính chủ/bên trung gian để tạo lòng tin nhận cọc.",
+        "Tự tra cứu và gọi trực tiếp hotline chính thức của đơn vị được nhắc tới để đối chiếu.",
+    ),
+    "unverified_upfront": (
+        Severity.MEDIUM,
+        0.75,
+        "Thao túng tâm lý: đòi trả trước không cho kiểm chứng",
+        "Người bán yêu cầu chuyển tiền trước khi cho xem bằng chứng/mặt hàng/mã xác nhận hợp lệ.",
+        "Không chuyển tiền trước khi kiểm tra trực tiếp hoặc nhận mã xác thực qua kênh chính thức.",
+    ),
+    "cross_evidence_contradiction": (
+        Severity.MEDIUM,
+        0.7,
+        "Mâu thuẫn thông tin giữa các bằng chứng",
+        "Các chi tiết về giá, địa điểm hoặc danh tính giữa bài đăng và tin nhắn không khớp nhau.",
+        "Hỏi rõ điểm mâu thuẫn trước khi giao dịch; dừng ngay nếu người bán trả lời vòng vo.",
+    ),
+}
+
+
+def _chk_field(c, name: str):
+    return c.get(name) if isinstance(c, dict) else getattr(c, name, None)
+
+
+def _verified_shop_address(checks: Optional[list]) -> bool:
+    if not checks:
+        return False
+    if any(_chk_field(c, "check") == "place_reviews" and _chk_field(c, "status") == "hit" for c in checks):
+        return False
+    return any(
+        (_chk_field(c, "check") == "geocode" and _chk_field(c, "status") == "ok")
+        or (_chk_field(c, "check") == "place_reviews" and _chk_field(c, "status") in ("ok", "no_match"))
+        for c in checks
+    )
+
+
+def _detect_lodging(
+    facts: TransactionFacts,
+    vietqrs: Optional[list[dict]],
+    checks: Optional[list],
+    prepay: list[Fact],
+    pressure: list[Fact],
+    off: list[Fact],
+    seller_said: list[Fact],
+) -> list[Finding]:
+    """Lodging-specific fraud rules (personal account deposit & urgent unverified deposit)."""
+    out: list[Finding] = []
+    holder_fact = facts.account_holder or next(
+        (
+            Fact(
+                value=q["receiver_name"],
+                source=q.get("_source") or "vietqr",
+                quote=q.get("_quote") or q["receiver_name"],
+            )
+            for q in (vietqrs or [])
+            if q.get("receiver_name")
+        ),
+        None,
+    )
+    if holder_fact and not _BIZ_ACCOUNT.search(fold_vi(holder_fact.value)[0].lower()):
+        prop_text = fold_vi(
+            " ".join(
+                x for x in (
+                    facts.product.value if facts.product else "",
+                    facts.seller_name.value if facts.seller_name else "",
+                )
+                if x
+            )
+        )[0].lower()
+        prop_tokens = {
+            t for t in re.findall(r"[a-z]+", prop_text)
+            if len(t) >= 2 and t not in _LODGING_STOP
+        }
+        holder_tokens = set(re.findall(r"[a-z]+", fold_vi(holder_fact.value)[0].lower()))
+        if (
+            _LODGING_EXPLICIT.search(prop_text)
+            or (prop_tokens and not (prop_tokens & holder_tokens))
+            or (facts.seller_name and not _names_match(holder_fact.value, facts.seller_name.value))
+        ):
+            out.append(_txn(
+                "TXN_LODGING_PERSONAL_ACCOUNT",
+                Severity.HIGH,
+                "Đặt phòng nhưng chuyển cọc vào tài khoản cá nhân",
+                "Giao dịch đặt khách sạn/cơ sở lưu trú nhưng yêu cầu chuyển tiền vào STK đứng tên cá nhân khác tên cơ sở — đây là dấu hiệu rất phổ biến của bẫy fanpage/link đặt phòng giả.",
+                [f for f in (holder_fact, facts.product, facts.seller_name) if f],
+                confidence=0.8,
+                recommendation="Gọi trực tiếp hotline chính thức trên Google Maps/website của cơ sở lưu trú để xác nhận đúng tài khoản nhận cọc trước khi chuyển.",
+            ))
+
+    has_urgency = bool(pressure) or any(
+        c.technique in ("time_pressure", "artificial_scarcity") for c in facts.manipulation_cues
+    )
+    refuse_official = _hits(seller_said + [facts.payment_method, facts.deposit_reason], _LODGING_REFUSE_OFFICIAL)
+    has_unverified_link = (
+        any(_URL_IN_TEXT.search(f.quote) for f in facts.seller_requests)
+        or any(
+            _chk_field(c, "kind") in ("domain", "link") and _chk_field(c, "status") == "hit"
+            for c in (checks or [])
+        )
+    )
+    has_bad_channel = (
+        bool(off)
+        or bool(refuse_official)
+        or has_unverified_link
+        or any(c.technique == "channel_isolation" for c in facts.manipulation_cues)
+        or any(f.id == "TXN_LODGING_PERSONAL_ACCOUNT" for f in out)
+    )
+    if prepay and has_urgency and has_bad_channel:
+        se_cite = [
+            Fact(value=c.technique, source=c.source, quote=c.quote)
+            for c in facts.manipulation_cues
+            if c.technique in ("time_pressure", "artificial_scarcity", "channel_isolation")
+        ]
+        cite = [f for f in [*prepay, *pressure, *off, *refuse_official, *se_cite] if f is not None]
+        out.append(_txn(
+            "TXN_LODGING_URGENT_DEPOSIT",
+            Severity.HIGH,
+            "Thúc chuyển cọc đặt phòng gấp qua kênh chưa xác thực",
+            "Người bán hối thúc chuyển cọc giữ phòng gấp kèm kênh thanh toán cá nhân, link lạ hoặc từ chối thanh toán tại quầy / nền tảng chính thức.",
+            cite,
+            confidence=0.8,
+            recommendation="Không chuyển cọc gấp. Hãy kiểm tra phòng qua ứng dụng đặt phòng chính thức hoặc gọi thẳng lễ tân từ số niêm yết trên Google Maps.",
+        ))
+    return out
+
+
+def _detect_manipulation_cues(facts: TransactionFacts) -> list[Finding]:
+    """Emit one Finding per manipulation technique observed in grounded seller cues."""
+    grouped: dict[str, list[Fact]] = {}
+    for cue in facts.manipulation_cues:
+        if cue.technique not in _SE_RULES:
+            continue
+        grouped.setdefault(cue.technique, []).append(
+            Fact(value=cue.technique, source=cue.source, quote=cue.quote)
+        )
+    findings: list[Finding] = []
+    for tech, cite in grouped.items():
+        sev, conf, title, desc, rec = _SE_RULES[tech]
+        findings.append(_txn(
+            f"TXN_SE_{tech.upper()}",
+            sev,
+            title,
+            desc,
+            cite,
+            confidence=conf,
+            recommendation=rec,
+            technique=tech,
+        ))
+    return findings
+
+
+def detect_transaction(
+    facts: TransactionFacts,
+    vietqrs: Optional[list[dict]] = None,
+    checks: Optional[list] = None,
+) -> list[Finding]:
     """Second-hand purchase risk rules over grounded facts. Missing facts raise nothing here —
     deciding that "not enough evidence" is NOT "safe" is the assessor's job."""
     out: list[Finding] = []
@@ -333,16 +541,41 @@ def detect_transaction(facts: TransactionFacts, vietqrs: Optional[list[dict]] = 
                         recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
 
     prepay = ([facts.deposit] if facts.deposit else []) + _hits(facts.seller_requests + [facts.payment_method], _PREPAY)
-    safe = _hits([facts.payment_method] + facts.seller_requests, _SAFE_PAYMENT)
-    avoid = _hits(seller_said + [facts.payment_method], _AVOID_MEETING)
-    if prepay:
-        sev = Severity.MEDIUM if safe else Severity.HIGH
-        out.append(_txn("TXN_DEPOSIT_BEFORE_INSPECTION", sev, "Đòi cọc trước khi xem hàng",
-                        "Người bán đòi tiền trước khi bạn xem hàng"
-                        + (" — dù có COD/gặp mặt, cọc 'giữ hàng' vẫn là chiêu quen thuộc." if safe
-                           else ", không COD, không gặp mặt — đúng kịch bản lừa cọc."),
-                        prepay + safe, confidence=0.6 if safe else 0.8,
-                        recommendation="Chỉ trả tiền sau khi xem hàng tận nơi hoặc nhận COD có kiểm hàng."))
+    safe = _hits([facts.payment_method, facts.deposit_reason] + facts.seller_requests, _SAFE_PAYMENT)
+    avoid = _hits(seller_said + [facts.payment_method, facts.deposit_reason], _AVOID_MEETING)
+    if prepay and facts.deal_type != "lodging":
+        in_person = safe or _hits(
+            [facts.payment_method, facts.deposit_reason, facts.deposit] + seller_said,
+            _IN_PERSON_SHOP,
+        )
+        hold_reason = _hits(
+            [facts.deposit_reason, facts.deposit] + facts.seller_requests + facts.seller_claims,
+            _HOLD_REASON,
+        )
+        small_hold_deposit = bool(
+            facts.deposit_vnd
+            and facts.asking_price_vnd
+            and 0 < facts.deposit_vnd <= 1_000_000
+            and (facts.deposit_vnd / facts.asking_price_vnd) <= 0.15
+        )
+        if _verified_shop_address(checks) and in_person and not avoid and small_hold_deposit and hold_reason:
+            out.append(_txn(
+                "TXN_DEPOSIT_BEFORE_INSPECTION",
+                Severity.LOW,
+                "Đặt cọc nhỏ giữ hàng tại shop có địa chỉ rõ ràng",
+                f"Mức cọc nhỏ ({format_vnd(facts.deposit_vnd)}, <= 15% giá bán) để giữ hàng hẹn qua xem trực tiếp tại shop có địa chỉ trên bản đồ. Vẫn kiểm tra đúng chủ shop và máy thực tế trước khi thanh toán.",
+                [f for f in (prepay + in_person + hold_reason) if f],
+                confidence=0.45,
+                recommendation="Kiểm tra đúng chủ tài khoản của shop trước khi chuyển cọc nhỏ và test kỹ máy tại cửa hàng.",
+            ))
+        else:
+            sev = Severity.MEDIUM if safe else Severity.HIGH
+            out.append(_txn("TXN_DEPOSIT_BEFORE_INSPECTION", sev, "Đòi cọc trước khi xem hàng",
+                            "Người bán đòi tiền trước khi bạn xem hàng"
+                            + (" — dù có COD/gặp mặt, cọc 'giữ hàng' vẫn là chiêu quen thuộc." if safe
+                               else ", không COD, không gặp mặt — đúng kịch bản lừa cọc."),
+                            prepay + safe, confidence=0.6 if safe else 0.8,
+                            recommendation="Chỉ trả tiền sau khi xem hàng tận nơi hoặc nhận COD có kiểm hàng."))
     if avoid:
         out.append(_txn("TXN_AVOIDS_MEETING", Severity.HIGH if prepay else Severity.MEDIUM,
                         "Người bán né gặp mặt / xem hàng",
@@ -381,6 +614,9 @@ def detect_transaction(facts: TransactionFacts, vietqrs: Optional[list[dict]] = 
                         pressure, confidence=0.6,
                         recommendation="Cứ từ từ; người bán thật sẽ chờ bạn kiểm tra."))
 
+    if facts.deal_type == "lodging":
+        out.extend(_detect_lodging(facts, vietqrs, checks, prepay, pressure, off, seller_said))
+
     if vietqrs:
         expected_fact = facts.deposit if facts.deposit_vnd else (facts.asking_price if facts.asking_price_vnd else None)
         expected_vnd = facts.deposit_vnd or facts.asking_price_vnd
@@ -414,4 +650,5 @@ def detect_transaction(facts: TransactionFacts, vietqrs: Optional[list[dict]] = 
                         recommendation="Kiểm tra lại lý do số tài khoản QR khác với số tài khoản đã nhắn trước khi chuyển.",
                     ))
     out.extend(_detect_channel_trust(facts))
+    out.extend(_detect_manipulation_cues(facts))
     return out

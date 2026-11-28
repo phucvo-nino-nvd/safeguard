@@ -75,7 +75,10 @@ _SUMMARY = {
 _FAMILY = {
     "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
     "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
+    "TXN_LODGING_URGENT_DEPOSIT": "prepay", "TXN_SE_UNVERIFIED_UPFRONT": "prepay",
+    "TXN_OFF_PLATFORM": "off_platform", "TXN_SE_CHANNEL_ISOLATION": "off_platform",
     "TXN_PRESSURE": "pressure", "CONTENT_URGENCY": "pressure",
+    "TXN_SE_TIME_PRESSURE": "pressure", "TXN_SE_ARTIFICIAL_SCARCITY": "pressure",
 }
 
 
@@ -452,12 +455,13 @@ def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngi
             return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
         return [(ev, _norm(q)) for q in _quotes(f) if _norm(q)]
 
-    order = sorted(tagged, key=lambda t: (t[1] is not None, -engine._finding_p(t[0])))
+    order = sorted(tagged, key=lambda t: (t[1] is not None, t[0].id.startswith("TXN_SE_"), -engine._finding_p(t[0])))
     kept: list[Finding] = []
     seen: dict[str, list[tuple[str, str]]] = {}
     for f, ev in order:
         fam, sp = _FAMILY.get(f.id), spots(f, ev)
-        covered = fam and ev is not None and sp and all(
+        droppable = ev is not None or f.id.startswith("TXN_SE_")
+        covered = fam and droppable and sp and all(
             any(e == e2 and (q in q2 or q2 in q) for e2, q2 in seen.get(fam, [])) for e, q in sp)
         if covered:
             continue
@@ -717,6 +721,8 @@ def _transfer_gate(
         "TXN_VIETQR_ACCOUNT_MISMATCH",
         "TXN_OTP_REQUEST",
         "INTEL_MALICIOUS_BANK_ACCOUNT",
+        "TXN_LODGING_PERSONAL_ACCOUNT",
+        "TXN_LODGING_URGENT_DEPOSIT",
     }
     has_signal = (
         bool(vietqrs)
@@ -790,14 +796,15 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     vietqrs = _case_vietqrs(store, session_id, atts)
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+    per_checks = _checks(per_evidence)
     tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
-        tagged += [(f, None) for f in detect_transaction(facts, vietqrs=vietqrs)]
+        tagged += [(f, None) for f in detect_transaction(facts, vietqrs=vietqrs, checks=per_checks)]
     bank_findings, bank_checks = _bank_account_reputation(facts, vietqrs, config)
     tagged += [(f, None) for f in bank_findings]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
-    checks = _checks(per_evidence) + _vietqr_checks(vietqrs, findings) + bank_checks + _channel_checks(facts, findings)
+    checks = per_checks + _vietqr_checks(vietqrs, findings) + bank_checks + _channel_checks(facts, findings)
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
     stale = facts is not None and set(facts.based_on) != evidence_ids
