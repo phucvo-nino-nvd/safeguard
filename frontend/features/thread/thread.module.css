@@ -1,4 +1,4 @@
-.home { min-height: 100%; max-width: 816px; margin: 0 auto; padding: 0 24px 12vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
+.home { min-height: 100%; max-width: 928px; margin: 0 auto; padding: 0 24px 12vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
 .home h1 { margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -.01em; text-align: center; text-wrap: balance; }
 .thread { max-width: 816px; margin: 0 auto; padding: 16px 24px 48px; display: flex; flex-direction: column; gap: 28px; }
 .me { align-self: flex-end; max-width: min(80%, 520px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }

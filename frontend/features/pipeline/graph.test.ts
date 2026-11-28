@@ -31,12 +31,13 @@ const byId = (nodes: ReturnType<typeof buildGraph>) => Object.fromEntries(nodes.
 
 test('finished run: every state is distinct and the score comes from the assessment', () => {
 	const n = byId(buildGraph({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a }));
-	assert.equal(n['i0-read'].st, 'ok');
-	assert.equal(n['i0-read'].note, '27 khối chữ');
-	assert.equal(n['i1-read'].st, 'hit');
-	assert.equal(n['i3-read'].st, 'err');
-	assert.equal(n['i2-read'], undefined);
-	assert.deepEqual(n.extract.from, ['i0-read', 'i1-read', 'i2', 'i3-read']);
+	assert.equal(n['in-image'].title, '2 ảnh chụp');
+	assert.equal(n['in-image'].count, 2);
+	assert.equal(n['in-image-read'].st, 'err');
+	assert.equal(n['in-image-read'].note, '27 khối chữ · 1/2 ảnh · 1 lỗi');
+	assert.equal(n['in-url-read'].st, 'hit');
+	assert.equal(n['in-text-read'], undefined);
+	assert.deepEqual(n.extract.from, ['in-image-read', 'in-url-read', 'in-text']);
 	assert.equal(n.detect.st, 'hit');
 	assert.equal(n.rules.st, 'hit');
 	assert.equal(n['ck-bank_account_reputation'], undefined);
@@ -51,17 +52,28 @@ test('finished run: every state is distinct and the score comes from the assessm
 test('no findings reads as "not found", never as safe; no facts means rules were not checked', () => {
 	const quiet = { ...a, verdict: 'low_risk' as const, score: 5, facts_version: null, reasons: [] };
 	const n = byId(buildGraph({ inputs: inputs.slice(1, 2), extract: { phase: 'done', st: 'off' }, scoring: 'done', a: quiet }));
-	assert.equal(n['i1-read'].st, 'nomatch');
+	assert.equal(n['in-url-read'].st, 'nomatch');
 	assert.equal(n.detect.st, 'nomatch');
 	assert.match(n.detect.note ?? '', /không có nghĩa là an toàn/);
 	assert.equal(n.rules.st, 'off');
+});
+
+test('eleven photos are one input box and one OCR box, still reading until all are done', () => {
+	const many: Input[] = Array.from({ length: 11 }, (_, i) => ({ key: `p${i}`, kind: 'image', name: `p${i}.png`, phase: i < 4 ? 'done' : 'wait', blocks: 3 }));
+	const nodes = buildGraph({ inputs: many, extract: { phase: 'wait' }, scoring: 'wait' });
+	assert.equal(nodes.filter((x) => x.col === 0).length, 1);
+	assert.equal(nodes.filter((x) => x.col === 1).length, 1);
+	const n = byId(nodes);
+	assert.equal(n['in-image-read'].phase, 'run');
+	const doneAll = byId(buildGraph({ inputs: many.map((x) => ({ ...x, phase: 'done' })), extract: { phase: 'wait' }, scoring: 'wait' }));
+	assert.equal(doneAll['in-image-read'].note, '33 khối chữ · 11/11 ảnh');
 });
 
 test('while scoring, results stay hidden; a failed assess marks the checks as tool errors', () => {
 	const running = byId(buildGraph({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'run', a }));
 	assert.equal(running.detect.st, undefined);
 	assert.equal(running.score.score, undefined);
-	assert.equal(running['i1-read'].st, 'ok');
+	assert.equal(running['in-url-read'].st, 'ok');
 	const failed = byId(buildGraph({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', failed: '500 · boom' }));
 	assert.equal(failed.detect.st, 'err');
 	assert.equal(failed.score.st, 'err');

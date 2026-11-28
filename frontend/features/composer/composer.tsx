@@ -57,8 +57,8 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 	const net = !!status?.permissions?.allow_network;
 	const empty = !text.trim() && !evid.trim() && !files.length;
 
-	useEffect(() => grow(area.current, 200), [text]);
-	useEffect(() => grow(evArea.current, 120), [evid]);
+	useEffect(() => grow(area.current, 240), [text]);
+	useEffect(() => grow(evArea.current, 140), [evid]);
 	useEffect(() => {
 		if (!lib) return;
 		const close = (e: MouseEvent) => {
@@ -106,28 +106,72 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			}}
 		>
 			<form className={s.box} onSubmit={submit}>
-				<div className={s.evRow}>
-					<button className={s.cb} type="button" aria-label="Thêm ảnh chụp hoặc tệp" title="Thêm ảnh chụp, tệp .eml hoặc .txt" onClick={() => picker.current?.click()}>
-						<Icon name="plus" />
-					</button>
-					<input
-						ref={picker}
-						type="file"
-						hidden
-						multiple
-						accept="image/*,.eml,.msg,.txt"
-						onChange={(e) => {
-							add(e.target.files);
-							e.target.value = '';
-						}}
-					/>
+				<div className={s.part}>
+					<div className={s.evRow}>
+						<button className={s.cb} type="button" aria-label="Thêm ảnh chụp hoặc tệp" title="Thêm ảnh chụp, tệp .eml hoặc .txt" onClick={() => picker.current?.click()}>
+							<Icon name="plus" />
+						</button>
+						<input
+							ref={picker}
+							type="file"
+							hidden
+							multiple
+							accept="image/*,.eml,.msg,.txt"
+							onChange={(e) => {
+								add(e.target.files);
+								e.target.value = '';
+							}}
+						/>
+						<textarea
+							ref={evArea}
+							rows={1}
+							value={evid}
+							placeholder="Bằng chứng: dán link tin đăng, đoạn chat người bán, hoặc bấm + để thêm ảnh"
+							aria-label="Bằng chứng"
+							onChange={(e) => setEvid(e.target.value)}
+							onPaste={(e) => add(e.clipboardData.files)}
+							onKeyDown={(e) => {
+								if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+									e.preventDefault();
+									submit();
+								}
+							}}
+						/>
+					</div>
+					{files.length > 0 && (
+						<div className={s.pending}>
+							{files.map((f, i) => (
+								<span key={`${f.name}-${i}`} className={f.type.startsWith('image/') ? s.thumb : undefined} title={f.name}>
+									{f.type.startsWith('image/') ? <Thumb file={f} /> : f.name}
+									{f.type.startsWith('image/') && (
+										<button
+											type="button"
+											className={cx(s.prod, prod.has(f) && s.on)}
+											aria-pressed={prod.has(f)}
+											title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
+											onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
+										>
+											Sản phẩm
+										</button>
+									)}
+									<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+										<Icon name="x" />
+									</button>
+								</span>
+							))}
+						</div>
+					)}
+				</div>
+				<div className={s.part}>
 					<textarea
-						ref={evArea}
+						className={s.question}
+						ref={area}
 						rows={1}
-						value={evid}
-						placeholder="Bằng chứng: dán link tin đăng, đoạn chat người bán, hoặc bấm + để thêm ảnh"
-						aria-label="Bằng chứng"
-						onChange={(e) => setEvid(e.target.value)}
+						value={text}
+						autoFocus={autoFocus}
+						placeholder={placeholder}
+						aria-label="Tin nhắn"
+						onChange={(e) => setText(e.target.value)}
 						onPaste={(e) => add(e.clipboardData.files)}
 						onKeyDown={(e) => {
 							if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -136,63 +180,23 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							}
 						}}
 					/>
-				</div>
-				{files.length > 0 && (
-					<div className={s.pending}>
-						{files.map((f, i) => (
-							<span key={`${f.name}-${i}`} className={f.type.startsWith('image/') ? s.thumb : undefined} title={f.name}>
-								{f.type.startsWith('image/') ? <Thumb file={f} /> : f.name}
-								{f.type.startsWith('image/') && (
-									<button
-										type="button"
-										className={cx(s.prod, prod.has(f) && s.on)}
-										aria-pressed={prod.has(f)}
-										title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
-										onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
-									>
-										Sản phẩm
-									</button>
-								)}
-								<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-									<Icon name="x" />
+					<div className={s.row}>
+						{net && (
+							<span className={s.tags}>
+								<button className={s.tag} type="button" title="Tắt kết nối mạng" aria-label="Tắt kết nối mạng" disabled={saving} onClick={() => setNet(false)}>
+									<span className={s.tagI}>
+										<Icon name="globe" />
+										<Icon name="x" />
+									</span>
+									Mạng
 								</button>
 							</span>
-						))}
+						)}
+						<span className={s.gap} />
+						<button className={cx(s.send, empty && !busy && s.empty)} type="submit" aria-label={busy ? 'Dừng' : 'Gửi'} title={busy ? 'Dừng' : 'Gửi'}>
+							<Icon name={busy ? 'stop-fill' : 'arrow-up-bold'} />
+						</button>
 					</div>
-				)}
-				<textarea
-					className={s.question}
-					ref={area}
-					rows={1}
-					value={text}
-					autoFocus={autoFocus}
-					placeholder={placeholder}
-					aria-label="Tin nhắn"
-					onChange={(e) => setText(e.target.value)}
-					onPaste={(e) => add(e.clipboardData.files)}
-					onKeyDown={(e) => {
-						if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-							e.preventDefault();
-							submit();
-						}
-					}}
-				/>
-				<div className={s.row}>
-					{net && (
-						<span className={s.tags}>
-							<button className={s.tag} type="button" title="Tắt kết nối mạng" aria-label="Tắt kết nối mạng" disabled={saving} onClick={() => setNet(false)}>
-								<span className={s.tagI}>
-									<Icon name="globe" />
-									<Icon name="x" />
-								</span>
-								Mạng
-							</button>
-						</span>
-					)}
-					<span className={s.gap} />
-					<button className={cx(s.send, empty && !busy && s.empty)} type="submit" aria-label={busy ? 'Dừng' : 'Gửi'} title={busy ? 'Dừng' : 'Gửi'}>
-						<Icon name={busy ? 'stop-fill' : 'arrow-up-bold'} />
-					</button>
 				</div>
 			</form>
 			<div className={s.tools}>

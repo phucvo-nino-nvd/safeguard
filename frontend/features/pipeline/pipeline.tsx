@@ -138,8 +138,9 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 		setFolded(false);
 		setStep(reduced() || cols.length < 2 ? null : 1);
 	};
-	const inputs = nodes.filter((n) => n.col === 0).length;
-	const modules = nodes.length - inputs;
+	const groups = nodes.filter((n) => n.col === 0);
+	const inputs = groups.reduce((n, g) => n + (g.count ?? 1), 0);
+	const modules = nodes.length - groups.length;
 	const failed = nodes.some((n) => n.id === 'score' && n.st === 'err');
 	const time = running ? elapsed : seconds;
 

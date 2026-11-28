@@ -16,17 +16,18 @@ export type FlowNode = {
 	note?: string;
 	score?: number;
 	sev?: string;
+	count?: number;
 };
 export type InputKind = 'image' | 'url' | 'text' | 'eml';
 export type Input = { key: string; kind: InputKind; name: string; phase: Phase; artifactId?: string; error?: string; blocks?: number };
 export type Step = { phase: Phase; st?: Status; note?: string };
 export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string };
 
-const INPUT: Record<InputKind, { icon: IconName; sub: string }> = {
-	image: { icon: 'image', sub: 'Ảnh chụp' },
-	url: { icon: 'link', sub: 'Link' },
-	text: { icon: 'chat-text', sub: 'Chữ dán vào' },
-	eml: { icon: 'envelope', sub: 'Email' },
+const INPUT: Record<InputKind, { icon: IconName; sub: string; many: string }> = {
+	image: { icon: 'image', sub: 'Ảnh chụp', many: 'ảnh chụp' },
+	url: { icon: 'link', sub: 'Link', many: 'link' },
+	text: { icon: 'chat-text', sub: 'Chữ dán vào', many: 'đoạn chữ dán vào' },
+	eml: { icon: 'envelope', sub: 'Email', many: 'email' },
 };
 const READER: Partial<Record<InputKind, { icon: IconName; title: string; sub: string }>> = {
 	image: { icon: 'scan', title: 'Đọc chữ', sub: 'Datalab' },
@@ -48,29 +49,46 @@ const found = (list: { title: string }[]) => ({ st: 'hit' as const, note: `${lis
 
 export const inputKind = (kind: string | null): InputKind => (kind === 'image' || kind === 'url' || kind === 'eml' ? kind : 'text');
 
-function readResult(inp: Input, a?: Assessment): Partial<FlowNode> {
-	if (inp.error) return { st: 'err', note: inp.error };
-	if (inp.kind === 'image')
-		return inp.blocks ? { st: 'ok', note: `${inp.blocks} khối chữ` } : { st: 'off', note: 'chưa đọc được chữ: ảnh không có chữ hoặc chưa bật đọc ảnh' };
-	if (!a) return { st: 'ok', note: 'đã phân tích' };
-	const hits = a.reasons.filter((r) => r.where.some((w) => w.evidence_id === inp.artifactId));
+function readResult(group: Input[], a?: Assessment): Partial<FlowNode> {
+	const bad = group.filter((x) => x.error);
+	const ok = group.filter((x) => !x.error);
+	if (!ok.length) return { st: 'err', note: bad[0].error };
+	const failed = bad.length ? ` · ${bad.length} lỗi` : '';
+	if (group[0].kind === 'image') {
+		const read = ok.filter((x) => x.blocks);
+		const blocks = read.reduce((n, x) => n + (x.blocks ?? 0), 0);
+		if (!read.length) return { st: bad.length ? 'err' : 'off', note: `chưa đọc được chữ: ảnh không có chữ hoặc chưa bật đọc ảnh${failed}` };
+		return { st: bad.length ? 'err' : 'ok', note: `${blocks} khối chữ${group.length > 1 ? ` · ${read.length}/${group.length} ảnh` : ''}${failed}` };
+	}
+	if (!a) return { st: 'ok', note: `đã phân tích${failed}` };
+	const ids = new Set(ok.map((x) => x.artifactId));
+	const hits = a.reasons.filter((r) => r.where.some((w) => ids.has(w.evidence_id)));
 	return hits.length ? found(hits) : NONE;
 }
+
+const phaseOf = (group: Input[]): Phase =>
+	group.every((x) => x.phase === 'done') ? 'done' : group.every((x) => x.phase === 'wait') ? 'wait' : 'run';
 
 export function buildGraph({ inputs, extract, scoring, a, failed }: Run): FlowNode[] {
 	const done = scoring === 'done' ? a : undefined;
 	const nodes: FlowNode[] = [];
 	const intoExtract: string[] = [];
-	for (const inp of inputs) {
-		nodes.push({ id: inp.key, col: 0, icon: INPUT[inp.kind].icon, title: inp.name, sub: INPUT[inp.kind].sub, from: [], phase: 'done' });
-		const reader = READER[inp.kind];
+	const kinds = [...new Set(inputs.map((x) => x.kind))];
+	for (const kind of kinds) {
+		const group = inputs.filter((x) => x.kind === kind);
+		const id = `in-${kind}`;
+		const meta = INPUT[kind];
+		const title = group.length === 1 ? group[0].name : `${group.length} ${meta.many}`;
+		const sub = group.length === 1 ? meta.sub : group.map((x) => x.name).join(', ');
+		nodes.push({ id, col: 0, icon: meta.icon, title, sub, from: [], phase: 'done', count: group.length });
+		const reader = READER[kind];
 		if (!reader) {
-			intoExtract.push(inp.key);
+			intoExtract.push(id);
 			continue;
 		}
-		const id = `${inp.key}-read`;
-		nodes.push({ id, col: 1, ...reader, from: [inp.key], phase: inp.phase, ...(inp.phase === 'done' ? readResult(inp, done) : {}) });
-		intoExtract.push(id);
+		const phase = phaseOf(group);
+		nodes.push({ id: `${id}-read`, col: 1, ...reader, from: [id], phase, ...(phase === 'done' ? readResult(group, done) : {}) });
+		intoExtract.push(`${id}-read`);
 	}
 	nodes.push({ id: 'extract', col: 2, icon: 'brackets-curly', title: 'Trích dữ kiện', sub: 'giá, cọc, cách trả', from: intoExtract, ...extract });
 
