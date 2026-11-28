@@ -55,7 +55,7 @@ router = APIRouter(tags=["intake"])
 # Structured as bounded labels (<=8 labels, each <=63 chars, path <=2048) so a long delimiter-
 # free token cannot trigger catastrophic (quadratic) backtracking — a DoS on adversarial OCR/paste.
 _URL_RE = re.compile(
-    r"""(?xi)\b((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
+    r"""(?xi)(?<![a-z0-9.\-])((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
 # Hard cap on text scanned for entities — OCR of a dense image (or a pasted blob) can be huge.
 MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
