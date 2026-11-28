@@ -84,11 +84,19 @@ class Reason(Model):
     where: list[Location] = Field(default_factory=list)
 
 
+class ToolRun(Model):
+    name: str = Field(..., description="Analyzer name, e.g. 'scam_patterns'")
+    status: str = Field(..., description="'ok' | 'skipped' | 'degraded' | 'error'")
+    detail: Optional[str] = Field(None, description="Why it was skipped/degraded/errored")
+    found: list[str] = Field(default_factory=list, description="Titles of the non-info findings it produced on this evidence")
+
+
 class EvidenceSummary(Model):
     evidence_id: str
     file: Optional[str] = None
     kind: Optional[str] = None
     score: Optional[float] = Field(None, description="That evidence alone, 0-100; None = could not analyse")
+    tools: list[ToolRun] = Field(default_factory=list, description="Analyzers that ran on this evidence")
 
 
 class Check(Model):
@@ -99,6 +107,7 @@ class Check(Model):
     detail: Optional[str] = None
     reviews: list[str] = Field(default_factory=list, description="place_reviews: Google Maps reviews, 'N★ when: text'")
     url: Optional[str] = None
+    evidence_ids: list[str] = Field(default_factory=list, description="Evidence the target was found in; empty = cross-evidence")
 
 
 class CaseAssessment(Model):

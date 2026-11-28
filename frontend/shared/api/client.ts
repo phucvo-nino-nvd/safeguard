@@ -14,8 +14,9 @@ type Reason = {
 	advice: string | null;
 	where: Location[];
 };
-export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null };
-type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null };
+export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null; evidence_ids?: string[] };
+export type ToolRun = { name: string; status: 'ok' | 'skipped' | 'degraded' | 'error'; detail?: string | null; found: string[] };
+type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null; tools?: ToolRun[] };
 export type Assessment = {
 	verdict: Verdict;
 	score: number;

@@ -269,6 +269,9 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
     assert (same[("Các địa chỉ trên", "same_area")].status, same[("Các địa chỉ trên", "same_area")].detail) == ("ok", "Thành phố Hồ Chí Minh")
     assert checks(hcm, hn)[("Các địa chỉ trên", "same_area")].status == "hit"
     assert ("Các địa chỉ trên", "same_area") not in checks(hcm)
+    twice = checks(hcm, hcm2, hcm)
+    assert twice[("171 Đặng Văn Bi, Thủ Đức", "geocode")].evidence_ids == ["0", "2"]
+    assert twice[("Các địa chỉ trên", "same_area")].evidence_ids == []
 
 
 def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
@@ -324,3 +327,15 @@ def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monke
     sm._cache.clear()
     again = am.assess_case(st, sid, cfg)
     assert len(calls) == 1 and again.score == first.score
+
+
+def test_each_evidence_lists_the_tools_that_ran_on_it():
+    from assessor.schema import AnalysisResult
+    from detectors.schema import Finding
+    hit = Finding(id="SCAM_LOAN_UPFRONT", analyzer="scam_patterns", category="scam", severity="high", title="Bao duyệt", description="")
+    res = AnalysisResult.model_construct(findings=[hit, _addr("x", "geocode", "ok")], iocs=[], analyzer_status={
+        "scam_patterns": "ok", "threat_intel": "ok", "web_live": "degraded:WEB_LIVE_SKIPPED", "content_nlp": "error:ValueError"})
+    tools = {t.name: t for t in am._tools(res)}
+    assert (tools["scam_patterns"].found, tools["threat_intel"].found) == (["Bao duyệt"], [])
+    assert (tools["web_live"].status, tools["web_live"].detail) == ("degraded", "WEB_LIVE_SKIPPED")
+    assert tools["content_nlp"].status == "error" and am._tools(None) == []

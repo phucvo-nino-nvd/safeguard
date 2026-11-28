@@ -35,7 +35,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from core.config import Config
 from core.logging import get_logger
 from assessor.report import CSP, render_report
-from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, Location, Reason,
+from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
@@ -327,14 +327,16 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
     out: dict[tuple[str, str], Check] = {}
     areas: dict[str, str] = {}
 
-    def put(c: Check) -> None:
-        k = (c.target.lower(), c.check)
-        if k not in out or _RANK[c.status] > _RANK[out[k].status]:
-            out[k] = c
-
     for att, res in per_evidence:
         if res is None:
             continue
+
+        def put(c: Check) -> None:
+            k = (c.target.lower(), c.check)
+            seen = out[k].evidence_ids if k in out else []
+            if k not in out or _RANK[c.status] > _RANK[out[k].status]:
+                out[k] = c
+            out[k].evidence_ids = seen + [att["artifact_id"]] if att["artifact_id"] not in seen else seen
         skipped = res.analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
         for i in res.iocs:
             if i.type in ("phone", "email"):
@@ -371,9 +373,20 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
                 put(Check(target=ev["target"], kind="domain", check="domain_age", status="tool_error",
                           detail=ev.get("error")))
     if sum(c.check == "geocode" and c.status == "ok" for c in out.values()) >= 2:
-        put(Check(target="Các địa chỉ trên", kind="address", check="same_area",
-                  status="hit" if len(areas) > 1 else "ok", detail=" / ".join(areas.values())))
+        out[("", "same_area")] = Check(target="Các địa chỉ trên", kind="address", check="same_area",
+                  status="hit" if len(areas) > 1 else "ok", detail=" / ".join(areas.values()))
     return list(out.values())
+
+
+def _tools(res: Optional[AnalysisResult]) -> list[ToolRun]:
+    if res is None:
+        return []
+    out = []
+    for name, status in res.analyzer_status.items():
+        kind, _, detail = status.partition(":")
+        found = [f.title for f in res.findings if f.analyzer == name and f.severity != Severity.INFO]
+        out.append(ToolRun(name=name, status=kind, detail=detail or None, found=list(dict.fromkeys(found))))
+    return out
 
 
 def _norm(s: str) -> str:
@@ -463,7 +476,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         findings=findings, contributions=scored.contributions,
         reasons=_reasons(findings, per_evidence, engine),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
-                                  score=res.score if res else None) for a, res in per_evidence],
+                                  score=res.score if res else None, tools=_tools(res)) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
         checks=checks,
