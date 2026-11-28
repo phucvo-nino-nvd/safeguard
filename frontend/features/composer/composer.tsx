@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
-import { cx, errorText, isQuestion } from '@/lib/format';
+import { URLISH, cx, errorText } from '@/lib/format';
 import { saveSettings } from '@/shared/api/client';
 import s from './composer.module.css';
 
@@ -19,11 +19,17 @@ const TEMPLATES = [
 export const productPhotos = new WeakSet<File>();
 
 type Props = {
-	onSend: (text: string, files: File[]) => void;
+	onSend: (question: string, evidence: string, files: File[]) => void;
 	busy?: boolean;
 	onStop?: () => void;
 	placeholder?: string;
 	autoFocus?: boolean;
+};
+
+const grow = (t: HTMLTextAreaElement | null, max: number) => {
+	if (!t) return;
+	t.style.height = 'auto';
+	t.style.height = `${Math.min(t.scrollHeight, max)}px`;
 };
 
 function Thumb({ file }: { file: File }) {
@@ -36,25 +42,23 @@ function Thumb({ file }: { file: File }) {
 	return url ? <img src={url} alt={file.name} /> : null;
 }
 
-export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi bất cứ điều gì…', autoFocus }: Props) {
+export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus }: Props) {
 	const { status, reloadStatus } = useShell();
 	const toast = useToast();
 	const [text, setText] = useState('');
+	const [evid, setEvid] = useState('');
 	const [files, setFiles] = useState<File[]>([]);
 	const [prod, setProd] = useState<Set<File>>(new Set());
 	const [lib, setLib] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const area = useRef<HTMLTextAreaElement>(null);
+	const evArea = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
 	const net = !!status?.permissions?.allow_network;
-	const empty = !text.trim() && !files.length;
+	const empty = !text.trim() && !evid.trim() && !files.length;
 
-	useEffect(() => {
-		const t = area.current;
-		if (!t) return;
-		t.style.height = 'auto';
-		t.style.height = `${Math.min(t.scrollHeight, 200)}px`;
-	}, [text]);
+	useEffect(() => grow(area.current, 200), [text]);
+	useEffect(() => grow(evArea.current, 120), [evid]);
 	useEffect(() => {
 		if (!lib) return;
 		const close = (e: MouseEvent) => {
@@ -68,11 +72,12 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 		e?.preventDefault();
 		if (busy) return onStop?.();
 		if (empty) return;
-		if (status && !status.available && isQuestion(text.trim()))
+		if (status && !status.available && text.trim() && !URLISH.test(text.trim()))
 			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
 		prod.forEach((f) => productPhotos.add(f));
-		onSend(text.trim(), files);
+		onSend(text.trim(), evid.trim(), files);
 		setText('');
+		setEvid('');
 		setFiles([]);
 		setProd(new Set());
 	};
@@ -101,6 +106,37 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 			}}
 		>
 			<form className={s.box} onSubmit={submit}>
+				<div className={s.evRow}>
+					<button className={s.cb} type="button" aria-label="Thêm ảnh chụp hoặc tệp" title="Thêm ảnh chụp, tệp .eml hoặc .txt" onClick={() => picker.current?.click()}>
+						<Icon name="plus" />
+					</button>
+					<input
+						ref={picker}
+						type="file"
+						hidden
+						multiple
+						accept="image/*,.eml,.msg,.txt"
+						onChange={(e) => {
+							add(e.target.files);
+							e.target.value = '';
+						}}
+					/>
+					<textarea
+						ref={evArea}
+						rows={1}
+						value={evid}
+						placeholder="Bằng chứng: dán link tin đăng, đoạn chat người bán, hoặc bấm + để thêm ảnh"
+						aria-label="Bằng chứng"
+						onChange={(e) => setEvid(e.target.value)}
+						onPaste={(e) => add(e.clipboardData.files)}
+						onKeyDown={(e) => {
+							if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+								e.preventDefault();
+								submit();
+							}
+						}}
+					/>
+				</div>
 				{files.length > 0 && (
 					<div className={s.pending}>
 						{files.map((f, i) => (
@@ -125,6 +161,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 					</div>
 				)}
 				<textarea
+					className={s.question}
 					ref={area}
 					rows={1}
 					value={text}
@@ -141,20 +178,6 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi b�
 					}}
 				/>
 				<div className={s.row}>
-					<button className={s.cb} type="button" aria-label="Thêm ảnh chụp hoặc tệp" title="Thêm ảnh chụp, tệp .eml hoặc .txt" onClick={() => picker.current?.click()}>
-						<Icon name="plus" />
-					</button>
-					<input
-						ref={picker}
-						type="file"
-						hidden
-						multiple
-						accept="image/*,.eml,.msg,.txt"
-						onChange={(e) => {
-							add(e.target.files);
-							e.target.value = '';
-						}}
-					/>
 					{net && (
 						<span className={s.tags}>
 							<button className={s.tag} type="button" title="Tắt kết nối mạng" aria-label="Tắt kết nối mạng" disabled={saving} onClick={() => setNet(false)}>

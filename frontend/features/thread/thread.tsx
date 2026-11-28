@@ -8,7 +8,7 @@ import { buildGraph, inputKind, type InputKind, type Run } from '@/features/pipe
 import { Pipeline } from '@/features/pipeline/pipeline';
 import { VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
-import { PASTED, URLISH, VERDICT, cx, errorText } from '@/lib/format';
+import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, deleteEvidence, extract, getCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type ChatEvent,
@@ -138,7 +138,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			setAttachments(detail.attachments);
 			setItems(list);
 			const handoff = takeHandoff(caseId);
-			if (handoff) void send(handoff.text, handoff.files);
+			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
 		})().catch((e) => live && setFailed(errorText(e)));
 		return () => {
 			live = false;
@@ -252,18 +252,18 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 	}
 
-	async function send(text: string, files: File[]) {
+	async function send(text: string, evidence: string, files: File[]) {
 		const uploads = files.map((f) => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
 		let message = text;
-		let bubble: string | undefined = text || undefined;
 		if (text && URLISH.test(text)) {
-			uploads.push(upload({ name: text, kind: 'url' }, 'url', text));
+			evidence = [evidence, text].filter(Boolean).join('\n');
 			message = '';
-			bubble = undefined;
-		} else if (text && (!statusRef.current?.available || PASTED(text))) {
-			uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', text));
-			if (!statusRef.current?.available) message = '';
 		}
+		const lines = evidence.split('\n').map((l) => l.trim()).filter(Boolean);
+		if (lines.length && lines.every((l) => URLISH.test(l))) for (const l of lines) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
+		else if (lines.length) uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', evidence));
+		if (!statusRef.current?.available) message = '';
+		const bubble = message || undefined;
 		follow.current = true;
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
 		setBusy(true);
@@ -513,8 +513,8 @@ export function Thread({ caseId }: { caseId: string }) {
 				<Composer
 					busy={busy}
 					onStop={() => abort.current?.abort()}
-					onSend={(text, files) => void send(text, files)}
-					placeholder={status && !status.available ? 'Dán link, đoạn chat người bán hoặc thêm ảnh…' : 'Hỏi về vụ này, dán link hoặc thêm ảnh…'}
+					onSend={(text, evidence, files) => void send(text, evidence, files)}
+					placeholder={status && !status.available ? 'Trợ lý đang tắt: chỉ thêm được bằng chứng ở hàng trên' : 'Hỏi về vụ này…'}
 				/>
 			</Dock>
 			<Foot />

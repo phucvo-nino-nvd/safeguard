@@ -137,8 +137,6 @@ export const checkChip = (c: Check) => {
 };
 
 export const URLISH = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
-export const PASTED = (text: string) => text.length > 200 || text.trim().split('\n').length > 2;
-export const isQuestion = (text: string) => !!text && !text.includes('\n') && text.length < 160 && !URLISH.test(text);
 export const errorText =(e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
