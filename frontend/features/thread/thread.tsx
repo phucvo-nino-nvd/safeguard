@@ -264,6 +264,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		else if (lines.length) uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', evidence));
 		if (!statusRef.current?.available) message = '';
 		const bubble = message || undefined;
+		if (!message && uploads.length && statusRef.current?.available) message = 'Đánh giá giúp tôi giao dịch này dựa trên các bằng chứng vừa gửi.';
 		follow.current = true;
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
 		setBusy(true);
