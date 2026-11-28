@@ -83,3 +83,17 @@ test('a link input is titled by its site, not the whole URL', () => {
 	const n = byId(buildGraph({ inputs: [{ key: 'u', kind: 'url', name: 'https://www.agoda.com/vi-vn/x/hotel.html?countryId=38&adults=2', phase: 'done' }], extract: { phase: 'wait' }, scoring: 'wait' }));
 	assert.equal(n['in-url'].title, 'agoda.com');
 });
+
+test('an audio input renders in-audio and in-audio-read connected to extract', () => {
+	const audioInputs: Input[] = [{ key: 'aud0', kind: 'audio', name: 'ghi-am-cuoc-goi.webm', phase: 'done', artifactId: 'a_aud' }];
+	const n = byId(buildGraph({ inputs: audioInputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a }));
+	assert.equal(n['in-audio'].icon, 'microphone');
+	assert.equal(n['in-audio'].title, 'ghi-am-cuoc-goi.webm');
+	assert.equal(n['in-audio'].sub, 'Ghi âm');
+	assert.equal(n['in-audio-read'].icon, 'microphone');
+	assert.equal(n['in-audio-read'].title, 'Bóc băng cuộc gọi');
+	assert.equal(n['in-audio-read'].sub, 'Call-Shield STT');
+	assert.deepEqual(n['in-audio-read'].from, ['in-audio']);
+	assert.equal(n['in-audio-read'].st, 'nomatch');
+	assert.deepEqual(n.extract.from, ['in-audio-read']);
+});

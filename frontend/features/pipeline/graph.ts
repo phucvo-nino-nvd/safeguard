@@ -18,19 +18,21 @@ export type FlowNode = {
 	sev?: string;
 	count?: number;
 };
-export type InputKind = 'image' | 'url' | 'text' | 'eml';
+export type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
 export type Input = { key: string; kind: InputKind; name: string; phase: Phase; artifactId?: string; error?: string; blocks?: number };
 export type Step = { phase: Phase; st?: Status; note?: string };
 export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string };
 
 const INPUT: Record<InputKind, { icon: IconName; sub: string; many: string }> = {
 	image: { icon: 'image', sub: 'Ảnh chụp', many: 'ảnh chụp' },
+	audio: { icon: 'microphone', sub: 'Ghi âm', many: 'file ghi âm' },
 	url: { icon: 'link', sub: 'Link', many: 'link' },
 	text: { icon: 'chat-text', sub: 'Chữ dán vào', many: 'đoạn chữ dán vào' },
 	eml: { icon: 'envelope', sub: 'Email', many: 'email' },
 };
 const READER: Partial<Record<InputKind, { icon: IconName; title: string; sub: string }>> = {
 	image: { icon: 'scan', title: 'Đọc chữ', sub: 'Datalab' },
+	audio: { icon: 'microphone', title: 'Bóc băng cuộc gọi', sub: 'Call-Shield STT' },
 	url: { icon: 'link-break', title: 'Phân tích link', sub: 'không mở trang' },
 	eml: { icon: 'envelope', title: 'Phân tích email', sub: 'header, link, tệp' },
 };
@@ -47,7 +49,7 @@ const isTxn = (id: string) => id.startsWith('TXN_');
 const titles = (list: { title: string }[]) => list.slice(0, 2).map((r) => r.title).join(' · ');
 const found = (list: { title: string }[]) => ({ st: 'hit' as const, note: `${list.length} dấu hiệu · ${titles(list)}` });
 
-export const inputKind = (kind: string | null): InputKind => (kind === 'image' || kind === 'url' || kind === 'eml' ? kind : 'text');
+export const inputKind = (kind: string | null): InputKind => (kind === 'image' || kind === 'audio' || kind === 'url' || kind === 'eml' ? kind : 'text');
 
 function readResult(group: Input[], a?: Assessment): Partial<FlowNode> {
 	const bad = group.filter((x) => x.error);

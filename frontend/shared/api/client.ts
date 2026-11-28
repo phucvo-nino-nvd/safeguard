@@ -28,6 +28,8 @@ export type TransferGate = {
 	qr_amount_vnd?: number | null;
 	purpose?: string | null;
 };
+export type VerificationMessage = { label: string; text: string; why: string };
+export type VerificationKit = { category_label: string; messages: VerificationMessage[]; checklist: string[] };
 export type Assessment = {
 	verdict: Verdict;
 	score: number;
@@ -40,6 +42,7 @@ export type Assessment = {
 	not_checked: string[];
 	checks?: Check[];
 	transfer_gate?: TransferGate | null;
+	verification_kit?: VerificationKit | null;
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };

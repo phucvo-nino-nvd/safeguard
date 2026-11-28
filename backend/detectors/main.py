@@ -59,6 +59,44 @@ _OFF_PLATFORM = _rx(r"\b(?:qua|sang|ib|inbox|nhan\s+tin|lien\s+he)\s+(?:qua\s+)?
 _PRESSURE = _rx(r"\bkeo\s+(?:mat|het|nguoi\s+khac)\b", r"\bchot\s+(?:nhanh|ngay|lien)\b", r"\bnhanh\s+(?:len|tay)\b",
                 r"\b(?:chi|con)\s+giu\s+(?:may\s+|hang\s+)?(?:den\s+|toi\s+|trong\s+)?(?:hom\s+nay|toi\s+nay|\d+\s*(?:h|gio|phut|tieng))\b",
                 r"\bnhieu\s+nguoi\s+(?:hoi|dang\s+hoi|muon\s+mua)\b")
+_EVADES_VERIFICATION = _rx(
+    r"\btu\s+choi\b",
+    r"\bne\s+tranh\b",
+    r"\bvien\s+co\b",
+    r"\bvong\s+vo\b",
+    r"\blang\s+tranh\b",
+    r"\bkhong\s+tin\s+thi\s+thoi\b",
+    r"\bkhoi\s+mua\b",
+    r"\bdi\s+cho\s+khac\b",
+    r"\bphi\s+thoi\s+gian\b",
+    r"\bdung\s+hoi\s+nhieu\b",
+    r"\bhoi\s+lam\s+gi\s+nhieu\b",
+    r"\bnoi\s+nong\b",
+    r"\bgat\s+gong\b",
+    r"\bdoa\s+chan\b",
+    r"\bchan\s+tin\s+nhan\b",
+    r"\bblock\b",
+    r"\bcamera\s+hong\b",
+    r"\bcam\s+hong\b",
+    r"\bkhong\s+(?:the\s+)?(?:quay|goi\s+video|chup|gui|cho\s+xem|cho\s+test|cho\s+check|cho\s+kiem|cung\s+cap|can\s+chung\s+minh)\b",
+    r"\bkhong\s+ranh\s+(?:quay|chup|goi|tiep)\b",
+    r"\b(?:refuse|evade|hostile|declined\s+to\s+verify)\b",
+)
+_NOT_EVADING_VERIF = _rx(
+    r"\bkhong\s+(?:tu\s+choi|ne\s+tranh)\b",
+    r"\bdong\s+y\b",
+    r"\bsan\s+sang\b",
+    r"\bhop\s+tac\b",
+    r"\bquay\s+(?:video\s+)?lien\b",
+    r"\bgui\s+ngay\b",
+    r"\bcho\s+(?:xem|test|kiem)\s+thoai\s+mai\b",
+    r"\bcooperat",
+)
+_UNNEGATED_EVADE = re.compile(
+    r"(?<!khong )\b(?:tu\s+choi|khong\s+quay|khong\s+goi|khong\s+cho\s+xem|khong\s+tin\s+thi\s+thoi|"
+    r"khoi\s+mua|noi\s+nong|gat\s+gong|block|vien\s+co|ne\s+tranh)\b",
+    re.IGNORECASE,
+)
 
 HIGH_DEPOSIT_RATIO = 0.3
 
@@ -707,6 +745,22 @@ def detect_transaction(
                         "Người bán ép quyết định gấp ('kẻo người khác mua', 'chốt nhanh').",
                         pressure, confidence=0.6,
                         recommendation="Cứ từ từ; người bán thật sẽ chờ bạn kiểm tra."))
+
+    if facts.seller_verification_response is not None:
+        resp_text = f"{facts.seller_verification_response.value} {facts.seller_verification_response.quote}"
+        resp_folded = fold_vi(resp_text)[0].lower()
+        if _hits([facts.seller_verification_response], _EVADES_VERIFICATION):
+            is_coop = bool(_hits([facts.seller_verification_response], _NOT_EVADING_VERIF))
+            if not (is_coop and not _UNNEGATED_EVADE.search(resp_folded)):
+                out.append(_txn(
+                    "TXN_EVADES_VERIFICATION",
+                    Severity.HIGH,
+                    "Người bán né tránh / từ chối yêu cầu kiểm chứng",
+                    "Người bán viện cớ, nổi nóng hoặc từ chối quay video, gọi kiểm tra hay cung cấp bằng chứng xác thực khi được hỏi.",
+                    [facts.seller_verification_response],
+                    confidence=0.8,
+                    recommendation="Không chuyển tiền hay đặt cọc khi người bán né tránh kiểm chứng. Yêu cầu video call trực tiếp hoặc giao dịch COD đồng kiểm / gặp mặt.",
+                ))
 
     if facts.deal_type == "lodging":
         out.extend(_detect_lodging(facts, vietqrs, checks, prepay, pressure, off, seller_said))

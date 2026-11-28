@@ -23,6 +23,7 @@ class SourceType(str, Enum):
     WEB = "web"          # web-page screenshot
     SOCIAL = "social"    # social profile / post screenshot
     URL = "url"          # a bare URL pasted by the user
+    AUDIO = "audio"      # recorded phone call / voice message
 
 
 class AuthCheck(str, Enum):
@@ -160,8 +161,8 @@ class EmailArtifact(Model):
 
     artifact_id: str = Field(..., description="Stable id (sha256 of the raw message, truncated)")
     source_path: Optional[str] = None
-    source_format: str = Field("eml", description="'eml', 'msg', 'image', 'url', 'html'")
-    source_type: SourceType = Field(SourceType.EMAIL, description="channel: email/chat/web/social/url")
+    source_format: str = Field("eml", description="'eml', 'msg', 'image', 'url', 'html', 'audio'")
+    source_type: SourceType = Field(SourceType.EMAIL, description="channel: email/chat/web/social/url/audio")
 
     # Envelope / addressing.
     from_addr: Optional[str] = None

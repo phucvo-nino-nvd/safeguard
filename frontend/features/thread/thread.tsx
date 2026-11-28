@@ -18,12 +18,13 @@ import { Markdown } from './markdown';
 import s from './thread.module.css';
 
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
+const AUDIO = /\.(mp3|wav|m4a|ogg|webm)$/i;
 const STAGE: Record<string, string> = {
 	extracting: 'Đang trích dữ kiện từ bằng chứng mới…',
 	thinking: 'Đang suy nghĩ…',
 	answering: 'Đang trả lời…',
 };
-const KIND_ICON: Record<InputKind, IconName> = { image: 'image', url: 'link', text: 'chat-text', eml: 'envelope' };
+const KIND_ICON: Record<InputKind, IconName> = { image: 'image', audio: 'microphone', url: 'link', text: 'chat-text', eml: 'envelope' };
 const EXTRACTED = 'giá, cọc, cách trả, người bán';
 const OFFLINE = 'Bật kết nối mạng để gửi lại';
 
@@ -37,7 +38,14 @@ type Upload = { label: Evidence; form: FormData };
 const pause = (ms: number) => new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms));
 const nameOf = (att: Attachment) => (att.kind === 'text' && att.filename === 'pasted text' ? 'Đoạn chữ dán vào' : att.filename || att.artifact_id);
 const blocksOf = (att?: Attachment) => att?.boxes?.length ?? (att?.text ? att.text.split('\n').filter((l) => l.trim()).length : 0);
-const fileKind = (f: File): InputKind => (f.type.startsWith('image/') || IMAGE.test(f.name) ? 'image' : /\.(eml|msg)$/i.test(f.name) ? 'eml' : 'text');
+const fileKind = (f: File): InputKind =>
+	f.type.startsWith('image/') || IMAGE.test(f.name)
+		? 'image'
+		: f.type.startsWith('audio/') || AUDIO.test(f.name)
+			? 'audio'
+			: /\.(eml|msg)$/i.test(f.name)
+				? 'eml'
+				: 'text';
 
 const secsKey = (id: string) => `sg:secs:${id}`;
 function loadSecs(id: string) {

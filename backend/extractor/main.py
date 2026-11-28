@@ -222,6 +222,8 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
                 kept["seller_claims"].append(claim)
     if kept.get("deal_type", "other") == "other":
         kept["deal_type"] = _infer_deal_type(evidence, kept)
+    if kept.get("seller_verification_response") is None:
+        kept["seller_verification_response"] = _verification_response_by_rule(evidence)
     price, deposit = kept.get("asking_price"), kept.get("deposit")
     return TransactionFacts(
         **kept,
@@ -334,6 +336,24 @@ def _in_person_claim_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
         for m in _IN_PERSON_CLAIM.finditer(low):
             if _IN_PERSON_NEG.search(low[max(0, m.start() - 32):m.start()]):
                 continue
+            quote = nfc[m.start():m.end()].strip()
+            return Fact(value=quote, source=eid, quote=quote)
+    return None
+
+
+_VERIF_EVASION_RULE = re.compile(
+    r"\b(?:khong\s+tin\s+thi\s+thoi|khoi\s+mua|dung\s+hoi\s+nhieu|hoi\s+lam\s+gi\s+nhieu|"
+    r"khong\s+quay\s+(?:video|clip|duoc)|khong\s+goi\s+video|khong\s+chup\s+them|"
+    r"khong\s+cho\s+xem|tu\s+choi\s+(?:quay|goi|xem|kiem|test|check)|"
+    r"camera\s+hong|cam\s+hong|block|khong\s+ranh\s+(?:quay|chup|goi|tiep|lam))\b"
+)
+
+
+def _verification_response_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
+    """Deterministic fallback capturing seller verification refusal/evasion on non-[right] lines."""
+    for eid, text in evidence.items():
+        folded, nfc = fold_vi(_seller_text(text))
+        if m := _VERIF_EVASION_RULE.search(folded.lower()):
             quote = nfc[m.start():m.end()].strip()
             return Fact(value=quote, source=eid, quote=quote)
     return None

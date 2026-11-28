@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
+import { CallShieldDrawer } from '@/features/call-shield/call-shield';
 import { cx, errorText } from '@/lib/format';
 import { deleteCase, getStatus, listCases, renameCase, type AssistantStatus, type CaseSummary } from '@/shared/api/client';
 import s from './shell.module.css';
@@ -15,9 +16,17 @@ type ShellState = {
 	status: AssistantStatus | null;
 	reloadStatus: () => void;
 	toggleNav: () => void;
+	openCallShield: () => void;
 };
 
-const ShellContext = createContext<ShellState>({ cases: null, reloadCases: () => {}, status: null, reloadStatus: () => {}, toggleNav: () => {} });
+const ShellContext = createContext<ShellState>({
+	cases: null,
+	reloadCases: () => {},
+	status: null,
+	reloadStatus: () => {},
+	toggleNav: () => {},
+	openCallShield: () => {},
+});
 export const useShell = () => useContext(ShellContext);
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -28,6 +37,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const [status, setStatus] = useState<AssistantStatus | null>(null);
 	const [nav, setNav] = useState(false);
 	const [collapsed, setCollapsed] = useState(false);
+	const [shieldOpen, setShieldOpen] = useState(false);
 	const [find, setFind] = useState('');
 	const [menu, setMenu] = useState<string | null>(null);
 	const [mac, setMac] = useState(false);
@@ -43,6 +53,19 @@ export function Shell({ children }: { children: ReactNode }) {
 		if (matchMedia('(max-width: 820px)').matches) setNav((n) => !n);
 		else setCollapsed((c) => !c);
 	}, []);
+	const openCallShield = useCallback(() => setShieldOpen(true), []);
+	const handleRecordCta = useCallback(() => {
+		setShieldOpen(false);
+		const focusEvidence = () => {
+			(document.querySelector('textarea[aria-label="Bằng chứng"]') as HTMLTextAreaElement | null)?.focus();
+		};
+		if (path !== '/' && !path.startsWith('/case/')) {
+			router.push('/');
+			setTimeout(focusEvidence, 150);
+		} else {
+			requestAnimationFrame(focusEvidence);
+		}
+	}, [path, router]);
 
 	useEffect(() => {
 		reloadCases();
@@ -96,7 +119,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const shown = cases?.filter((c) => !q || (c.title || '').toLowerCase().includes(q));
 
 	return (
-		<ShellContext.Provider value={{ cases, reloadCases, status, reloadStatus, toggleNav }}>
+		<ShellContext.Provider value={{ cases, reloadCases, status, reloadStatus, toggleNav, openCallShield }}>
 			<div className={cx(s.app, nav && s.nav, collapsed && s.collapsed)}>
 				<aside className={s.side} aria-label="Điều hướng">
 					<div className={s.sideTop}>
@@ -184,13 +207,14 @@ export function Shell({ children }: { children: ReactNode }) {
 				</aside>
 				<button className={s.scrim} type="button" aria-label="Đóng thanh bên" tabIndex={-1} onClick={() => setNav(false)} />
 				<main className={s.main}>{children}</main>
+				<CallShieldDrawer open={shieldOpen} onClose={() => setShieldOpen(false)} onRecordCta={handleRecordCta} />
 			</div>
 		</ShellContext.Provider>
 	);
 }
 
 export function Header({ pill, exportHref }: { pill?: ReactNode; exportHref?: string }) {
-	const { toggleNav } = useShell();
+	const { toggleNav, openCallShield } = useShell();
 	return (
 		<header className={s.head}>
 			<button className={cx(s.ib, s.menu)} type="button" aria-label="Mở thanh bên" onClick={toggleNav}>
@@ -199,6 +223,10 @@ export function Header({ pill, exportHref }: { pill?: ReactNode; exportHref?: st
 			<span className={s.title}>SafeGuard</span>
 			{pill}
 			<span className={s.gap} />
+			<button className={s.shieldBtn} type="button" onClick={openCallShield} title="Mở ngay lá chắn 0ms khi đang bị gọi thúc chuyển cọc">
+				<Icon name="phone-call" />
+				<span>Đang bị gọi hối cọc!</span>
+			</button>
 			{exportHref && (
 				<a className={s.share} href={exportHref} target="_blank" rel="noopener" title="Mở bản tĩnh để in hoặc lưu">
 					<Icon name="export" />

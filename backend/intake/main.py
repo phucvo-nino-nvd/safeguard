@@ -43,6 +43,7 @@ from core.logging import get_logger
 from core.textutils import fold_vi
 from detectors.live_intel import reverse_image
 from detectors.vision_inspect import inspect_product_image
+from intake.audio import AUDIO_EXTENSIONS, ingest_audio
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
@@ -304,7 +305,7 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
 
 
 def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:
-    if artifact.source_format in ("image", "text") and artifact.body_text:
+    if artifact.source_format in ("image", "text", "audio") and artifact.body_text:
         ent = extract_entities(artifact.body_text)
         artifact.urls = [u for u in artifact.urls if u.source != "ocr"] + [_url_item(u, "ocr") for u in ent["urls"]]
         artifact.phones = ent["phones"]
@@ -589,6 +590,14 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
                 ref.write_bytes(raw)
                 bytes_ref = str(ref)
+            elif ctype.startswith("audio/") or lname.endswith(AUDIO_EXTENSIONS):
+                try:
+                    artifact = ingest_audio(raw, name, cfg, content_type=ctype)
+                except ValueError as exc:
+                    raise HTTPException(status_code=413 if "15MB" in str(exc) else 400, detail=str(exc)) from exc
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=501, detail=str(exc)) from exc
+                kind = "audio"
             elif lname.endswith((".eml", ".msg")):
                 artifact, kind = parse_bytes(raw, source_path=name), "eml"
             else:
@@ -596,7 +605,9 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
         result = analyze_artifact(artifact, cfg)
         remember(artifact, result)
         store.add_attachment(
-            session_id, artifact.artifact_id, name, kind, sha256=artifact.image_sha256, bytes_ref=bytes_ref,
+            session_id, artifact.artifact_id, name, kind,
+            sha256=artifact.image_sha256 or (hashlib.sha256(raw).hexdigest() if kind == "audio" else None),
+            bytes_ref=bytes_ref,
             text=evidence_text(artifact),
             artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
             result_json=result.model_dump_json())
