@@ -590,3 +590,26 @@ def test_truncate_turn_drops_that_question_and_everything_after(tmp):
     store.truncate_turn(sid, 5)
     assert len(store.get_messages(sid)) == 2
     store.close()
+
+
+def test_system_prompt_supports_extracted_link_content():
+    from investigator.main import SYSTEM_PROMPT
+
+    assert "You cannot open web pages" not in SYSTEM_PROMPT
+    assert "Jina Reader" in SYSTEM_PROMPT
+    assert "extracted page content" in SYSTEM_PROMPT
+
+
+def test_result_version_5_invalidates_v4_cache(tmp):
+    from store.main import RESULT_VERSION
+
+    assert RESULT_VERSION >= 5
+    store = SessionStore(_cfg(tmp))
+    sid = store.create_session()["id"]
+    store.add_attachment(sid, "aid1", "link.txt", "url", result_json='{"score": 0}')
+    store.connect().execute("UPDATE attachments SET result_v=4 WHERE session_id=? AND artifact_id=?", (sid, "aid1"))
+    store.connect().commit()
+    assert store.get_result_json(sid, "aid1") is None
+    store.set_result_json(sid, "aid1", '{"score": 1}')
+    assert store.get_result_json(sid, "aid1") == '{"score": 1}'
+    store.close()
