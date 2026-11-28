@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import html as _html
 import re
 import socket
 import ssl
@@ -734,3 +735,25 @@ def _form_actions(html: str) -> list[str]:
         if m:
             out.append(m.group(1))
     return out
+
+
+_DROP = re.compile(r"<(script|style|noscript|svg|template|head)\b.*?</\1\s*>", re.S | re.I)
+_META = re.compile(r"<meta\b[^>]*(?:name|property)=[\"'](?:og:title|og:description|description)[\"'][^>]*>", re.I)
+_CONTENT = re.compile(r"content=[\"']([^\"']*)", re.I)
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.S | re.I)
+_BREAK = re.compile(r"</?(?:p|div|br|li|h[1-6]|tr|section|article|header|footer)\b[^>]*>", re.I)
+
+
+def page_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
+    if not (config.web_live.allow_network or config.assistant.allow_network):
+        return None
+    _, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
+    if err or not html:
+        return None
+    head = [m.group(1) for m in _TITLE.finditer(html)][:1]
+    head += [c.group(1) for m in _META.finditer(html) if (c := _CONTENT.search(m.group(0)))]
+    body = _BREAK.sub("\n", _DROP.sub(" ", html))
+    body = re.sub(r"<[^>]+>", " ", body)
+    lines = [" ".join(_html.unescape(x).split()) for x in [*head, *body.splitlines()]]
+    text = "\n".join(dict.fromkeys(x for x in lines if x))
+    return text[:limit] or None

@@ -94,10 +94,10 @@ class SessionStore:
 
     def delete_session(self, sid: str) -> bool:
         conn = self.connect()
-        for (ref,) in conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND bytes_ref IS NOT NULL", (sid,)):
-            Path(ref).unlink(missing_ok=True)
+        refs = [r for (r,) in conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND bytes_ref IS NOT NULL", (sid,))]
         conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
+        self._drop_unused(refs)
         conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
         cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
         conn.commit()
@@ -108,12 +108,17 @@ class SessionStore:
         row = conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND id=?", (sid, aid)).fetchone()
         if not row:
             return False
-        if row[0]:
-            Path(row[0]).unlink(missing_ok=True)
         conn.execute("DELETE FROM attachments WHERE session_id=? AND id=?", (sid, aid))
+        self._drop_unused([row[0]] if row[0] else [])
         self._touch(sid)
         conn.commit()
         return True
+
+    def _drop_unused(self, refs: list[str]) -> None:
+        conn = self.connect()
+        for ref in set(refs):
+            if not conn.execute("SELECT 1 FROM attachments WHERE bytes_ref=? LIMIT 1", (ref,)).fetchone():
+                Path(ref).unlink(missing_ok=True)
 
     def _touch(self, sid: str) -> None:
         self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (_now(), sid))

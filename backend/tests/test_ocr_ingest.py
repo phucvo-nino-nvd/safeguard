@@ -240,3 +240,16 @@ def test_only_real_phone_shapes_count_as_phones():
     assert extract_entities("0355-62599-90108 STK 0123456789012")["phones"] == []
     assert extract_entities("gọi 0902.673.608 hoặc +84 902 673 608, tổng đài 1900 1234")["phones"] == [
         "0902.673.608", "+84 902 673 608", "1900 1234"]
+
+
+def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
+    from core.config import Config
+    from detectors.analyzers import web_live as W
+    html = ("<html><head><title>Bán iPhone 13 &amp; phụ kiện</title><meta property='og:description' content='Giá 9.900.000đ'>"
+            "<script>var x=1</script></head><body><div>Liên hệ 0902673608</div><p>Hồ sơ xấu   đưa trước 4tr3</p></body></html>")
+    monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
+    cfg = Config()
+    cfg.web_live.allow_network = cfg.assistant.allow_network = False
+    assert W.page_text("https://x.vn/a", cfg) is None
+    cfg.assistant.allow_network = True
+    assert W.page_text("https://x.vn/a", cfg) == "Bán iPhone 13 & phụ kiện\nGiá 9.900.000đ\nLiên hệ 0902673608\nHồ sơ xấu đưa trước 4tr3"

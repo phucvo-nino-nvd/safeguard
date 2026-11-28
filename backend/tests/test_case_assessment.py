@@ -355,3 +355,18 @@ def test_each_evidence_lists_the_key_facts_quoted_from_it():
     assert am._facts_from(f, "e1") == ["product"]
     assert am._facts_from(f, "e2") == ["asking_price", "seller_identity"]
     assert am._facts_from(None, "e1") == []
+
+
+def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
+    from store.main import SessionStore
+    cfg = Config(); cfg.assistant.db_path = str(tmp_path / "s.sqlite")
+    st = SessionStore(cfg); st.connect()
+    img = tmp_path / "same.img"; img.write_bytes(b"x")
+    a, b = st.create_session()["id"], st.create_session()["id"]
+    for sid in (a, b):
+        st.add_attachment(sid, "art", "image2.png", "image", bytes_ref=str(img))
+    st.delete_session(a)
+    assert img.exists()
+    att = st.get_attachments(b)[0]
+    st.delete_attachment(b, att["id"])
+    assert not img.exists()
