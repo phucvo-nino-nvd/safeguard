@@ -24,7 +24,8 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
 from math import prod
 from pathlib import Path
@@ -58,6 +59,7 @@ router = APIRouter(tags=["assessor"])
 # Single source of truth for the optional trained-model location (writer in
 # eval/benchmark.py and reader here must agree, regardless of CWD).
 MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
+_LIVE_LOOKUP_TIMEOUT = 8.0
 
 # ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
 # NOT_CHECKED / TOOL_ERROR statuses when they are.
@@ -842,6 +844,32 @@ def _transfer_gate(
     )
 
 
+def _timeout_bank_checks(facts: Optional[TransactionFacts], vietqrs: list[dict]) -> list[Check]:
+    accounts: dict[str, Optional[str]] = {}
+    if facts and facts.bank_account_number:
+        digits = re.sub(r"\D", "", facts.bank_account_number.value or "")
+        if len(digits) >= 6:
+            accounts[digits] = facts.bank_name.value if facts.bank_name else None
+    for q in vietqrs:
+        digits = re.sub(r"\D", "", str(q.get("account_number") or ""))
+        if len(digits) >= 6:
+            bname = q.get("bank_name") or q.get("bank_bin")
+            if digits not in accounts:
+                accounts[digits] = bname
+            elif bname and not accounts[digits]:
+                accounts[digits] = bname
+    return [
+        Check(
+            target=f"{bank_name} · {digits}" if bank_name else digits,
+            kind="bank_account",
+            check="bank_account_reputation",
+            status="tool_error",
+            detail="quá thời gian chờ (8s)",
+        )
+        for digits, bank_name in accounts.items()
+    ]
+
+
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
@@ -866,9 +894,34 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                 product_visions=product_visions,
             )
         ]
-    bank_findings, bank_checks = _bank_account_reputation(facts, vietqrs, config)
+    pool = ThreadPoolExecutor(max_workers=2)
+    try:
+        deadline = time.monotonic() + _LIVE_LOOKUP_TIMEOUT
+        fut_bank = pool.submit(_bank_account_reputation, facts, vietqrs, config)
+        fut_price = pool.submit(check_market_price, facts, config)
+        try:
+            bank_findings, bank_checks = fut_bank.result(timeout=max(0.01, deadline - time.monotonic()))
+        except FuturesTimeoutError:
+            bank_findings = []
+            bank_checks = _timeout_bank_checks(facts, vietqrs)
+        try:
+            price_findings, price_checks = fut_price.result(timeout=max(0.01, deadline - time.monotonic()))
+        except FuturesTimeoutError:
+            price_findings = []
+            price_checks = (
+                [Check(
+                    target=facts.product.value,
+                    kind="product",
+                    check="market_price",
+                    status="tool_error",
+                    detail="quá thời gian chờ (8s)",
+                )]
+                if facts and facts.product and facts.asking_price_vnd
+                else []
+            )
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     tagged += [(f, None) for f in bank_findings]
-    price_findings, price_checks = check_market_price(facts, config)
     tagged += [(f, None) for f in price_findings]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
@@ -914,7 +967,17 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         verdict = CaseVerdict.VERIFICATION_REQUIRED
 
     transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
-    verification_kit = build_verification_kit(facts, missing, checks, product_visions) if atts else None
+    verification_kit = (
+        build_verification_kit(
+            facts,
+            missing,
+            checks,
+            product_visions,
+            evidence_texts=[a.get("text") or "" for a in atts],
+        )
+        if atts
+        else None
+    )
 
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],

@@ -27,6 +27,7 @@ const STAGE: Record<string, string> = {
 const KIND_ICON: Record<InputKind, IconName> = { image: 'image', audio: 'microphone', url: 'link', text: 'chat-text', eml: 'envelope' };
 const EXTRACTED = 'giá, cọc, cách trả, người bán';
 const OFFLINE = 'Bật kết nối mạng để gửi lại';
+const MAX_UPLOAD_CONCURRENCY = 3;
 
 type Evidence = { name: string; kind: InputKind; id?: string };
 type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
@@ -124,6 +125,18 @@ export function Thread({ caseId }: { caseId: string }) {
 		setFailed('');
 		(async () => {
 			const detail = await getCase(caseId);
+			if (!live) return;
+			const handoff = takeHandoff(caseId);
+			if (handoff?.seeded) {
+				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
+				const ask = handoff.text && statusRef.current?.available ? handoff.text : '';
+				const list: Item[] = [{ kind: 'me', id: newId(), text: ask || undefined, evidence, turn: ask ? 0 : undefined }];
+				turns.current = ask ? 1 : 0;
+				setAttachments(detail.attachments);
+				setItems(list);
+				void runSeeded(detail.attachments, ask || undefined);
+				return;
+			}
 			const a = detail.attachments.length ? await assess(caseId) : null;
 			if (!live) return;
 			const list: Item[] = [];
@@ -145,7 +158,6 @@ export function Thread({ caseId }: { caseId: string }) {
 			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
-			const handoff = takeHandoff(caseId);
 			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
 		})().catch((e) => live && setFailed(errorText(e)));
 		return () => {
@@ -166,39 +178,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (follow.current) end.current?.scrollIntoView({ block: 'end' });
 	}, [items]);
 
-	async function check(uploads: Upload[]) {
-		const t0 = performance.now();
-		const stamp = Date.now();
-		const run: Run = {
-			inputs: uploads.map((u, i) => ({ key: `n${stamp}-${i}`, kind: u.label.kind, name: u.label.name, phase: 'wait' })),
-			extract: { phase: 'wait' },
-			scoring: 'wait',
-		};
-		const cid = newId();
-		const commit = () => patchCheck(cid, { run: { ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } } });
-		add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, restored: false });
-		const settled = new Promise<void>((resolve) => waiters.current.set(cid, resolve));
-
-		for (const [i, u] of uploads.entries()) {
-			const inp = run.inputs[i];
-			inp.phase = 'run';
-			commit();
-			try {
-				inp.artifactId = (await addEvidence(caseId, u.form)).artifact_id;
-			} catch (e) {
-				inp.error = errorText(e);
-				toast(`Không thêm được ${u.label.name}: ${inp.error}`);
-			}
-		}
-		const detail = await getCase(caseId).catch(() => null);
-		if (detail) {
-			setAttachments(detail.attachments);
-			for (const inp of run.inputs) inp.blocks = blocksOf(detail.attachments.find((x) => x.artifact_id === inp.artifactId));
-		}
-		for (const inp of run.inputs) inp.phase = 'done';
-		commit();
-		await pause(300);
-
+	async function runExtractAndScore(cid: number, run: Run, t0: number, commit: () => void, settled: Promise<void>) {
 		if (statusRef.current?.available) {
 			run.extract = { phase: 'run' };
 			commit();
@@ -226,6 +206,81 @@ export function Thread({ caseId }: { caseId: string }) {
 		saveSecs(caseId, seconds);
 		patchCheck(cid, { running: false, seconds });
 		await settled;
+	}
+
+	async function check(uploads: Upload[]) {
+		const t0 = performance.now();
+		const stamp = Date.now();
+		const run: Run = {
+			inputs: uploads.map((u, i) => ({ key: `n${stamp}-${i}`, kind: u.label.kind, name: u.label.name, phase: 'wait' })),
+			extract: { phase: 'wait' },
+			scoring: 'wait',
+		};
+		const cid = newId();
+		const commit = () => patchCheck(cid, { run: { ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } } });
+		add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, restored: false });
+		const settled = new Promise<void>((resolve) => waiters.current.set(cid, resolve));
+
+		let nextIdx = 0;
+		await Promise.all(
+			Array.from({ length: Math.min(MAX_UPLOAD_CONCURRENCY, uploads.length) }, async () => {
+				while (nextIdx < uploads.length) {
+					const i = nextIdx++;
+					const u = uploads[i];
+					const inp = run.inputs[i];
+					inp.phase = 'run';
+					commit();
+					try {
+						inp.artifactId = (await addEvidence(caseId, u.form)).artifact_id;
+					} catch (e) {
+						inp.error = errorText(e);
+						toast(`Không thêm được ${u.label.name}: ${inp.error}`);
+					} finally {
+						inp.phase = 'done';
+						commit();
+					}
+				}
+			}),
+		);
+		const detail = await getCase(caseId).catch(() => null);
+		if (detail) {
+			setAttachments(detail.attachments);
+			for (const inp of run.inputs) inp.blocks = blocksOf(detail.attachments.find((x) => x.artifact_id === inp.artifactId));
+		}
+		for (const inp of run.inputs) inp.phase = 'done';
+		commit();
+		await pause(300);
+
+		await runExtractAndScore(cid, run, t0, commit, settled);
+	}
+
+	async function runSeeded(atts: Attachment[], message?: string) {
+		setBusy(true);
+		try {
+			const t0 = performance.now();
+			const run: Run = {
+				inputs: atts.map((att, i) => ({
+					key: `s${i}`,
+					kind: inputKind(att.kind),
+					name: nameOf(att),
+					phase: 'done',
+					artifactId: att.artifact_id,
+					blocks: blocksOf(att),
+				})),
+				extract: { phase: 'wait' },
+				scoring: 'wait',
+			};
+			const cid = newId();
+			const commit = () => patchCheck(cid, { run: { ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } } });
+			add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, restored: false });
+			const settled = new Promise<void>((resolve) => waiters.current.set(cid, resolve));
+
+			await runExtractAndScore(cid, run, t0, commit, settled);
+			if (message && statusRef.current?.available) await chat(message);
+		} finally {
+			setBusy(false);
+			reloadCases();
+		}
 	}
 
 	async function chat(message: string, edit?: number) {

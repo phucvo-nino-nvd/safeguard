@@ -12,6 +12,21 @@ const KEYS = {
 	privacy: ['allow_network', 'allow_web_search', 'allow_web_fetch', 'allow_vision', 'allow_cloud_ocr', 'memory_enabled'],
 };
 
+const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: AssistantSettings }[] = [
+	{
+		id: 'cloud',
+		title: 'Chế độ Cloud Online (Khuyên dùng)',
+		desc: 'Dùng OpenRouter + Datalab Cloud OCR + AI Vision & tra cứu giá trực tuyến.',
+		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_cloud_ocr: true, allow_vision: false },
+	},
+	{
+		id: 'local',
+		title: 'Chế độ Local 100% (Riêng tư tuyệt đối)',
+		desc: 'Không gửi dữ liệu ra ngoài: dùng Ollama local + RapidOCR/Tesseract (cài qua backend/requirements-local.txt).',
+		patch: { enable_assistant: true, backend: 'ollama', model: 'llama3.1', vision_model: 'llama3.2-vision', base_url: 'http://localhost:11434', allow_network: false, allow_web_search: false, allow_web_fetch: false, allow_cloud_ocr: false, allow_vision: true },
+	},
+];
+
 export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const toast = useToast();
 	const { reloadStatus } = useShell();
@@ -71,6 +86,23 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 		}
 	};
 
+	const applyPreset = async (title: string, patch: AssistantSettings) => {
+		setBusy(true);
+		try {
+			await saveSettings(patch);
+			setValues((prev) => (prev ? { ...prev, ...patch } : prev));
+			reloadStatus();
+			toast(`Đã chuyển sang ${title}`, true);
+		} catch (e) {
+			toast(errorText(e));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const isCloudActive = values.backend !== 'ollama' && !!values.allow_network;
+	const isLocalActive = values.backend === 'ollama' && !values.allow_network;
+
 	return (
 		<>
 			<Header />
@@ -84,6 +116,28 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 								: 'Mặc định trợ lý dùng gpt-oss-120b qua OpenRouter và ảnh được đọc bằng Datalab — cả hai gửi nội dung vụ ra ngoài. Quyền gửi dữ liệu ra ngoài nằm ở mục Quyền riêng tư.'}
 						</p>
 					</header>
+					{!privacy && (
+						<section className={s.card}>
+							<h2>Chế độ vận hành nhanh</h2>
+							<div className={s.presets}>
+								{PRESETS.map((preset) => {
+									const active = preset.id === 'cloud' ? isCloudActive : isLocalActive;
+									return (
+										<button
+											key={preset.id}
+											type="button"
+											className={`${s.presetBtn} ${active ? s.presetActive : ''}`}
+											disabled={busy}
+											onClick={() => void applyPreset(preset.title, preset.patch)}
+										>
+											<b>{preset.title}</b>
+											<small>{preset.desc}</small>
+										</button>
+									);
+								})}
+							</div>
+						</section>
+					)}
 					{!privacy && (
 						<section className={s.card}>
 							<h2>Trợ lý & mô hình</h2>

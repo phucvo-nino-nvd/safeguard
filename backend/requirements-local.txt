@@ -1,0 +1,5 @@
+# Optional 100% Local Offline OCR engines (NOT installed on Railway).
+# Install locally: pip install -r backend/requirements-local.txt
+rapidocr-onnxruntime>=1.3.24
+pytesseract>=0.3.10
+pillow>=10.0

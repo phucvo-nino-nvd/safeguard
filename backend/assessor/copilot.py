@@ -69,7 +69,38 @@ _CHECKLISTS: dict[str, list[str]] = {
 }
 
 
-def _detect_category(facts: Optional[TransactionFacts], product_visions: list[dict]) -> tuple[str, str]:
+def _match_category(folded: str) -> tuple[str, str]:
+    """Match normalized lowercase text against product/transaction category patterns."""
+    if _RX_THINKPAD.search(folded):
+        return ("laptop", "Laptop / ThinkPad")
+    if _RX_LAPTOP.search(folded):
+        return ("laptop", "Laptop cũ")
+    if _RX_PHONE.search(folded):
+        return ("phone", "Điện thoại / iPhone")
+    if _RX_CAMERA.search(folded):
+        return ("camera", "Máy ảnh / Ống kính")
+    if _RX_LODGING.search(folded):
+        return ("lodging", "Đặt phòng khách sạn / Homestay")
+    if _RX_RENTAL.search(folded):
+        return ("rental", "Thuê nhà / Phòng trọ")
+    return ("general", "Giao dịch đồ cũ")
+
+
+def _seller_only_text(evidence_texts: Optional[list[str]]) -> str:
+    """Join non-[right] lines across evidence texts so buyer chatter cannot shift category."""
+    lines: list[str] = []
+    for text in evidence_texts or []:
+        for ln in (text or "").splitlines():
+            if not ln.lstrip().lower().startswith("[right]"):
+                lines.append(ln)
+    return " ".join(lines)
+
+
+def _detect_category(
+    facts: Optional[TransactionFacts],
+    product_visions: list[dict],
+    evidence_texts: Optional[list[str]] = None,
+) -> tuple[str, str]:
     """Infer product/transaction category key and Vietnamese display label."""
     if facts is not None:
         if facts.deal_type == "lodging":
@@ -87,20 +118,22 @@ def _detect_category(facts: Optional[TransactionFacts], product_visions: list[di
         if isinstance(v, dict) and v.get("item_detected"):
             parts.append(str(v["item_detected"]))
 
-    folded = fold_vi(" ".join(p for p in parts if p))[0].lower()
-    if _RX_THINKPAD.search(folded):
-        return ("laptop", "Laptop / ThinkPad")
-    if _RX_LAPTOP.search(folded):
-        return ("laptop", "Laptop cũ")
-    if _RX_PHONE.search(folded):
-        return ("phone", "Điện thoại / iPhone")
-    if _RX_CAMERA.search(folded):
-        return ("camera", "Máy ảnh / Ống kính")
-    if _RX_LODGING.search(folded):
-        return ("lodging", "Đặt phòng khách sạn / Homestay")
-    if _RX_RENTAL.search(folded):
-        return ("rental", "Thuê nhà / Phòng trọ")
-    return ("general", "Giao dịch đồ cũ")
+    cat, label = _match_category(fold_vi(" ".join(p for p in parts if p))[0].lower())
+    if facts is not None and facts.product is None and (cat == "general" or label == "Laptop cũ"):
+        fallback_parts: list[str] = []
+        if facts.seller_name is not None:
+            fallback_parts.append(facts.seller_name.value)
+        if facts.channel_profile and facts.channel_profile.name is not None:
+            fallback_parts.append(facts.channel_profile.name.value)
+        seller_text = _seller_only_text(evidence_texts)
+        if seller_text:
+            fallback_parts.append(seller_text)
+        fb_cat, fb_label = _match_category(fold_vi(" ".join(p for p in fallback_parts if p))[0].lower())
+        if cat == "general" and fb_cat != "general":
+            return (fb_cat, fb_label)
+        if label == "Laptop cũ" and fb_label == "Laptop / ThinkPad":
+            return (fb_cat, fb_label)
+    return (cat, label)
 
 
 def _collect_missing_angles(product_visions: list[dict]) -> list[str]:
@@ -126,9 +159,11 @@ def build_verification_kit(
     missing: list[str],
     checks: list[Check],
     product_visions: list[dict],
+    *,
+    evidence_texts: Optional[list[str]] = None,
 ) -> VerificationKit:
     """Build tailored copy-paste verification prompts and an inspection checklist."""
-    category, label = _detect_category(facts, product_visions)
+    category, label = _detect_category(facts, product_visions, evidence_texts=evidence_texts)
     messages: list[VerificationMessage] = []
 
     missing_angles = _collect_missing_angles(product_visions)

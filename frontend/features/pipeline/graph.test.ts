@@ -97,3 +97,38 @@ test('an audio input renders in-audio and in-audio-read connected to extract', (
 	assert.equal(n['in-audio-read'].st, 'nomatch');
 	assert.deepEqual(n.extract.from, ['in-audio-read']);
 });
+
+test('Issue #8 checks (vietqr ok, market_price miss, product_vision, channel_trust) and TXN_SE_* social-eng node', () => {
+	const v2 = {
+		...a,
+		reasons: [
+			...a.reasons,
+			{ finding_id: 'TXN_SE_URGENCY', severity: 'high' as const, title: 'Hối chuyển khoản gấp', explanation: '', advice: null, where: [] },
+		],
+		checks: [
+			{ target: 'qr.jpg', kind: 'vietqr' as const, check: 'vietqr' as const, status: 'ok' as const, detail: 'VCB · 500k' },
+			{ target: 'ThinkPad T14', kind: 'product' as const, check: 'market_price' as const, status: 'miss' as const, detail: 'chưa có giá tham chiếu' },
+			{ target: 'laptop.jpg', kind: 'image' as const, check: 'product_vision' as const, status: 'hit' as const, detail: 'ảnh ghép / không khớp' },
+			{ target: 'ShopABC', kind: 'channel' as const, check: 'channel_trust' as const, status: 'ok' as const, detail: 'kênh có lịch sử lâu năm' },
+		],
+	};
+	const n = byId(buildGraph({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: v2 }));
+	assert.equal(n['ck-vietqr'].st, 'ok');
+	assert.equal(n['ck-vietqr'].note, 'VCB · 500k');
+	assert.equal(n['ck-vietqr'].icon, 'scan');
+	assert.equal(n['ck-market_price'].st, 'off');
+	assert.equal(n['ck-market_price'].note, 'chưa có giá tham chiếu');
+	assert.equal(n['ck-product_vision'].st, 'hit');
+	assert.equal(n['ck-product_vision'].title, 'Soi ảnh AI Vision');
+	assert.equal(n['ck-channel_trust'].st, 'ok');
+	assert.equal(n['ck-channel_trust'].icon, 'shield-check');
+	assert.equal(n['social-eng'].st, 'hit');
+	assert.equal(n['social-eng'].title, 'Thao túng tâm lý');
+	assert.equal(n['social-eng'].icon, 'shield-warning');
+	assert.deepEqual(n['social-eng'].from, ['extract']);
+	assert.ok(n.score.from.includes('social-eng'));
+	assert.ok(n.score.from.includes('ck-vietqr'));
+	assert.ok(n.score.from.includes('ck-market_price'));
+	assert.ok(n.score.from.includes('ck-product_vision'));
+	assert.ok(n.score.from.includes('ck-channel_trust'));
+});
