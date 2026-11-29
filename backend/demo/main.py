@@ -231,14 +231,19 @@ def seed_demo_preset(preset: str, run_extract: bool = False) -> dict:
     cfg = settings_store.effective()
     store = open_session_store()
     try:
-        sid = store.create_session(meta["title"])["id"]
+        sid = store.create_session(meta["title"], titled=True)["id"]
         count = seeder(store, sid, cfg)
         if run_extract:
             client = make_client(cfg)
             if client.available():
+                extract_model = (
+                    (getattr(cfg.assistant, "extract_model", "") or cfg.assistant.model)
+                    if cfg.assistant.backend in ("openrouter", "openai")
+                    else cfg.assistant.model
+                )
                 for _attempt in range(2):
                     try:
-                        extract_session(store, sid, client, cfg.assistant.model)
+                        extract_session(store, sid, client, extract_model)
                         break
                     except ValueError:
                         continue

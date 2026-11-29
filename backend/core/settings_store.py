@@ -20,7 +20,8 @@ log = get_logger("settings")
 
 # UI-editable assistant fields. Storage paths and anything secret are deliberately excluded.
 EDITABLE_KEYS: frozenset[str] = frozenset({
-    "enable_assistant", "backend", "model", "vision_model", "base_url", "temperature", "timeout",
+    "enable_assistant", "backend", "model", "vision_model", "cloud_vision_model", "extract_model",
+    "base_url", "temperature", "timeout",
     "num_ctx", "max_iterations", "memory_enabled", "allow_network", "allow_web_search",
     "allow_web_fetch", "allow_vision", "allow_cloud_ocr", "allowed_tools", "searxng_url", "web_search_provider",
     "max_search_results", "max_upload_bytes",

@@ -16,6 +16,7 @@ previous version had and the new reply dropped is carried over while its quote i
 
 from __future__ import annotations
 
+import inspect
 import re
 from typing import Optional
 
@@ -131,12 +132,29 @@ def _merge_channel(
     return ChannelProfile(**merged)
 
 
+def _call_chat(client, messages: list[dict], *, json_schema: dict, model: Optional[str], max_tokens: int):
+    """Invoke ``client.chat`` while staying compatible with minimal test doubles."""
+    kwargs: dict = {"json_schema": json_schema, "model": model, "max_tokens": max_tokens}
+    try:
+        sig = inspect.signature(client.chat)
+        params = sig.parameters
+        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            kwargs = {k: v for k, v in kwargs.items() if k in params}
+    except (TypeError, ValueError):
+        pass
+    return client.chat(messages, **kwargs)
+
+
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
-            previous: Optional[TransactionFacts] = None) -> TransactionFacts:
+            previous: Optional[TransactionFacts] = None, *, max_tokens: int = 1400) -> TransactionFacts:
     """``evidence`` = {evidence_id: text}. Raises ValueError when the LLM reply is unusable."""
-    res = client.chat(
+    use_model = model if (model and not isinstance(model, bool)) else None
+    res = _call_chat(
+        client,
         [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": _fence(evidence)}],
         json_schema=ExtractedFacts.model_json_schema(),
+        model=use_model,
+        max_tokens=max_tokens,
     )
     if res.error:
         raise ValueError(f"LLM call failed: {res.error}")
@@ -424,8 +442,13 @@ def extract_endpoint(req: ExtractRequest) -> dict:
         if not session_evidence(store, req.session_id):
             raise HTTPException(status_code=400, detail="no evidence yet: upload screenshots/text first")
         cfg = settings_store.effective()
+        chosen_model = (
+            (cfg.assistant.extract_model or cfg.assistant.model)
+            if cfg.assistant.backend in ("openrouter", "openai")
+            else cfg.assistant.model
+        )
         try:
-            saved = extract_session(store, req.session_id, make_client(cfg), cfg.assistant.model)
+            saved = extract_session(store, req.session_id, make_client(cfg), chosen_model)
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {**saved, "findings": detect_transaction(saved["facts"])}

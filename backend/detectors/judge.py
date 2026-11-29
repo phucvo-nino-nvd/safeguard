@@ -102,6 +102,8 @@ def _ask_ollama(text: str, config: Config) -> Optional[str]:
         "format": "json",
         "options": {"temperature": config.llm_judge.temperature},
     }
+    if (config.llm_judge.model or "").lower().startswith(("qwen3", "deepseek-r1", "qwq")):
+        payload["think"] = False
     resp = http_post(url, json=payload, timeout=config.llm_judge.timeout)
     resp.raise_for_status()
     return resp.json().get("response")

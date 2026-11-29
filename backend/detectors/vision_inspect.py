@@ -9,7 +9,7 @@ import re
 import requests
 from pydantic import BaseModel, Field
 
-from common.runtime import TTLCache, http_post
+from common.runtime import TTLCache, detect_image_mime, http_post, prepare_vision_image
 from core.config import Config
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
@@ -41,44 +41,12 @@ class ProductVisionReport(BaseModel):
 
 def _detect_mime(data: bytes) -> str:
     """Detect PNG, JPEG, WEBP, or GIF MIME type from magic bytes."""
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return "image/png"
-    if data[:3] == b"\xff\xd8\xff":
-        return "image/jpeg"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "image/gif"
-    return "image/jpeg"
+    return detect_image_mime(data)
 
 
 def _prepare_image_bytes(data: bytes) -> tuple[bytes, str]:
-    """Downscale oversized images (>1.5 MB) to max 1280px JPEG on a best-effort basis."""
-    mime = _detect_mime(data)
-    if len(data) <= 1_500_000:
-        return data, mime
-    try:
-        import cv2  # type: ignore
-        import numpy as np  # type: ignore
-
-        arr = np.frombuffer(data, np.uint8)
-        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if img is not None:
-            h, w = img.shape[:2]
-            max_side = max(h, w)
-            if max_side > 1280:
-                scale = 1280.0 / max_side
-                img = cv2.resize(
-                    img,
-                    (max(1, int(w * scale)), max(1, int(h * scale))),
-                    interpolation=cv2.INTER_AREA,
-                )
-            ok, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            if ok:
-                return bytes(enc), "image/jpeg"
-    except Exception:  # noqa: BLE001
-        pass
-    return data, mime
+    """Downscale oversized images to max 1280px JPEG on a best-effort basis."""
+    return prepare_vision_image(data, max_dim=1280, quality=85)
 
 
 def _parse_json_reply(content: str) -> ProductVisionReport:
@@ -111,6 +79,7 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
     payload = {
         "model": model,
         "temperature": 0.1,
+        "max_tokens": 1000,
         "response_format": {"type": "json_object"},
         "messages": [
             {

@@ -284,3 +284,46 @@ class SlidingWindowRateLimiter:
     def reset(self) -> None:
         with self._lock:
             self._buckets.clear()
+
+
+def detect_image_mime(data: bytes) -> str:
+    """Detect PNG, JPEG, WEBP, or GIF MIME type from magic bytes."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return "image/png"
+
+
+def prepare_vision_image(raw: bytes, max_dim: int = 1280, quality: int = 85) -> tuple[bytes, str]:
+    """Downscale oversized images (>max_dim or >500 KB) to JPEG on a best-effort basis."""
+    mime = detect_image_mime(raw)
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+
+        arr = np.frombuffer(raw, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if img is not None:
+            h, w = img.shape[:2]
+            max_side = max(h, w)
+            if max_side > max_dim or len(raw) > 500_000:
+                if max_side > max_dim:
+                    scale = float(max_dim) / max_side
+                    img = cv2.resize(
+                        img,
+                        (max(1, int(w * scale)), max(1, int(h * scale))),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                ok, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+                if ok:
+                    enc_bytes = enc.tobytes()
+                    if len(enc_bytes) < len(raw) or max_side > max_dim:
+                        return enc_bytes, "image/jpeg"
+    except Exception:  # noqa: BLE001
+        pass
+    return raw, mime

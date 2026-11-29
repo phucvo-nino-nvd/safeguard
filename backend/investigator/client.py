@@ -13,13 +13,14 @@ testable with no Ollama/GPU: it replays a scripted list of :class:`ChatResult` a
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from typing import Any, Iterator, Optional
 
 import requests
 
-from common.runtime import http_post
+from common.runtime import detect_image_mime, http_post
 from core.config import Config
 from core.logging import get_logger
 from core.masking import Masker
@@ -96,22 +97,28 @@ class LlmClient:
 
     # -- non-streaming -------------------------------------------------------
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
-             tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None) -> ChatResult:
+             tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None,
+             model: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
         """``json_schema`` constrains the reply to JSON matching it (structured output)."""
         if self.ac.backend in _REMOTE_URL and not self.available():
             return ChatResult(error=_REMOTE_BLOCKED)
         m = Masker()
         messages = m.mask_messages(messages)
+        extra: dict[str, Any] = {}
+        if model is not None:
+            extra["model_override"] = model
+        if max_tokens is not None:
+            extra["max_tokens"] = max_tokens
         try:
             if self.ac.backend in _REMOTE_URL:
-                res = self._openai_chat(messages, images, tools, json_schema)
+                res = self._openai_chat(messages, images, tools, json_schema, **extra)
             else:
-                res = self._ollama_chat(messages, images, tools, json_schema)
+                res = self._ollama_chat(messages, images, tools, json_schema, **extra)
         except Exception as exc:  # noqa: BLE001 — never raise into the assistant
             err = _format_client_error(
                 exc,
                 backend=self.ac.backend,
-                model=self._model_for(images),
+                model=(model or self._model_for(images)),
                 base_url=self.ac.base_url,
                 timeout=self.ac.timeout,
             )
@@ -121,23 +128,29 @@ class LlmClient:
 
     # -- streaming -----------------------------------------------------------
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
-               tools: Optional[list[dict]] = None) -> Iterator[tuple[str, Any]]:
+               tools: Optional[list[dict]] = None, model: Optional[str] = None,
+               max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         if self.ac.backend in _REMOTE_URL and not self.available():
             yield ("error", _REMOTE_BLOCKED)
             return
         m = Masker()
         messages = m.mask_messages(messages)
+        extra: dict[str, Any] = {}
+        if model is not None:
+            extra["model_override"] = model
+        if max_tokens is not None:
+            extra["max_tokens"] = max_tokens
         try:
             if self.ac.backend in _REMOTE_URL:
-                inner = self._openai_stream(messages, images, tools)
+                inner = self._openai_stream(messages, images, tools, **extra)
             else:
-                inner = self._ollama_stream(messages, images)
+                inner = self._ollama_stream(messages, images, **extra)
             yield from _unmask_stream(inner, m)
         except Exception as exc:  # noqa: BLE001
             err = _format_client_error(
                 exc,
                 backend=self.ac.backend,
-                model=self._model_for(images),
+                model=(model or self._model_for(images)),
                 base_url=self.ac.base_url,
                 timeout=self.ac.timeout,
             )
@@ -145,14 +158,19 @@ class LlmClient:
             yield ("error", err)
 
     # -- Ollama --------------------------------------------------------------
-    def _ollama_payload(self, messages, images, tools, stream: bool, json_schema=None) -> dict:
+    def _ollama_payload(self, messages, images, tools, stream: bool, json_schema=None,
+                        *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> dict:
         msgs = _attach_images(list(messages), images)
-        model = self._model_for(images)
+        model = self._model_for(images, model_override=model_override)
         payload: dict[str, Any] = {
             "model": model,
             "messages": msgs,
             "stream": stream,
-            "options": {"temperature": self.ac.temperature, "num_ctx": self.ac.num_ctx},
+            "options": {
+                "temperature": self.ac.temperature,
+                "num_ctx": self.ac.num_ctx,
+                "num_predict": max_tokens or 1600,
+            },
         }
         if model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
             payload["think"] = False
@@ -164,10 +182,12 @@ class LlmClient:
             payload["format"] = json_schema  # Ollama structured outputs
         return payload
 
-    def _ollama_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
+    def _ollama_chat(self, messages, images, tools, json_schema=None,
+                     *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
         r = http_post(f"{self.ac.base_url}/api/chat",
                       json=self._ollama_payload(messages, images, tools, stream=False,
-                                                json_schema=json_schema),
+                                                json_schema=json_schema,
+                                                model_override=model_override, max_tokens=max_tokens),
                       timeout=self.ac.timeout)
         r.raise_for_status()
         data = r.json()
@@ -175,10 +195,12 @@ class LlmClient:
         return ChatResult(content=msg.get("content", "") or "",
                           tool_calls=_norm_tool_calls(msg.get("tool_calls")))
 
-    def _ollama_stream(self, messages, images) -> Iterator[tuple[str, Any]]:
+    def _ollama_stream(self, messages, images,
+                       *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
         with http_post(f"{self.ac.base_url}/api/chat",
-                       json=self._ollama_payload(messages, images, None, stream=True),
+                       json=self._ollama_payload(messages, images, None, stream=True,
+                                                 model_override=model_override, max_tokens=max_tokens),
                        timeout=self.ac.timeout, stream=True) as r:
             r.raise_for_status()
             for line in r.iter_lines():
@@ -200,10 +222,17 @@ class LlmClient:
     def _openai_headers(self) -> dict:
         return {"Authorization": f"Bearer {self._remote_key()}", "Content-Type": "application/json"}
 
-    def _openai_payload(self, messages, images, tools, stream: bool, json_schema=None) -> dict:
+    def _openai_payload(self, messages, images, tools, stream: bool, json_schema=None,
+                        *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> dict:
         msgs = _openai_attach_images(_openai_tool_messages(messages), images)
-        payload: dict[str, Any] = {"model": self._model_for(images), "messages": msgs,
-                                   "temperature": self.ac.temperature, "stream": stream}
+        model = self._model_for(images, model_override=model_override)
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": msgs,
+            "temperature": self.ac.temperature,
+            "max_tokens": max_tokens or 1600,
+            "stream": stream,
+        }
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
         if json_schema:
@@ -211,21 +240,25 @@ class LlmClient:
                                           "json_schema": {"name": "reply", "schema": json_schema}}
         return payload
 
-    def _openai_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
+    def _openai_chat(self, messages, images, tools, json_schema=None,
+                     *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
         r = http_post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
                       json=self._openai_payload(messages, images, tools, stream=False,
-                                                json_schema=json_schema),
+                                                json_schema=json_schema,
+                                                model_override=model_override, max_tokens=max_tokens),
                       timeout=self.ac.timeout)
         r.raise_for_status()
         msg = r.json()["choices"][0]["message"]
         return ChatResult(content=msg.get("content") or "",
                           tool_calls=_norm_tool_calls(msg.get("tool_calls")))
 
-    def _openai_stream(self, messages, images, tools=None) -> Iterator[tuple[str, Any]]:
+    def _openai_stream(self, messages, images, tools=None,
+                       *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
         calls: dict[int, dict] = {}
         with http_post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
-                       json=self._openai_payload(messages, images, tools, stream=True),
+                       json=self._openai_payload(messages, images, tools, stream=True,
+                                                 model_override=model_override, max_tokens=max_tokens),
                        timeout=self.ac.timeout, stream=True) as r:
             r.raise_for_status()
             for line in r.iter_lines():
@@ -251,8 +284,12 @@ class LlmClient:
         yield ("done", ChatResult(content="".join(content),
                                   tool_calls=_norm_tool_calls([calls[i] for i in sorted(calls)])))
 
-    def _model_for(self, images) -> str:
-        return self.ac.vision_model if images else self.ac.model
+    def _model_for(self, images, model_override: Optional[str] = None) -> str:
+        if images:
+            if self.ac.backend in _REMOTE_URL:
+                return self.ac.cloud_vision_model or self.ac.model
+            return self.ac.vision_model or self.ac.model
+        return model_override or self.ac.model
 
 
 # --------------------------------------------------------------------------- #
@@ -265,7 +302,10 @@ class MockLlmClient:
         self.last_images: Optional[list[str]] = None
         self.last_messages: Optional[list[dict]] = None
         self.last_json_schema: Optional[dict] = None
+        self.last_model: Optional[str] = None
+        self.last_max_tokens: Optional[int] = None
         self.history: list[tuple[Optional[list[str]], list[dict]]] = []
+        self.model_history: list[tuple[Optional[str], Optional[int]]] = []
         self.streams_tools = True
 
     def available(self) -> bool:
@@ -281,11 +321,19 @@ class MockLlmClient:
         self.calls += 1
         return res
 
-    def chat(self, messages, *, images=None, tools=None, json_schema=None) -> ChatResult:
+    def chat(self, messages, *, images=None, tools=None, json_schema=None,
+             model: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
         self.last_json_schema = json_schema
+        self.last_model = model
+        self.last_max_tokens = max_tokens
+        self.model_history.append((model, max_tokens))
         return self._next(images, messages)
 
-    def stream(self, messages, *, images=None, tools=None) -> Iterator[tuple[str, Any]]:
+    def stream(self, messages, *, images=None, tools=None,
+               model: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
+        self.last_model = model
+        self.last_max_tokens = max_tokens
+        self.model_history.append((model, max_tokens))
         res = self._next(images, messages)
         if res.error:
             yield ("error", res.error)
@@ -331,6 +379,15 @@ def _attach_images(messages: list[dict], images: Optional[list[str]]) -> list[di
     return out
 
 
+def _b64_image_mime(b64_str: str) -> str:
+    """Detect image MIME from a base64-encoded image header."""
+    try:
+        head = base64.b64decode(b64_str[:64] + "===", validate=False)
+        return detect_image_mime(head)
+    except Exception:  # noqa: BLE001
+        return "image/png"
+
+
 def _openai_attach_images(messages: list[dict], images: Optional[list[str]]) -> list[dict]:
     """OpenAI: turn the last user message into multimodal content parts."""
     if not images:
@@ -339,7 +396,7 @@ def _openai_attach_images(messages: list[dict], images: Optional[list[str]]) -> 
     for m in reversed(out):
         if m.get("role") == "user":
             parts = [{"type": "text", "text": m.get("content", "")}]
-            parts += [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b}"}}
+            parts += [{"type": "image_url", "image_url": {"url": f"data:{_b64_image_mime(b)};base64,{b}"}}
                       for b in images]
             m["content"] = parts
             break
@@ -351,7 +408,8 @@ def _openai_tool_messages(messages: list[dict]) -> list[dict]:
 
     We keep tool calls normalised as ``{name, arguments: dict, id}``; OpenAI-compatible APIs reject
     that (they want ``{id, type, function: {name, arguments: str}}`` and a ``tool_call_id`` on
-    every tool reply), so translate here. Tool replies without an id take the pending ones in order.
+    every tool reply), so translate here. Tool replies without an id take the pending ones in order;
+    orphaned tool replies without any matching pending call are skipped.
     """
     out: list[dict] = []
     pending: list[str] = []
@@ -364,7 +422,10 @@ def _openai_tool_messages(messages: list[dict]) -> list[dict]:
             m["tool_calls"] = calls
             pending = [c["id"] for c in calls]
         elif m.get("role") == "tool":
-            m["tool_call_id"] = m.get("tool_call_id") or (pending.pop(0) if pending else "call_0")
+            tid = m.get("tool_call_id") or (pending.pop(0) if pending else None)
+            if not tid:
+                continue
+            m["tool_call_id"] = tid
         out.append(m)
     return out
 
