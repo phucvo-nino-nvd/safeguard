@@ -46,6 +46,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 
 import requests
 
+from common.runtime import cache_get, cache_set, http_get
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import email_domains, is_ip, is_private_ip, registered_domain
@@ -327,7 +328,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
     def _rdap_findings(self, domain: str, cfg) -> list[Finding]:
         url = f"https://rdap.org/domain/{domain}"
         try:
-            resp = requests.get(
+            resp = http_get(
                 url, timeout=cfg.request_timeout,
                 headers={"User-Agent": cfg.user_agent, "Accept": "application/rdap+json"},
                 allow_redirects=True,
@@ -383,7 +384,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
     def _crtsh_findings(self, domain: str, cfg, age: bool = False) -> list[Finding]:
         url = f"https://crt.sh/?q=%25.{domain}&output=json"
         try:
-            resp = requests.get(
+            resp = http_get(
                 url, timeout=max(cfg.request_timeout, cfg.crtsh_timeout),
                 headers={"User-Agent": cfg.user_agent, "Accept": "application/json"},
                 allow_redirects=True,
@@ -585,7 +586,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             if self._safe_resolve(host) is None:
                 return current, "", f"host {host} did not resolve to a public address"
             try:
-                resp = requests.get(
+                resp = http_get(
                     current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
                     headers={"User-Agent": cfg.user_agent},
                 )
@@ -753,24 +754,51 @@ def _keep(line: str) -> bool:
     return len(line) >= 12 or len(line.split()) >= 2
 
 
+_JINA_MAX_BYTES = 200_000
+
+
 def reader_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
     host = _host_of(href)
     if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
         return None
+    cache_key = f"{limit}:{href}"
+    cached = cache_get(config, "jina_reader", cache_key)
+    if isinstance(cached, str) and cached:
+        return cached
     key = os.environ.get("JINA_API_KEY")
+    headers = {"X-Retain-Images": "none", **({"Authorization": f"Bearer {key}"} if key else {})}
+    resp = None
     try:
-        resp = requests.get(f"https://r.jina.ai/{href}", timeout=30,
-                            headers={"X-Retain-Images": "none", **({"Authorization": f"Bearer {key}"} if key else {})})
+        resp = http_get(f"https://r.jina.ai/{href}", timeout=30, stream=True, headers=headers)
+        if resp.status_code != 200:
+            return None
+        if hasattr(resp, "iter_content"):
+            chunks: list[bytes] = []
+            total = 0
+            for chunk in resp.iter_content(chunk_size=16384):
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total >= _JINA_MAX_BYTES:
+                    break
+            raw = b"".join(chunks)[:_JINA_MAX_BYTES].decode("utf-8", "replace")
+        else:
+            raw = (getattr(resp, "text", "") or "")[:_JINA_MAX_BYTES]
     except Exception:  # noqa: BLE001
         return None
-    if resp.status_code != 200:
-        return None
-    md = resp.text.split("Markdown Content:", 1)
+    finally:
+        if resp is not None and hasattr(resp, "close"):
+            resp.close()
+    md = raw.split("Markdown Content:", 1)
     title = next((x[6:].strip() for x in md[0].splitlines() if x.startswith("Title:")), "")
     body = _MD_LINK.sub(r"\1", _MD_IMAGE.sub("", md[-1]))
     lines = [" ".join(x.strip(" #*>-|").split()) for x in [title, *body.splitlines()]]
     text = "\n".join(dict.fromkeys(x for x in lines if x and _keep(x)))
-    return text[:limit] or None
+    out = text[:limit] or None
+    if out:
+        cache_set(config, "jina_reader", cache_key, out, ttl_seconds=1800.0)
+    return out
 
 
 def page_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:

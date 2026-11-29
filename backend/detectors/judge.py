@@ -38,6 +38,7 @@ from typing import Any, Optional
 
 import requests
 
+from common.runtime import http_post
 from core.config import Config
 from core.logging import get_logger
 from core.masking import mask_text
@@ -101,7 +102,7 @@ def _ask_ollama(text: str, config: Config) -> Optional[str]:
         "format": "json",
         "options": {"temperature": config.llm_judge.temperature},
     }
-    resp = requests.post(url, json=payload, timeout=config.llm_judge.timeout)
+    resp = http_post(url, json=payload, timeout=config.llm_judge.timeout)
     resp.raise_for_status()
     return resp.json().get("response")
 
@@ -121,7 +122,7 @@ def _ask_openai(text: str, config: Config) -> Optional[str]:
         "response_format": {"type": "json_object"},
     }
     headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-    resp = requests.post(url, json=payload, headers=headers, timeout=config.llm_judge.timeout)
+    resp = http_post(url, json=payload, headers=headers, timeout=config.llm_judge.timeout)
     resp.raise_for_status()
     data = resp.json()
     return data["choices"][0]["message"]["content"]

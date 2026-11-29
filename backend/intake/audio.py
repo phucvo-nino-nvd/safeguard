@@ -10,6 +10,7 @@ from typing import Literal
 
 import requests
 
+from common.runtime import cache_get, cache_set, http_post
 from core.config import Config
 from intake.schema import ChatTurn, EmailArtifact, SourceType
 
@@ -128,6 +129,11 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
     if len(data) > MAX_AUDIO_BYTES:
         raise ValueError("File âm thanh vượt quá giới hạn 15MB.")
 
+    sha = hashlib.sha256(data).hexdigest()
+    cached = cache_get(config, "audio_stt", sha)
+    if isinstance(cached, str) and cached.strip():
+        return cached
+
     fmt = _detect_audio_format(data, filename, content_type)
     if not config.assistant.allow_network:
         raise RuntimeError("Bóc băng ghi âm cần bật kết nối mạng (nút 🌐 Mạng trong Cài đặt).")
@@ -157,7 +163,7 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
     }
 
     try:
-        resp = requests.post(
+        resp = http_post(
             "https://openrouter.ai/api/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
             json=payload,
@@ -190,6 +196,7 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
     text = re.sub(r"\[NO_SPEECH\]", "", text, flags=re.IGNORECASE).strip()
     if not text:
         raise RuntimeError("Không nghe rõ nội dung lời nói trong file ghi âm.")
+    cache_set(config, "audio_stt", sha, text, ttl_seconds=None)
     return text
 
 

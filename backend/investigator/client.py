@@ -19,6 +19,7 @@ from typing import Any, Iterator, Optional
 
 import requests
 
+from common.runtime import http_post
 from core.config import Config
 from core.logging import get_logger
 from core.masking import Masker
@@ -164,10 +165,10 @@ class LlmClient:
         return payload
 
     def _ollama_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
-        r = requests.post(f"{self.ac.base_url}/api/chat",
-                          json=self._ollama_payload(messages, images, tools, stream=False,
-                                                    json_schema=json_schema),
-                          timeout=self.ac.timeout)
+        r = http_post(f"{self.ac.base_url}/api/chat",
+                      json=self._ollama_payload(messages, images, tools, stream=False,
+                                                json_schema=json_schema),
+                      timeout=self.ac.timeout)
         r.raise_for_status()
         data = r.json()
         msg = data.get("message", {}) or {}
@@ -176,9 +177,9 @@ class LlmClient:
 
     def _ollama_stream(self, messages, images) -> Iterator[tuple[str, Any]]:
         content = []
-        with requests.post(f"{self.ac.base_url}/api/chat",
-                           json=self._ollama_payload(messages, images, None, stream=True),
-                           timeout=self.ac.timeout, stream=True) as r:
+        with http_post(f"{self.ac.base_url}/api/chat",
+                       json=self._ollama_payload(messages, images, None, stream=True),
+                       timeout=self.ac.timeout, stream=True) as r:
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line:
@@ -211,10 +212,10 @@ class LlmClient:
         return payload
 
     def _openai_chat(self, messages, images, tools, json_schema=None) -> ChatResult:
-        r = requests.post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
-                          json=self._openai_payload(messages, images, tools, stream=False,
-                                                    json_schema=json_schema),
-                          timeout=self.ac.timeout)
+        r = http_post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
+                      json=self._openai_payload(messages, images, tools, stream=False,
+                                                json_schema=json_schema),
+                      timeout=self.ac.timeout)
         r.raise_for_status()
         msg = r.json()["choices"][0]["message"]
         return ChatResult(content=msg.get("content") or "",
@@ -223,9 +224,9 @@ class LlmClient:
     def _openai_stream(self, messages, images, tools=None) -> Iterator[tuple[str, Any]]:
         content = []
         calls: dict[int, dict] = {}
-        with requests.post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
-                           json=self._openai_payload(messages, images, tools, stream=True),
-                           timeout=self.ac.timeout, stream=True) as r:
+        with http_post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
+                       json=self._openai_payload(messages, images, tools, stream=True),
+                       timeout=self.ac.timeout, stream=True) as r:
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line or not line.startswith(b"data: "):

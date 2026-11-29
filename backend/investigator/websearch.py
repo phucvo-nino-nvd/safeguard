@@ -21,8 +21,7 @@ from html import unescape
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-import requests
-
+from common.runtime import cache_get, cache_set, http_get
 from core.config import Config
 from core.domains import is_ip, is_private_ip
 from core.logging import get_logger
@@ -37,13 +36,22 @@ _TAG_RE = re.compile(r"<[^>]+>")
 def web_search(query: str, config: Config) -> list[dict]:
     """Return ``[{title, url, snippet}]`` (best effort, never raises)."""
     ac = config.assistant
-    query = (query or "").strip()
+    q_norm = " ".join((query or "").split())
     limit = ac.max_search_results
-    if not query:
+    if not q_norm:
         return []
+    cache_key = f"{ac.web_search_provider}:{ac.searxng_url}:{limit}:{q_norm.lower()}"
+    cached = cache_get(config, "web_search", cache_key)
+    if isinstance(cached, list):
+        return cached[:limit]
     if ac.web_search_provider == "searxng" and ac.searxng_url:
-        return _searxng(query, config, limit)
-    return _duckduckgo(query, config, limit)
+        results, ok = _searxng_raw(q_norm, config, limit)
+    else:
+        results, ok = _duckduckgo_raw(q_norm, config, limit)
+    if ok:
+        ttl = 1800.0 if results else 180.0
+        cache_set(config, "web_search", cache_key, results, ttl_seconds=ttl)
+    return results[:limit]
 
 
 def _searxng_host_allowed(host: Optional[str]) -> bool:
@@ -66,32 +74,36 @@ def _searxng_host_allowed(host: Optional[str]) -> bool:
     return bool(infos) and not any(is_private_ip(i[4][0]) for i in infos)
 
 
-def _searxng(query: str, config: Config, limit: int) -> list[dict]:
+def _searxng_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:
     base = config.assistant.searxng_url.rstrip("/")
     host = urlsplit(base if "://" in base else "http://" + base).hostname
     if not _searxng_host_allowed(host):
         log.warning("searxng host %r blocked (private/internal); set SCOP3_ALLOW_LOCAL_SEARXNG to allow", host)
-        return []
+        return [], False
     url = f"{base}/search?{urlencode({'q': query, 'format': 'json'})}"
     try:
         # allow_redirects=False: a public endpoint must not 30x us onto an internal address.
-        r = requests.get(url, timeout=config.web_live.request_timeout, allow_redirects=False,
-                         headers={"User-Agent": config.web_live.user_agent})
+        r = http_get(url, timeout=config.web_live.request_timeout, allow_redirects=False,
+                     headers={"User-Agent": config.web_live.user_agent})
         r.raise_for_status()
         results = r.json().get("results") or []
     except Exception as exc:  # noqa: BLE001
         log.debug("searxng search failed: %s", exc)
-        return []
+        return [], False
     return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": i.get("content", "")}
-            for i in results[:limit]]
+            for i in results[:limit]], True
 
 
-def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
+def _searxng(query: str, config: Config, limit: int) -> list[dict]:
+    return _searxng_raw(query, config, limit)[0]
+
+
+def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:
     from detectors.analyzers.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
     _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live)
     if error or not html:
-        return []
+        return [], False
     titles = _RESULT_A_RE.findall(html)
     snippets = _SNIPPET_RE.findall(html)
     out: list[dict] = []
@@ -103,7 +115,11 @@ def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
         out.append({"title": _strip(title_html), "url": real, "snippet": snippet})
         if len(out) >= limit:
             break
-    return out
+    return out, True
+
+
+def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
+    return _duckduckgo_raw(query, config, limit)[0]
 
 
 def _unwrap(href: str) -> Optional[str]:

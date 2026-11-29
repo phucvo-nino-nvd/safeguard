@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +34,15 @@ log = get_logger("llm.sessions")
 MEDIA_DIR = ROOT / "data" / "sessions_media"
 CACHE_CAP = 64
 _IMAGE_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"GIF8", "image/gif"), (b"BM", "image/bmp"))
+_DB_INIT_LOCK = threading.Lock()
+_INITIALIZED_SESSION_DBS: set[str] = set()
+_CACHE_LOCK = threading.Lock()
+
+
+def reset_session_db_init_cache() -> None:
+    """Clear cached session DB schema-init paths."""
+    with _DB_INIT_LOCK:
+        _INITIALIZED_SESSION_DBS.clear()
 
 
 def _now() -> str:
@@ -48,10 +59,27 @@ class SessionStore:
     def connect(self) -> sqlite3.Connection:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            # check_same_thread=False: an SSE generator is stepped across threadpool workers, so
-            # the connection outlives its creating thread. Access stays sequential (no concurrency).
-            self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-            self._ensure_schema(self._conn)
+            resolved_key = str(self.db_path.resolve())
+            with _DB_INIT_LOCK:
+                needs_init = (
+                    resolved_key not in _INITIALIZED_SESSION_DBS
+                    or not self.db_path.is_file()
+                    or self.db_path.stat().st_size == 0
+                )
+                # check_same_thread=False: an SSE generator is stepped across threadpool workers, so
+                # the connection outlives its creating thread.
+                conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                    conn.execute("PRAGMA busy_timeout=5000")
+                    if needs_init:
+                        self._ensure_schema(conn)
+                        _INITIALIZED_SESSION_DBS.add(resolved_key)
+                except Exception:
+                    conn.close()
+                    raise
+                self._conn = conn
         return self._conn
 
     def close(self) -> None:
@@ -80,6 +108,9 @@ class SessionStore:
         conn.execute("INSERT INTO sessions(id,title,created,updated) VALUES(?,?,?,?)",
                      (sid, title, now, now))
         conn.commit()
+        total = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        if total > 150:
+            self.prune_old_sessions(150)
         return {"id": sid, "title": title, "created": now, "updated": now}
 
     def list_sessions(self) -> list[dict]:
@@ -97,10 +128,10 @@ class SessionStore:
         refs = [r for (r,) in conn.execute("SELECT bytes_ref FROM attachments WHERE session_id=? AND bytes_ref IS NOT NULL", (sid,))]
         conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
-        self._drop_unused(refs)
         conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
         cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
         conn.commit()
+        self._drop_unused(refs)
         return cur.rowcount > 0
 
     def delete_attachment(self, sid: str, aid: str) -> bool:
@@ -109,16 +140,38 @@ class SessionStore:
         if not row:
             return False
         conn.execute("DELETE FROM attachments WHERE session_id=? AND id=?", (sid, aid))
-        self._drop_unused([row[0]] if row[0] else [])
         self._touch(sid)
         conn.commit()
+        self._drop_unused([row[0]] if row[0] else [])
         return True
+
+    def prune_old_sessions(self, max_sessions: int = 150) -> int:
+        keep = max(0, int(max_sessions))
+        conn = self.connect()
+        rows = conn.execute(
+            "SELECT id FROM sessions ORDER BY updated DESC LIMIT -1 OFFSET ?",
+            (keep,),
+        ).fetchall()
+        deleted = 0
+        for (sid,) in rows:
+            if self.delete_session(sid):
+                deleted += 1
+        return deleted
 
     def _drop_unused(self, refs: list[str]) -> None:
         conn = self.connect()
+        media_root = MEDIA_DIR.resolve()
+        db_dir = self.db_path.resolve().parent
         for ref in set(refs):
+            if not ref:
+                continue
             if not conn.execute("SELECT 1 FROM attachments WHERE bytes_ref=? LIMIT 1", (ref,)).fetchone():
-                Path(ref).unlink(missing_ok=True)
+                try:
+                    p = Path(ref).resolve()
+                except OSError:
+                    continue
+                if p.is_relative_to(media_root) or (p.parent == db_dir and p.suffix == ".img"):
+                    p.unlink(missing_ok=True)
 
     def _touch(self, sid: str) -> None:
         self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (_now(), sid))
@@ -262,14 +315,52 @@ _cache: "OrderedDict[str, tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
 
 
 def remember(artifact: "EmailArtifact", result: "AnalysisResult") -> None:
-    _cache[artifact.artifact_id] = (artifact, result)
-    _cache.move_to_end(artifact.artifact_id)
-    while len(_cache) > CACHE_CAP:
-        _cache.popitem(last=False)
+    with _CACHE_LOCK:
+        _cache[artifact.artifact_id] = (artifact, result)
+        _cache.move_to_end(artifact.artifact_id)
+        while len(_cache) > CACHE_CAP:
+            _cache.popitem(last=False)
 
 
 def get_artifact(artifact_id: str) -> "Optional[tuple[EmailArtifact, AnalysisResult]]":
-    return _cache.get(artifact_id)
+    with _CACHE_LOCK:
+        return _cache.get(artifact_id)
+
+
+def cleanup_orphan_media(min_age_seconds: float = 60.0) -> int:
+    """Remove unreferenced files in MEDIA_DIR older than ``min_age_seconds``."""
+    if not MEDIA_DIR.is_dir():
+        return 0
+    store = open_session_store()
+    try:
+        rows = store.connect().execute(
+            "SELECT DISTINCT bytes_ref FROM attachments WHERE bytes_ref IS NOT NULL",
+        ).fetchall()
+    finally:
+        store.close()
+    referenced: set[str] = set()
+    for (ref,) in rows:
+        if not ref:
+            continue
+        try:
+            referenced.add(str(Path(ref).resolve()))
+        except OSError:
+            continue
+    now = time.time()
+    removed = 0
+    for entry in MEDIA_DIR.iterdir():
+        try:
+            if not entry.is_file():
+                continue
+            if str(entry.resolve()) in referenced:
+                continue
+            if now - entry.stat().st_mtime < min_age_seconds:
+                continue
+            entry.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def open_session_store() -> SessionStore:

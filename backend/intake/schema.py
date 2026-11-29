@@ -230,3 +230,4 @@ class OcrResult:
     mean_confidence: Optional[float] = None
     engine: Optional[str] = None
     theme: str = "unknown"  # 'light' | 'dark' | 'unknown'
+    warnings: list[str] = field(default_factory=list)

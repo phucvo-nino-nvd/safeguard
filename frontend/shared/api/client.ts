@@ -51,7 +51,7 @@ type Message = { role: string; content: string };
 export type CaseSummary = { id: string; title: string; updated: string };
 export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
 
-export type AssistantStatus = { available: boolean; datalab_key?: boolean; permissions?: Record<string, boolean> };
+export type AssistantStatus = { available: boolean; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
 export type OllamaModelsInfo = {
 	reachable: boolean;
