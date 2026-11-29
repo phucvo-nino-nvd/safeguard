@@ -29,6 +29,14 @@
 	background: var(--glass), #111113; box-shadow: var(--gtop), var(--drop); }
 .errbox b { color: var(--fg); }
 .errbox span { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.errActs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.skelCard { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 22px; background: var(--glass), #111113; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); }
+.skelTall { min-height: 140px; }
+.skel { height: 14px; border-radius: 8px; background: #ffffff10; animation: skelPulse 1.4s ease-in-out infinite; }
+.skelSm { width: 28%; }
+.skelMd { width: 45%; height: 18px; }
+.skelLg { width: 88%; }
+@keyframes skelPulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 @keyframes pulse { 50% { transform: scale(.7); opacity: .6; } }
 @media (max-width: 820px) {
@@ -36,7 +44,7 @@
 	.me { max-width: 92%; }
 	.attX { opacity: 1; }
 }
-@media (prefers-reduced-motion: reduce) { .reveal, .typing { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .reveal, .typing, .skel { animation: none; } }
 .md { font-size: 16px; line-height: 1.75; overflow-wrap: anywhere; }
 .md > * { margin: 0 0 14px; }
 .md > :last-child { margin-bottom: 0; }

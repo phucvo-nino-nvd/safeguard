@@ -40,4 +40,11 @@
 .presetHintWarn { padding: 10px 12px; border-radius: 10px; color: var(--high);
 	background: color-mix(in srgb, var(--high) 8%, transparent);
 	border: 1px solid color-mix(in srgb, var(--high) 28%, transparent); }
+.skelCard { display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 20px; background: var(--glass), #111113; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); }
+.skel { height: 16px; border-radius: 8px; background: #ffffff10; animation: skelPulse 1.4s ease-in-out infinite; }
+.skelTitle { width: 34%; height: 22px; }
+.skelLine { width: 82%; }
+.skelRow { height: 48px; border-radius: 12px; }
+@keyframes skelPulse { 0%, 100% { opacity: .45; } 50% { opacity: .9; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
 @media (max-width: 820px) { .presets { grid-template-columns: 1fr; } }

@@ -51,7 +51,7 @@ type Message = { role: string; content: string };
 export type CaseSummary = { id: string; title: string; updated: string };
 export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
 
-export type AssistantStatus = { available: boolean; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
+export type AssistantStatus = { available: boolean; backend?: string; model?: string; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
 export type OllamaModelsInfo = {
 	reachable: boolean;
@@ -69,8 +69,8 @@ export type ChatEvent =
 	| { type: 'done'; content?: string }
 	| { type: 'error'; error: string };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-	const res = await fetch(`${BASE}${path}`, init);
+async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+	const res = await fetch(`${BASE}${path}`, signal ? { ...init, signal } : init);
 	if (!res.ok) {
 		let detail: unknown = res.statusText;
 		try {
@@ -90,34 +90,34 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 const id = encodeURIComponent;
 
-export const getStatus = () => request<AssistantStatus>('/assistant/status');
-export const listCases = () => request<{ sessions: CaseSummary[] }>('/assistant/sessions').then((r) => r.sessions);
-export const getCase = (caseId: string) => request<CaseDetail>(`/assistant/session/${id(caseId)}`);
+export const getStatus = (signal?: AbortSignal) => request<AssistantStatus>('/assistant/status', undefined, signal);
+export const listCases = (signal?: AbortSignal) => request<{ sessions: CaseSummary[] }>('/assistant/sessions', undefined, signal).then((r) => r.sessions);
+export const getCase = (caseId: string, signal?: AbortSignal) => request<CaseDetail>(`/assistant/session/${id(caseId)}`, undefined, signal);
 export const deleteCase = (caseId: string) => request<unknown>(`/assistant/session/${id(caseId)}`, { method: 'DELETE' });
 export const renameCase = (caseId: string, title: string) => request<CaseSummary>(`/assistant/session/${id(caseId)}`, json('PATCH', { title }));
 export const deleteEvidence = (caseId: string, attachmentId: string) =>
 	request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' });
-export const assess = (caseId: string) => request<Assessment>(`/assess/${id(caseId)}`);
+export const assess = (caseId: string, signal?: AbortSignal) => request<Assessment>(`/assess/${id(caseId)}`, undefined, signal);
 export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BASE}/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}/image`;
 export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
-export const extract = (caseId: string) => request<unknown>('/extract', json('POST', { session_id: caseId }));
+export const extract = (caseId: string, signal?: AbortSignal) => request<unknown>('/extract', json('POST', { session_id: caseId }), signal);
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
 export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
 
-export function createCase(title: string) {
+export function createCase(title: string, signal?: AbortSignal) {
 	const form = new FormData();
 	form.append('title', title);
-	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form });
+	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form }, signal);
 }
 
 export type Added = { artifact_id: string; kind: string; verdict: string; score: number };
-export const addEvidence = (caseId: string, form: FormData) =>
-	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
+export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal) =>
+	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal);
 
 export type SeededCase = { id: string; title: string; preset: string; attachments: number };
-export const seedDemoCase = (preset: string) =>
-	request<SeededCase>(`/demo/seed/${id(preset)}`, { method: 'POST' });
+export const seedDemoCase = (preset: string, signal?: AbortSignal) =>
+	request<SeededCase>(`/demo/seed/${id(preset)}`, { method: 'POST' }, signal);
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
 export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {

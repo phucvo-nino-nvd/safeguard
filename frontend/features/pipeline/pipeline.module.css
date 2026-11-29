@@ -86,6 +86,9 @@
 .off .gl, .err .gl { display: none; }
 @keyframes glide { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes spin { to { transform: rotate(1turn); } }
+@media (max-width: 480px) {
+	.scroll { height: min(380px, 52vh); -webkit-overflow-scrolling: touch; }
+}
 @media (prefers-reduced-motion: reduce) {
 	.flow, .body, .node, .e path { transition: none; }
 	.gl { display: none; }

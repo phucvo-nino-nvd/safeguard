@@ -233,6 +233,12 @@ function VerificationKitCard({ kit }: { kit: VerificationKit }) {
 }
 
 export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
+	const [diagOpen, setDiagOpen] = useState(true);
+	useEffect(() => {
+		if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 480px)').matches) {
+			setDiagOpen(false);
+		}
+	}, []);
 	const v = VERDICT[a.verdict] ?? { label: a.verdict, sev: 'info' };
 	const marks = marksByEvidence(a.reasons);
 	const boxed = new Set(
@@ -394,11 +400,22 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
 				{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
-				{miss}
+				<div className={s.diag}>
+					<button
+						type="button"
+						className={s.diagToggle}
+						aria-expanded={diagOpen}
+						onClick={() => setDiagOpen((o) => !o)}
+					>
+						<span>Chi tiết dữ kiện &amp; lượt tra cứu</span>
+						<small>{diagOpen ? 'Thu gọn' : 'Xem chi tiết'}</small>
+					</button>
+					{diagOpen && <div className={s.diagBody}>{miss}</div>}
+				</div>
 				{rows.length > 0 && (
 					<div className={s.shots}>
 						<div className={s.hints}>
-							{unboxed.length < a.reasons.length && <span>Rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
+							{unboxed.length < a.reasons.length && <span>Chạm hoặc rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
 							<span>Từng lượt tra nằm cạnh bằng chứng của nó.</span>
 							<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
 						</div>
@@ -412,10 +429,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 				)}
 				<p className={s.never}>
 					SafeGuard không có mức “an toàn”: điểm thấp hay thiếu dấu hiệu không có nghĩa là giao dịch an toàn. Không tự liên hệ người bán, không chuyển tiền hay
-					gửi mã OTP theo yêu cầu của họ.{' '}
-					<a href={staticReportUrl(caseId)} target="_blank" rel="noopener">
-						Mở bản tĩnh để in hoặc lưu →
-					</a>
+					gửi mã OTP theo yêu cầu của họ.
 				</p>
 			</div>
 		</article>

@@ -5,6 +5,7 @@ import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
+import { compressImageIfNeeded, isImageFilenameOrMime } from '@/lib/image-compress';
 import { saveSettings } from '@/shared/api/client';
 import s from './composer.module.css';
 
@@ -19,8 +20,10 @@ const TEMPLATES = [
 export const productPhotos = new WeakSet<File>();
 
 const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|webm)$/i;
+const MAX_REC_SECONDS = 180;
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 const isAudioFile = (f: File) => f.type.startsWith('audio/') || AUDIO_EXT.test(f.name);
-const formatSecs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+const formatSecs = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
 type Props = {
 	onSend: (question: string, evidence: string, files: File[]) => void;
@@ -74,8 +77,15 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		const close = (e: MouseEvent) => {
 			if (!(e.target as Element).closest?.('[data-lib]')) setLib(false);
 		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') setLib(false);
+		};
 		document.addEventListener('click', close);
-		return () => document.removeEventListener('click', close);
+		document.addEventListener('keydown', onKey);
+		return () => {
+			document.removeEventListener('click', close);
+			document.removeEventListener('keydown', onKey);
+		};
 	}, [lib]);
 	useEffect(() => {
 		return () => {
@@ -101,8 +111,24 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		setFiles([]);
 		setProd(new Set());
 	};
-	const add = (list: FileList | null) => {
-		if (list?.length) setFiles((f) => [...f, ...Array.from(list)]);
+	const add = async (list: FileList | null) => {
+		const incoming = list ? Array.from(list) : [];
+		if (!incoming.length) return;
+		const accepted: File[] = [];
+		let skippedAudio = 0;
+		for (const f of incoming) {
+			if (!isImageFilenameOrMime(f.name, f.type) && isAudioFile(f) && f.size > MAX_AUDIO_BYTES) {
+				skippedAudio += 1;
+				continue;
+			}
+			accepted.push(f);
+		}
+		if (skippedAudio > 0) {
+			toast('Tệp ghi âm vượt quá 15MB. Vui lòng cắt ngắn hoặc nén nhỏ hơn trước khi gửi.');
+		}
+		if (!accepted.length) return;
+		const processed = await Promise.all(accepted.map((f) => compressImageIfNeeded(f)));
+		setFiles((prev) => [...prev, ...processed]);
 	};
 	const setNet = async (on: boolean) => {
 		setSaving(true);
@@ -154,7 +180,10 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 				setRecSeconds(0);
 				const blob = new Blob(chunksRef.current, { type: mime });
 				chunksRef.current = [];
-				if (!blob.size) return;
+				if (!blob.size) {
+					toast('Không thu được âm thanh từ micro.');
+					return;
+				}
 				const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 				const file = new File([blob], `ghi-am-cuoc-goi-${stamp}.${ext}`, { type: mime });
 				setFiles((prev) => [...prev, file]);
@@ -163,7 +192,21 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			rec.start();
 			setRecording(true);
 			setRecSeconds(0);
-			timerRef.current = setInterval(() => setRecSeconds((n) => n + 1), 1000);
+			let elapsed = 0;
+			timerRef.current = setInterval(() => {
+				elapsed += 1;
+				setRecSeconds(elapsed);
+				if (elapsed >= MAX_REC_SECONDS) {
+					if (timerRef.current) {
+						clearInterval(timerRef.current);
+						timerRef.current = null;
+					}
+					if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+						mediaRecRef.current.stop();
+					}
+					toast(`Đã đạt giới hạn ghi âm ${formatSecs(MAX_REC_SECONDS)} và tự động dừng.`);
+				}
+			}, 1000);
 		} catch {
 			streamRef.current?.getTracks().forEach((t) => t.stop());
 			streamRef.current = null;
@@ -177,7 +220,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			onDragOver={(e) => e.preventDefault()}
 			onDrop={(e) => {
 				e.preventDefault();
-				add(e.dataTransfer.files);
+				void add(e.dataTransfer.files);
 			}}
 		>
 			<form className={s.box} onSubmit={submit}>
@@ -199,7 +242,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							multiple
 							accept="image/*,audio/*,.mp3,.wav,.m4a,.ogg,.webm,.eml,.msg,.txt"
 							onChange={(e) => {
-								add(e.target.files);
+								void add(e.target.files);
 								e.target.value = '';
 							}}
 						/>
@@ -210,7 +253,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							placeholder="Bằng chứng: dán link, đoạn chat, ảnh hoặc bấm + để thêm ảnh/ghi âm"
 							aria-label="Bằng chứng"
 							onChange={(e) => setEvid(e.target.value)}
-							onPaste={(e) => add(e.clipboardData.files)}
+							onPaste={(e) => void add(e.clipboardData.files)}
 							onKeyDown={(e) => {
 								if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
 									e.preventDefault();
@@ -222,7 +265,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					{files.length > 0 && (
 						<div className={s.pending}>
 							{files.map((f, i) => {
-								const isImg = f.type.startsWith('image/');
+								const isImg = isImageFilenameOrMime(f.name, f.type);
 								const isAud = !isImg && isAudioFile(f);
 								return (
 									<span key={`${f.name}-${i}`} className={isImg ? s.thumb : isAud ? s.audioFile : undefined} title={f.name}>
@@ -268,7 +311,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						placeholder={placeholder}
 						aria-label="Tin nhắn"
 						onChange={(e) => setText(e.target.value)}
-						onPaste={(e) => add(e.clipboardData.files)}
+						onPaste={(e) => void add(e.clipboardData.files)}
 						onKeyDown={(e) => {
 							if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
 								e.preventDefault();
@@ -317,7 +360,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					onClick={() => void toggleRecord()}
 				>
 					<Icon name={recording ? 'stop-fill' : 'microphone'} />
-					<span className={recording ? undefined : s.tl}>{recording ? `Đang ghi ${formatSecs(recSeconds)}` : 'Ghi âm'}</span>
+					<span className={recording ? undefined : s.tl}>{recording ? `Đang ghi ${formatSecs(recSeconds)} / ${formatSecs(MAX_REC_SECONDS)}` : 'Ghi âm'}</span>
 				</button>
 				<span className={s.gap} />
 				<div className={s.libWrap} data-lib>

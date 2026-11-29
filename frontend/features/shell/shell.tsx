@@ -13,6 +13,7 @@ import s from './shell.module.css';
 type ShellState = {
 	cases: CaseSummary[] | null;
 	reloadCases: () => void;
+	upsertCase: (item: CaseSummary) => void;
 	status: AssistantStatus | null;
 	reloadStatus: () => void;
 	toggleNav: () => void;
@@ -22,6 +23,7 @@ type ShellState = {
 const ShellContext = createContext<ShellState>({
 	cases: null,
 	reloadCases: () => {},
+	upsertCase: () => {},
 	status: null,
 	reloadStatus: () => {},
 	toggleNav: () => {},
@@ -40,12 +42,18 @@ export function Shell({ children }: { children: ReactNode }) {
 	const [shieldOpen, setShieldOpen] = useState(false);
 	const [find, setFind] = useState('');
 	const [menu, setMenu] = useState<string | null>(null);
+	const [editingId, setEditingId] = useState<string | null>(null);
+	const [editingTitle, setEditingTitle] = useState('');
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [mac, setMac] = useState(false);
 	const findRef = useRef<HTMLInputElement>(null);
 
 	const reloadCases = useCallback(() => {
 		listCases().then(setCases, (e) => toast(errorText(e)));
 	}, [toast]);
+	const upsertCase = useCallback((item: CaseSummary) => {
+		setCases((prev) => [item, ...(prev ?? []).filter((c) => c.id !== item.id)]);
+	}, []);
 	const reloadStatus = useCallback(() => {
 		getStatus().then(setStatus, () => setStatus({ available: false }));
 	}, []);
@@ -79,10 +87,16 @@ export function Shell({ children }: { children: ReactNode }) {
 				e.preventDefault();
 				setNav(true);
 				findRef.current?.focus();
+			} else if (e.key === 'Escape') {
+				setMenu(null);
+				setConfirmDeleteId(null);
 			}
 		};
 		const click = (e: MouseEvent) => {
-			if (!(e.target as Element).closest?.('[data-case-menu]')) setMenu(null);
+			if (!(e.target as Element).closest?.('[data-case-menu]')) {
+				setMenu(null);
+				setConfirmDeleteId(null);
+			}
 		};
 		document.addEventListener('keydown', key);
 		document.addEventListener('click', click);
@@ -92,23 +106,23 @@ export function Shell({ children }: { children: ReactNode }) {
 		};
 	}, []);
 
-	const rename = async (c: CaseSummary) => {
-		setMenu(null);
-		const title = prompt('Đổi tên vụ', c.title)?.trim();
+	const commitRename = async (c: CaseSummary) => {
+		const title = editingTitle.trim();
+		setEditingId(null);
 		if (!title || title === c.title) return;
 		try {
-			await renameCase(c.id, title);
-			reloadCases();
+			const updated = await renameCase(c.id, title);
+			setCases((prev) => prev?.map((x) => (x.id === c.id ? { ...x, ...updated, title } : x)) ?? prev);
 		} catch (e) {
 			toast(errorText(e));
 		}
 	};
-	const remove = async (c: CaseSummary) => {
+	const confirmRemove = async (c: CaseSummary) => {
 		setMenu(null);
-		if (!confirm(`Xoá “${c.title}” cùng toàn bộ bằng chứng?`)) return;
+		setConfirmDeleteId(null);
 		try {
 			await deleteCase(c.id);
-			reloadCases();
+			setCases((prev) => prev?.filter((x) => x.id !== c.id) ?? prev);
 			if (path === `/case/${c.id}`) router.push('/');
 		} catch (e) {
 			toast(errorText(e));
@@ -119,7 +133,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const shown = cases?.filter((c) => !q || (c.title || '').toLowerCase().includes(q));
 
 	return (
-		<ShellContext.Provider value={{ cases, reloadCases, status, reloadStatus, toggleNav, openCallShield }}>
+		<ShellContext.Provider value={{ cases, reloadCases, upsertCase, status, reloadStatus, toggleNav, openCallShield }}>
 			<div className={cx(s.app, nav && s.nav, collapsed && s.collapsed)}>
 				<aside className={s.side} aria-label="Điều hướng">
 					<div className={s.sideTop}>
@@ -151,30 +165,111 @@ export function Shell({ children }: { children: ReactNode }) {
 								<ul>
 									{shown.map((c) => (
 										<li key={c.id} className={s.crow} data-case-menu>
-											<Link className={s.case} href={`/case/${c.id}`} aria-current={path === `/case/${c.id}` ? 'page' : undefined} title={c.title}>
-												<span>{c.title || 'Vụ chưa đặt tên'}</span>
-											</Link>
-											<button
-												className={s.more}
-												type="button"
-												aria-label={`Tuỳ chọn cho ${c.title}`}
-												aria-haspopup="menu"
-												aria-expanded={menu === c.id}
-												onClick={() => setMenu(menu === c.id ? null : c.id)}
-											>
-												<Icon name="dots-three" />
-											</button>
-											{menu === c.id && (
-												<div className={s.pop} role="menu">
-													<button type="button" role="menuitem" onClick={() => rename(c)}>
-														<Icon name="pencil-simple" />
-														Đổi tên
+											{editingId === c.id ? (
+												<form
+													onSubmit={(e) => {
+														e.preventDefault();
+														void commitRename(c);
+													}}
+													style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px' }}
+												>
+													<input
+														autoFocus
+														value={editingTitle}
+														aria-label="Tên vụ mới"
+														onChange={(e) => setEditingTitle(e.target.value)}
+														onKeyDown={(e) => {
+															if (e.key === 'Escape') {
+																e.stopPropagation();
+																setEditingId(null);
+															}
+														}}
+														style={{
+															flex: 1,
+															minWidth: 0,
+															height: 32,
+															padding: '0 8px',
+															borderRadius: 8,
+															background: '#ffffff10',
+															border: '1px solid var(--bd-3)',
+															color: 'var(--fg)',
+															fontSize: 13.5,
+														}}
+													/>
+													<button
+														type="submit"
+														aria-label="Lưu tên vụ"
+														title="Lưu"
+														disabled={!editingTitle.trim()}
+														style={{ width: 28, height: 28, display: 'grid', placeItems: 'center', borderRadius: 8, border: 0, background: 'none', color: 'var(--fg)', cursor: 'pointer' }}
+													>
+														<Icon name="check" />
 													</button>
-													<button type="button" role="menuitem" className={s.danger} onClick={() => remove(c)}>
-														<Icon name="trash" />
-														Xoá
+													<button
+														type="button"
+														aria-label="Huỷ đổi tên"
+														title="Huỷ"
+														onClick={() => setEditingId(null)}
+														style={{ width: 28, height: 28, display: 'grid', placeItems: 'center', borderRadius: 8, border: 0, background: 'none', color: 'var(--muted)', cursor: 'pointer' }}
+													>
+														<Icon name="x" />
 													</button>
-												</div>
+												</form>
+											) : (
+												<>
+													<Link className={s.case} href={`/case/${c.id}`} aria-current={path === `/case/${c.id}` ? 'page' : undefined} title={c.title}>
+														<span>{c.title || 'Vụ chưa đặt tên'}</span>
+													</Link>
+													<button
+														className={s.more}
+														type="button"
+														aria-label={`Tuỳ chọn cho ${c.title}`}
+														aria-haspopup="menu"
+														aria-expanded={menu === c.id}
+														onClick={() => {
+															setMenu(menu === c.id ? null : c.id);
+															setConfirmDeleteId(null);
+														}}
+													>
+														<Icon name="dots-three" />
+													</button>
+													{menu === c.id && (
+														<div className={s.pop} role="menu">
+															{confirmDeleteId === c.id ? (
+																<>
+																	<button type="button" role="menuitem" className={s.danger} onClick={() => void confirmRemove(c)}>
+																		<Icon name="trash" />
+																		Xác nhận xoá
+																	</button>
+																	<button type="button" role="menuitem" onClick={() => setConfirmDeleteId(null)}>
+																		<Icon name="x" />
+																		Huỷ
+																	</button>
+																</>
+															) : (
+																<>
+																	<button
+																		type="button"
+																		role="menuitem"
+																		onClick={() => {
+																			setMenu(null);
+																			setConfirmDeleteId(null);
+																			setEditingId(c.id);
+																			setEditingTitle(c.title);
+																		}}
+																	>
+																		<Icon name="pencil-simple" />
+																		Đổi tên
+																	</button>
+																	<button type="button" role="menuitem" className={s.danger} onClick={() => setConfirmDeleteId(c.id)}>
+																		<Icon name="trash" />
+																		Xoá
+																	</button>
+																</>
+															)}
+														</div>
+													)}
+												</>
 											)}
 										</li>
 									))}

@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useToast } from '@/components/toast';
 import { Composer } from '@/features/composer/composer';
 import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
@@ -39,33 +39,44 @@ const DEMO_PRESETS = [
 export default function HomePage() {
 	const router = useRouter();
 	const toast = useToast();
-	const { reloadCases } = useShell();
+	const { upsertCase } = useShell();
 	const [busy, setBusy] = useState(false);
 	const [seeding, setSeeding] = useState<string | null>(null);
+	const mounted = useRef(true);
+
+	useEffect(() => () => { mounted.current = false; }, []);
 
 	const start = async (text: string, evidence: string, files: File[]) => {
 		setBusy(true);
+		let navigated = false;
 		try {
 			const c = await createCase(titleOf(text, evidence, files));
 			handOff({ caseId: c.id, text, evidence, files });
-			reloadCases();
+			upsertCase(c);
+			navigated = true;
 			router.push(`/case/${encodeURIComponent(c.id)}`);
 		} catch (e) {
 			toast(errorText(e));
-			setBusy(false);
+		} finally {
+			if (mounted.current && !navigated) setBusy(false);
+			else if (navigated) setTimeout(() => mounted.current && setBusy(false), 4000);
 		}
 	};
 
 	const runDemo = async (presetId: string) => {
 		setSeeding(presetId);
+		let navigated = false;
 		try {
 			const c = await seedDemoCase(presetId);
 			handOff({ caseId: c.id, text: 'Đánh giá giúp tôi giao dịch mẫu này dựa trên toàn bộ bằng chứng.', evidence: '', files: [], seeded: true });
-			reloadCases();
+			upsertCase({ id: c.id, title: c.title, updated: new Date().toISOString() });
+			navigated = true;
 			router.push(`/case/${encodeURIComponent(c.id)}`);
 		} catch (e) {
 			toast(errorText(e));
-			setSeeding(null);
+		} finally {
+			if (mounted.current && !navigated) setSeeding(null);
+			else if (navigated) setTimeout(() => mounted.current && setSeeding(null), 4000);
 		}
 	};
 
@@ -101,6 +112,12 @@ export default function HomePage() {
 								);
 							})}
 						</div>
+						{(seeding !== null || busy) && (
+							<p className={s.status} role="status">
+								<span className={s.typing} />
+								{seeding !== null ? 'Đang nạp kịch bản và khởi tạo hồ sơ…' : 'Đang khởi tạo hồ sơ…'}
+							</p>
+						)}
 					</section>
 				</div>
 			</Stage>

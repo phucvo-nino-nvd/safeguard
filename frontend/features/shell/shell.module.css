@@ -77,6 +77,9 @@
 .foot { margin: 0; padding: 8px 16px 10px; text-align: center; font-size: 12px; color: var(--muted); }
 .scrim { display: none; }
 
+@media (max-width: 820px), (hover: none) {
+	.more { opacity: 1; }
+}
 @media (max-width: 820px) {
 	.app, .app.collapsed { grid-template-columns: minmax(0, 1fr); }
 	.app.collapsed .side { visibility: visible; }
@@ -91,5 +94,11 @@
 	.shieldBtn { height: 32px; padding: 0 10px; gap: 5px; font-size: 12.5px; }
 	.shieldBtn :global(.ic) { width: 14px; height: 14px; }
 	.dock { padding: 8px 12px 0; }
+}
+@media (max-width: 480px) {
+	.app { height: 100dvh; }
+	.head { gap: 4px; padding: 0 8px; }
+	.title { font-size: 15px; max-width: 42vw; padding: 0 4px; }
+	.shieldBtn { font-size: 12px; padding: 0 9px; }
 }
 @media (prefers-reduced-motion: reduce) { .side { transition: none; } }
