@@ -514,6 +514,11 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
     ):
         return None
     try:
+        try:
+            from common.runtime import prepare_vision_image
+            img_bytes, _ = prepare_vision_image(raw, max_dim=1280, quality=85)
+        except ImportError:
+            img_bytes = raw
         url = f"{config.assistant.base_url.rstrip('/')}/api/chat"
         payload: dict[str, Any] = {
             "model": config.assistant.vision_model,
@@ -525,7 +530,7 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
                     "giữ nguyên số điện thoại, số tài khoản, giá tiền và đường link. "
                     "Chỉ trả về văn bản đọc được."
                 ),
-                "images": [base64.b64encode(raw).decode("ascii")],
+                "images": [base64.b64encode(img_bytes).decode("ascii")],
             }],
         }
         if config.assistant.vision_model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):

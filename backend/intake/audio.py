@@ -145,6 +145,7 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
     payload = {
         "model": config.assistant.cloud_vision_model,
         "temperature": 0.0,
+        "max_tokens": 1000,
         "messages": [
             {
                 "role": "user",

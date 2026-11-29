@@ -298,7 +298,9 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     return result
 
 
-def _read_page(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[str]:
+def _read_page(
+    store: SessionStore, session_id: str, att: dict, config: Config, *, reextract: bool = True
+) -> Optional[str]:
     from detectors.analyzers.web_live import page_text
     from intake.main import evidence_text, ingest_text
     url = att["text"].strip()
@@ -310,8 +312,21 @@ def _read_page(store: SessionStore, session_id: str, att: dict, config: Config) 
     raw = artifact.model_dump_json()
     store.set_evidence(session_id, att["artifact_id"], evidence_text(artifact), raw)
     att["text"] = evidence_text(artifact)
-    _reextract(store, session_id, config)
+    if reextract:
+        _reextract(store, session_id, config)
     return raw
+
+
+def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) -> bool:
+    """Fetch page text for any bare URL attachments so extraction only runs once."""
+    if not (config.assistant.allow_network or config.web_live.allow_network):
+        return False
+    hydrated = False
+    for att in store.get_attachments(session_id):
+        if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
+            if _read_page(store, session_id, att, config, reextract=False):
+                hydrated = True
+    return hydrated
 
 
 def _reextract(store: SessionStore, session_id: str, config: Config) -> None:

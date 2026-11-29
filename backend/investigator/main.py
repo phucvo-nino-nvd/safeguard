@@ -10,8 +10,10 @@ cannot soften it, and no verdict means "safe". Streams UI events (``status`` / `
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
@@ -20,9 +22,15 @@ import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from assessor.main import assess_case
+from assessor.main import assess_case, hydrate_unread_urls
 from assessor.schema import CaseAssessment
 from common.runtime import http_get, is_demo_settings_locked
+
+try:
+    from common.runtime import prepare_vision_image
+except ImportError:  # parallel-safe fallback until common.runtime exposes prepare_vision_image
+    def prepare_vision_image(raw: bytes, max_dim: int = 1280, quality: int = 85) -> tuple[bytes, str]:
+        return raw, "image/png"
 from core import settings_store
 from core.config import Config
 from core.logging import get_logger
@@ -137,21 +145,35 @@ class Assistant:
 
     def run(self, session_id: str, user_msg: str, attachments: Optional[list[dict]] = None) -> Iterator[dict]:
         first = not any(m["role"] == "user" for m in self.store.get_messages(session_id))
+        sess_row = self.store.connect().execute("SELECT titled FROM sessions WHERE id=?", (session_id,)).fetchone()
+        already_titled = bool(sess_row and sess_row[0])
         answer = ""
         try:
             for ev in self._run(session_id, user_msg, attachments or [], self.config):
                 if ev["type"] == "done":
                     answer = ev["content"]
                 yield ev
-            if first and answer:
+            if first and answer and not already_titled:
                 self._title(session_id, user_msg, answer)
         except Exception as exc:  # noqa: BLE001 — never raise into the SSE stream
             log.debug("assistant run failed: %s", exc)
             yield {"type": "error", "error": type(exc).__name__}
 
     def _title(self, session_id: str, user_msg: str, answer: str) -> None:
-        res = self.client.chat([{"role": "system", "content": TITLE_PROMPT},
-                                {"role": "user", "content": f"{user_msg[:800]}\n---\n{answer[:800]}"}])
+        title_msgs = [{"role": "system", "content": TITLE_PROMPT},
+                      {"role": "user", "content": f"{user_msg[:800]}\n---\n{answer[:800]}"}]
+        sig = inspect.signature(self.client.chat)
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        kwargs: dict[str, Any] = {}
+        if "model" in sig.parameters or accepts_kw:
+            kwargs["model"] = (
+                getattr(self.config.assistant, "extract_model", None)
+                if self.config.assistant.backend in ("openrouter", "openai")
+                else None
+            )
+        if "max_tokens" in sig.parameters or accepts_kw:
+            kwargs["max_tokens"] = 40
+        res = self.client.chat(title_msgs, **kwargs)
         if not res.error and res.content:
             self.store.auto_title(session_id, res.content.strip().strip('"*#').splitlines()[0])
 
@@ -254,14 +276,20 @@ class Assistant:
         Generator: yields status events, returns the CaseAssessment (None when there is no evidence).
         A failed extraction is reported and the case is assessed on the facts it already has.
         """
+        hydrate_unread_urls(self.store, session_id, config)
         evidence = session_evidence(self.store, session_id)
         if not evidence:
             return None
         versions = self.store.get_facts(session_id)
         if not versions or set(versions[-1]["facts"]["based_on"]) != set(evidence):
             yield {"type": "status", "stage": "extracting"}
+            extract_model = (
+                (getattr(config.assistant, "extract_model", "") or config.assistant.model)
+                if config.assistant.backend in ("openrouter", "openai")
+                else config.assistant.model
+            )
             try:
-                extract_session(self.store, session_id, self.client, config.assistant.model)
+                extract_session(self.store, session_id, self.client, extract_model)
             except ValueError as exc:
                 log.debug("extraction failed: %s", exc)
                 yield {"type": "status", "stage": "extract_failed", "detail": str(exc)}
@@ -290,7 +318,8 @@ class Assistant:
 
     def _vision_images(self, attachments: list[dict], config: Config) -> Optional[list[str]]:
         ac = config.assistant
-        if not (ac.allow_vision and ac.vision_model and attachments):
+        vmodel = ac.cloud_vision_model if ac.backend in ("openrouter", "openai") else ac.vision_model
+        if not (ac.allow_vision and vmodel and attachments):
             return None
         imgs = [a.get("image_b64") for a in attachments
                 if a.get("kind") == "image" and a.get("image_b64")]
@@ -302,21 +331,53 @@ class Assistant:
 # --------------------------------------------------------------------------- #
 router = APIRouter(tags=["investigator"])
 
+_VISUAL_ASK_RE = re.compile(
+    r"ảnh|hình|chụp|trầy|xước|nứt|nhìn|soi|màn hình|góc|photo|image|screenshot",
+    re.IGNORECASE,
+)
 
-def _vision_attachments(store: SessionStore, session_id: str) -> list:
+
+def _image_already_extracted(store: SessionStore, session_id: str, a: dict) -> bool:
+    if (a.get("text") or "").strip():
+        return True
+    art_raw = store.get_artifact_json(session_id, a["artifact_id"])
+    if not art_raw:
+        return False
+    try:
+        art = json.loads(art_raw)
+    except ValueError:
+        return False
+    pv = art.get("product_vision") if isinstance(art, dict) else None
+    return isinstance(pv, dict) and pv.get("status") == "ok"
+
+
+def _vision_attachments(store: SessionStore, session_id: str, user_msg: str = "") -> list:
     """Base64 images for this turn — only when vision is permitted and bytes were kept."""
     if not settings_store.effective().assistant.allow_vision:
         return []
+    img_atts = [a for a in store.get_attachments(session_id) if a["kind"] == "image" and a.get("bytes_ref")]
+    if not img_atts:
+        return []
+    has_prior_reply = any(m["role"] == "assistant" for m in store.get_messages(session_id))
+    if (
+        has_prior_reply
+        and all(_image_already_extracted(store, session_id, a) for a in img_atts)
+        and not _VISUAL_ASK_RE.search(user_msg or "")
+    ):
+        return []
     out = []
-    for a in store.get_attachments(session_id):
-        if a["kind"] == "image" and a.get("bytes_ref"):
-            try:
-                data = Path(a["bytes_ref"]).read_bytes()
-                out.append({"kind": "image", "artifact_id": a["artifact_id"],
-                            "image_b64": base64.b64encode(data).decode("ascii")})
-            except Exception:  # noqa: BLE001
-                continue
-    return out[-2:]
+    for a in reversed(img_atts):
+        try:
+            data = Path(a["bytes_ref"]).read_bytes()
+            comp_bytes, _ = prepare_vision_image(data, max_dim=1280, quality=85)
+            out.append({"kind": "image", "artifact_id": a["artifact_id"],
+                        "image_b64": base64.b64encode(comp_bytes).decode("ascii")})
+            if len(out) >= 2:
+                break
+        except Exception:  # noqa: BLE001
+            continue
+    out.reverse()
+    return out
 
 
 @router.get("/assistant/status")
@@ -360,7 +421,7 @@ async def assistant_chat(request: Request):
     edit_turn = body.get("edit_turn")
     if type(edit_turn) is int and edit_turn >= 0:
         store.truncate_turn(session_id, edit_turn)
-    attachments = _vision_attachments(store, session_id)
+    attachments = _vision_attachments(store, session_id, user_msg=message)
 
     def gen():
         try:

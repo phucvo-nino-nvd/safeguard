@@ -115,7 +115,12 @@ def reverse_image(data: bytes, sha256: str) -> tuple[str, Optional[str], list[st
         return "not_checked", "thiếu GOOGLE_VISION_API_KEY", []
 
     def run():
-        body = {"requests": [{"image": {"content": base64.b64encode(data).decode()},
+        try:
+            from common.runtime import prepare_vision_image
+            img_bytes, _ = prepare_vision_image(data, max_dim=1280, quality=85)
+        except ImportError:
+            img_bytes = data
+        body = {"requests": [{"image": {"content": base64.b64encode(img_bytes).decode()},
                               "features": [{"type": "WEB_DETECTION", "maxResults": 10}]}]}
         try:
             r = http_post("https://vision.googleapis.com/v1/images:annotate", json=body,

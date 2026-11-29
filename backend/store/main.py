@@ -101,12 +101,14 @@ class SessionStore:
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
-    def create_session(self, title: Optional[str] = None) -> dict:
+    def create_session(self, title: Optional[str] = None, *, titled: bool = False) -> dict:
         sid, now = uuid.uuid4().hex[:16], _now()
         title = title or "New session"
         conn = self.connect()
-        conn.execute("INSERT INTO sessions(id,title,created,updated) VALUES(?,?,?,?)",
-                     (sid, title, now, now))
+        conn.execute(
+            "INSERT INTO sessions(id,title,created,updated,titled) VALUES(?,?,?,?,?)",
+            (sid, title, now, now, 1 if titled else 0),
+        )
         conn.commit()
         total = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
         if total > 150:
@@ -295,14 +297,35 @@ class SessionStore:
 
     # -- memory --------------------------------------------------------------
     def build_memory(self, sid: str) -> list[dict]:
-        """Reconstruct the last 40 turns as LLM messages, prefixed with an attachment note."""
-        out = [{"role": m["role"], "content": m["content"] or ""} for m in self.get_messages(sid)[-40:]
-               if m["role"] in ("user", "assistant", "tool")]
+        """Reconstruct up to the last 16 turns as LLM messages, prefixed with an attachment note."""
+        raw_msgs = [m for m in self.get_messages(sid)[-16:] if m["role"] in ("user", "assistant", "tool")]
+        while raw_msgs and raw_msgs[0]["role"] == "tool":
+            raw_msgs.pop(0)
+        out: list[dict] = []
+        pending_tools = 0
+        for m in raw_msgs:
+            role = m["role"]
+            content = m.get("content") or ""
+            if role == "user":
+                pending_tools = 0
+                out.append({"role": "user", "content": content})
+            elif role == "assistant":
+                msg: dict = {"role": "assistant", "content": content}
+                if m.get("tool_calls"):
+                    msg["tool_calls"] = m["tool_calls"]
+                    pending_tools = len(m["tool_calls"])
+                else:
+                    pending_tools = 0
+                out.append(msg)
+            elif role == "tool":
+                if pending_tools > 0:
+                    pending_tools -= 1
+                    out.append({"role": "tool", "content": content[:800]})
         attachments = self.get_attachments(sid)
         if attachments:
-            note = ("Attached artifacts you can analyze via analyze_content(kind='artifact', "
-                    "artifact_id=...): " + ", ".join(
-                        f"{a['artifact_id']} ({a['kind']}: {a['filename']})" for a in attachments))
+            note = "Attached evidence in <case>: " + ", ".join(
+                f"{a['artifact_id']} ({a['kind']}: {a['filename']})" for a in attachments
+            )
             out.insert(0, {"role": "system", "content": note})
         return out
 
