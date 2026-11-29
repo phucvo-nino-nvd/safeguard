@@ -388,3 +388,15 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
     am.assess_case(st, sid, cfg)
     assert reads == ["https://shop.vn/a"] and extracts == [sid]
     assert st.get_attachments(sid)[0]["text"].endswith("Bán iPhone 13 giá 9.900.000đ")
+
+
+def test_warming_assesses_every_case_and_survives_a_broken_one(monkeypatch):
+    import api.main as api
+    seen = []
+    class St:
+        def list_sessions(self): return [{"id": "a"}, {"id": "b"}]
+        def close(self): seen.append("closed")
+    monkeypatch.setattr(api.store, "open_session_store", lambda: St())
+    monkeypatch.setattr(api, "assess_case", lambda st, sid, cfg: seen.append(sid) if sid == "b" else 1 / 0)
+    api.warm_cases()
+    assert seen == ["b", "closed"]

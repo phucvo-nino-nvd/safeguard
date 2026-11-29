@@ -10,6 +10,9 @@
 .evRow .cb { flex: none; margin-top: 1px; }
 .box .evRow textarea { padding: 5px 4px; min-height: 32px; max-height: 140px; font-size: 15px; line-height: 22px; }
 .box .question { padding-top: 10px; }
+.ask { flex-direction: row; align-items: flex-end; }
+.box .ask .question { flex: 1; min-width: 0; padding: 10px 8px 10px 20px; min-height: 44px; }
+.ask .row { flex: none; padding: 0 6px 3px 0; }
 .pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px; }
 .pending > span { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 6px 6px 12px; border-radius: 14px; font-size: 13px; background: #ffffff0f; border: 1px solid var(--bd); overflow-wrap: anywhere; }
 .pending > span.audioFile { padding-left: 8px; border-color: color-mix(in srgb, var(--info) 35%, var(--bd)); background: color-mix(in srgb, var(--info) 10%, #ffffff0a); }

@@ -613,3 +613,16 @@ def test_result_version_5_invalidates_v4_cache(tmp):
     store.set_result_json(sid, "aid1", '{"score": 1}')
     assert store.get_result_json(sid, "aid1") == '{"score": 1}'
     store.close()
+
+
+def test_network_off_switches_remote_backend_to_local_ollama():
+    from core.config import Config
+    from core.settings_store import local_when_offline
+
+    cfg = Config()
+    cfg.assistant.backend, cfg.assistant.extract_model, cfg.assistant.local_model = "openrouter", "google/gemini-2.5-flash", "qwen3:4b"
+    assert local_when_offline(cfg) is cfg
+    cfg.assistant.allow_network = False
+    local = local_when_offline(cfg).assistant
+    assert (local.backend, local.model, local.extract_model) == ("ollama", "qwen3:4b", "")
+    assert cfg.assistant.backend == "openrouter"

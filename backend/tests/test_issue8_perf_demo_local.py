@@ -301,6 +301,7 @@ def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
 
     monkeypatch.setattr(requests, "post", fake_post)
     cfg.assistant.backend = "ollama"
+    cfg.assistant.vision_model = "llama3.2-vision"
     assert im._ollama_vision_ocr(raw, cfg) == "STK 190000008888"
     assert posted[0][0].endswith("/api/chat")
     assert "think" not in posted[0][1]

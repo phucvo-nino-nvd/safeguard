@@ -301,7 +301,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						</div>
 					)}
 				</div>
-				<div className={s.part}>
+				<div className={cx(s.part, s.ask)}>
 					<textarea
 						className={s.question}
 						ref={area}
@@ -331,7 +331,6 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 								</button>
 							</span>
 						)}
-						<span className={s.gap} />
 						<button className={cx(s.send, empty && !busy && s.empty)} type="submit" aria-label={busy ? 'Dừng' : 'Gửi'} title={busy ? 'Dừng' : 'Gửi'}>
 							<Icon name={busy ? 'stop-fill' : 'arrow-up-bold'} />
 						</button>
@@ -344,7 +343,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					type="button"
 					aria-pressed={net}
 					aria-label="Kết nối mạng"
-					title="Kết nối mạng: đọc chữ trong ảnh qua Datalab và tra cứu bên ngoài. Tắt thì mọi thứ chỉ chạy trên máy."
+					title="Kết nối mạng: dùng AI trên mạng, đọc chữ qua Datalab và tra cứu bên ngoài. Tắt thì mọi thứ chạy trên máy bằng Ollama."
 					disabled={saving || !status}
 					onClick={() => setNet(!net)}
 				>

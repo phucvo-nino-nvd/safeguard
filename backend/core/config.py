@@ -101,7 +101,7 @@ class AiAuthorshipConfig(BaseModel):
 
 class LlmJudgeConfig(BaseModel):
     backend: str = Field("ollama", description="'ollama' or 'openai'")
-    model: str = "llama3.1"
+    model: str = "qwen3.5:4b"
     base_url: str = "http://localhost:11434"
     temperature: float = 0.0
     timeout: float = 60.0
@@ -165,9 +165,10 @@ class AssistantConfig(BaseModel):
     enable_assistant: bool = True
     backend: str = "openrouter"             # 'openrouter' | 'ollama' | 'openai' | 'mock'
     model: str = "openai/gpt-oss-120b"
-    vision_model: str = "llama3.2-vision"
+    vision_model: str = "qwen3.5:4b"
     cloud_vision_model: str = "google/gemini-2.5-flash"
-    extract_model: str = "google/gemini-2.5-flash"
+    extract_model: str = ""
+    local_model: str = "qwen3.5:4b"
     base_url: str = "http://localhost:11434"
     temperature: float = 0.1
     timeout: float = 120.0

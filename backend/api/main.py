@@ -12,13 +12,16 @@ from contextlib import asynccontextmanager
 import os
 import re
 import secrets
+import threading
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from assessor.main import router as assessor_router
+from assessor.main import assess_case, router as assessor_router
 from common.main import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
+from core import settings_store
+from core.logging import get_logger
 from demo.main import router as demo_router
 from extractor.main import router as extractor_router
 from intake.main import router as intake_router
@@ -32,6 +35,8 @@ async def _lifespan(_app: FastAPI):
         store.cleanup_orphan_media()
     except Exception:
         pass
+    if os.environ.get("WARM_CASES", "1") != "0" and "PYTEST_CURRENT_TEST" not in os.environ:
+        threading.Thread(target=warm_cases, daemon=True).start()
     yield
 
 
@@ -45,6 +50,19 @@ for r in (intake_router, extractor_router, assessor_router, feeds_router, store.
 
 _rate_limiter = SlidingWindowRateLimiter()
 _RATE_LIMIT_RE = re.compile(r"^(/demo/seed/|/cases/[^/]+/evidence$|/scan/|/extract$|/assistant/chat$)")
+
+
+def warm_cases() -> None:
+    log = get_logger("warm")
+    st = store.open_session_store()
+    try:
+        for s in st.list_sessions():
+            try:
+                assess_case(st, s["id"], settings_store.effective())
+            except Exception as exc:  # noqa: BLE001
+                log.warning("warming %s failed: %s", s["id"], exc)
+    finally:
+        st.close()
 
 
 @app.middleware("http")

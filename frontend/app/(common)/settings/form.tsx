@@ -23,7 +23,7 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 		id: 'local',
 		title: 'Chế độ Local 100% (Riêng tư tuyệt đối)',
 		desc: 'Không gửi dữ liệu ra ngoài: dùng Ollama local + RapidOCR/Tesseract (cài qua backend/requirements-local.txt).',
-		patch: { enable_assistant: true, backend: 'ollama', model: 'llama3.1', vision_model: 'llama3.2-vision', base_url: 'http://localhost:11434', allow_network: false, allow_web_search: false, allow_web_fetch: false, allow_cloud_ocr: false, allow_vision: true },
+		patch: { enable_assistant: true, backend: 'ollama', model: 'qwen3.5:4b', vision_model: 'qwen3.5:4b', base_url: 'http://localhost:11434', allow_network: false, allow_web_search: false, allow_web_fetch: false, allow_cloud_ocr: false, allow_vision: true },
 	},
 ];
 

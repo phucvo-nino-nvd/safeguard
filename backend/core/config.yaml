@@ -66,7 +66,7 @@ ai_authorship:
 
 llm_judge:
   backend: ollama           # 'ollama' (local) or 'openai'
-  model: llama3.1
+  model: qwen3.5:4b
   base_url: http://localhost:11434
   temperature: 0.0
   timeout: 60.0
@@ -105,9 +105,10 @@ assistant:
   enable_assistant: true
   backend: openrouter       # 'openrouter' | 'ollama' | 'openai' | 'mock'
   model: openai/gpt-oss-120b
-  vision_model: llama3.2-vision
+  vision_model: qwen3.5:4b
   cloud_vision_model: google/gemini-2.5-flash
-  extract_model: google/gemini-2.5-flash
+  extract_model: ""
+  local_model: qwen3.5:4b
   base_url: http://localhost:11434
   temperature: 0.1
   max_iterations: 6

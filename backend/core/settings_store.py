@@ -20,7 +20,7 @@ log = get_logger("settings")
 
 # UI-editable assistant fields. Storage paths and anything secret are deliberately excluded.
 EDITABLE_KEYS: frozenset[str] = frozenset({
-    "enable_assistant", "backend", "model", "vision_model", "cloud_vision_model", "extract_model",
+    "enable_assistant", "backend", "model", "vision_model", "cloud_vision_model", "extract_model", "local_model",
     "base_url", "temperature", "timeout",
     "num_ctx", "max_iterations", "memory_enabled", "allow_network", "allow_web_search",
     "allow_web_fetch", "allow_vision", "allow_cloud_ocr", "allowed_tools", "searxng_url", "web_search_provider",
@@ -103,14 +103,31 @@ def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:
 # CONFIG is the read-only base (analysis routes); effective() overlays the UI settings
 # (assistant routes). reload() re-applies the overlay after a PATCH /settings.
 # --------------------------------------------------------------------------- #
+def local_when_offline(config: Config) -> Config:
+    a = config.assistant
+    if a.allow_network or a.backend not in ("openrouter", "openai"):
+        return config
+    out = config.model_copy(deep=True)
+    out.assistant.backend = "ollama"
+    out.assistant.model = a.local_model or a.model
+    out.assistant.extract_model = ""
+    return out
+
+
 CONFIG: Config = load_config()
-_effective: Config = apply_overrides(CONFIG)
+_saved: Config = apply_overrides(CONFIG)
+_effective: Config = local_when_offline(_saved)
 
 
 def effective() -> Config:
     return _effective
 
 
+def saved() -> Config:
+    return _saved
+
+
 def reload() -> None:
-    global _effective
-    _effective = apply_overrides(CONFIG)
+    global _saved, _effective
+    _saved = apply_overrides(CONFIG)
+    _effective = local_when_offline(_saved)

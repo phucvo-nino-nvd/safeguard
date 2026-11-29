@@ -438,7 +438,7 @@ async def assistant_chat(request: Request):
 
 @router.get("/settings")
 def get_settings() -> JSONResponse:
-    cfg = settings_store.effective()
+    cfg = settings_store.saved()
     return JSONResponse({"assistant": settings_store.effective_assistant(cfg), "language": cfg.language})
 
 
