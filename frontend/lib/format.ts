@@ -77,6 +77,23 @@ export const checkText = (c: Check) => {
 			not_checked: 'chưa đánh giá kênh bán',
 			tool_error: `lỗi kiểm tra kênh bán${c.detail ? ` (${c.detail})` : ''}`,
 		} as Record<string, string>)[c.status] ?? '';
+	if (c.check === 'market_price')
+		return ({
+			hit: `Giá thị trường: ${c.detail || 'rẻ bất thường so với mặt bằng chung'}`,
+			ok: `Giá thị trường: ${c.detail || 'trong vùng giá tham chiếu'}`,
+			no_match: `Giá thị trường: ${c.detail || 'trong vùng giá tham chiếu'}`,
+			miss: c.detail || 'chưa đủ dữ liệu giá tham chiếu',
+			not_checked: c.detail || 'chưa so giá thị trường (bật 🌐 Mạng)',
+			tool_error: `lỗi khi tra giá thị trường${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
+	if (c.check === 'product_vision')
+		return ({
+			hit: `Cảnh báo ảnh sản phẩm: ${c.detail || 'có dấu hiệu ảnh mạng hoặc không khớp lời rao'}`,
+			ok: `Nhận xét AI Vision: ${c.detail || 'đã kiểm tra ngoại trang ảnh sản phẩm'}`,
+			no_match: `Nhận xét AI Vision: ${c.detail || 'đã kiểm tra ngoại trang ảnh sản phẩm'}`,
+			not_checked: c.detail || 'chưa soi ảnh bằng AI Vision (thiếu OPENROUTER_API_KEY hoặc tắt 🌐 Mạng)',
+			tool_error: `lỗi AI Vision${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
 	const st = c.status as Exclude<Check['status'], 'miss' | 'ok'>;
 	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[st]}${c.detail ? ` (${c.detail})` : ''}`;
 	if (c.check === 'reverse_image')
@@ -137,6 +154,8 @@ const CHECK_NAME: Record<Check['check'], string> = {
 	vietqr: 'Giải mã VietQR',
 	bank_account_reputation: 'Tra cứu STK',
 	channel_trust: 'Độ tin cậy kênh bán',
+	market_price: 'Giá thị trường',
+	product_vision: 'Soi ảnh AI Vision',
 };
 
 export const formatVnd = (n?: number | null) => (n != null && Number.isFinite(n) ? `${Math.round(n).toLocaleString('vi-VN')} đ` : '');
@@ -153,6 +172,10 @@ export const checkChip = (c: Check) => {
 						? c.status === 'hit' ? c.detail || 'có cảnh báo' : 'không có'
 						: c.check === 'channel_trust'
 							? c.status === 'hit' ? c.detail || 'độ tin cậy thấp' : c.detail || 'đã kiểm tra'
+						: c.check === 'market_price'
+							? c.status === 'miss' ? 'chưa đủ dữ liệu' : c.detail || (c.status === 'hit' ? 'rẻ bất thường' : 'hợp lý')
+						: c.check === 'product_vision'
+							? c.detail || (c.status === 'hit' ? 'có dấu hiệu bất thường' : 'đã soi ảnh')
 					: c.check === 'geocode'
 					? c.status === 'miss' ? 'không thấy' : c.detail || 'có trên bản đồ'
 					: c.check === 'place_reviews'

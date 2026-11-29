@@ -6,7 +6,7 @@ import { Transcript } from './transcript';
 import s from './report.module.css';
 
 const CELLS = 20;
-const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán' };
+const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán', product: 'Sản phẩm' };
 
 const TOOL: Record<string, string> = {
 	scam_patterns: 'Kịch bản lừa đảo',

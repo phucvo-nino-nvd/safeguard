@@ -166,6 +166,7 @@ class AssistantConfig(BaseModel):
     backend: str = "openrouter"             # 'openrouter' | 'ollama' | 'openai' | 'mock'
     model: str = "openai/gpt-oss-120b"
     vision_model: str = "llama3.2-vision"
+    cloud_vision_model: str = "google/gemini-2.5-flash"
     base_url: str = "http://localhost:11434"
     temperature: float = 0.1
     timeout: float = 120.0
