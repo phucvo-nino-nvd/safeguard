@@ -40,6 +40,7 @@ import os
 import re
 import socket
 import ssl
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
@@ -237,28 +238,35 @@ class WebLiveAnalyzer(BaseAnalyzer):
 
         out: list[Finding] = []
         seen_hosts: set[str] = set()
+        targets: list[tuple[str, str]] = []
         for item in artifact.urls:
             host = (item.host or _host_of(item.href) or "").lower()
             if not host or host in seen_hosts:
                 continue
             seen_hosts.add(host)
-            # Pure, offline signal available regardless of egress: decoded redirect targets.
-            out.extend(self._redirect_findings(item.href))
-            if is_ip(host):
-                continue
-            domain = registered_domain(host) or host
-            if cfg.enable_dns:
-                out.extend(self._dns_findings(domain))
-            out.extend(self._age_findings(domain, cfg))
-            if cfg.enable_tls:
-                out.extend(self._tls_findings(host, cfg))
-            if cfg.enable_fetch:
-                out.extend(self._fetch_findings(item.href, host, cfg))
+            targets.append((item.href, host))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for part in pool.map(lambda t: self._host_findings(*t, cfg), targets):
+                out.extend(part)
         for domain in email_domains(artifact.emails):
             if domain in seen_hosts:
                 continue
             seen_hosts.add(domain)
             out.extend(self._age_findings(domain, cfg))
+        return out
+
+    def _host_findings(self, href: str, host: str, cfg) -> list[Finding]:
+        out = self._redirect_findings(href)
+        if is_ip(host):
+            return out
+        domain = registered_domain(host) or host
+        if cfg.enable_dns:
+            out.extend(self._dns_findings(domain))
+        out.extend(self._age_findings(domain, cfg))
+        if cfg.enable_tls:
+            out.extend(self._tls_findings(host, cfg))
+        if cfg.enable_fetch:
+            out.extend(self._fetch_findings(href, host, cfg))
         return out
 
     # ------------------------------------------------------------------ #
@@ -748,6 +756,36 @@ _BREAK = re.compile(r"</?(?:p|div|br|li|h[1-6]|tr|section|article|header|footer)
 
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_TARGET = re.compile(r"\]\(\s*(https?://[^)\s]+)")
+_HREF = re.compile(r"""<(?:a|form|iframe)\b[^>]*?\b(?:href|action|src)\s*=\s*["']([^"']+)""", re.I)
+_COMMON_SITES = frozenset({
+    "facebook.com", "fb.com", "fb.me", "messenger.com", "instagram.com", "youtube.com", "youtu.be",
+    "tiktok.com", "twitter.com", "x.com", "linkedin.com", "pinterest.com", "zalo.me", "google.com",
+    "apple.com", "gstatic.com", "googleapis.com", "googletagmanager.com", "cloudflare.com",
+    "w3.org", "schema.org", "jsdelivr.net",
+})
+_MAX_PAGE_LINKS = 5
+
+
+def page_links(page_url: str, targets) -> list[str]:
+    own_host = _host_of(page_url) or ""
+    own = registered_domain(own_host) or own_host
+    found: dict[str, str] = {}
+    for raw in targets:
+        url = requests.compat.urljoin(page_url, _html.unescape(raw.strip()))
+        host = _host_of(url) if url.startswith(("http://", "https://")) else None
+        domain = (registered_domain(host) or host) if host else None
+        if domain and domain != own and domain not in _COMMON_SITES and domain not in found:
+            found[domain] = url
+    return list(found.values())[:_MAX_PAGE_LINKS]
+
+
+def _with_links(text: str, page_url: str, targets, limit: int) -> Optional[str]:
+    links = page_links(page_url, targets)
+    body = text[:limit]
+    if links:
+        body += "\n\nLiên kết ra ngoài trong trang:\n" + "\n".join(links)
+    return body or None
 
 
 def _keep(line: str) -> bool:
@@ -757,7 +795,7 @@ def _keep(line: str) -> bool:
 _JINA_MAX_BYTES = 200_000
 
 
-def reader_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
+def reader_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
     host = _host_of(href)
     if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
         return None
@@ -792,22 +830,23 @@ def reader_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
             resp.close()
     md = raw.split("Markdown Content:", 1)
     title = next((x[6:].strip() for x in md[0].splitlines() if x.startswith("Title:")), "")
-    body = _MD_LINK.sub(r"\1", _MD_IMAGE.sub("", md[-1]))
+    no_images = _MD_IMAGE.sub("", md[-1])
+    body = _MD_LINK.sub(r"\1", no_images)
     lines = [" ".join(x.strip(" #*>-|").split()) for x in [title, *body.splitlines()]]
     text = "\n".join(dict.fromkeys(x for x in lines if x and _keep(x)))
-    out = text[:limit] or None
+    out = _with_links(text, href, _MD_TARGET.findall(no_images), limit)
     if out:
         cache_set(config, "jina_reader", cache_key, out, ttl_seconds=1800.0)
     return out
 
 
-def page_text(href: str, config: Config, limit: int = 4000) -> Optional[str]:
+def page_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
     if not (config.web_live.allow_network or config.assistant.allow_network):
         return None
-    _, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
+    final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
     static = None if err or not html else _static_text(html, limit)
     if static and len(static) >= 200:
-        return static
+        return _with_links(static, final, _HREF.findall(html), limit)
     return reader_text(href, config, limit) or static
 
 

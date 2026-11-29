@@ -265,3 +265,19 @@ def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
     monkeypatch.setattr(W.requests, "get", lambda *a, **k: type("R", (), {"status_code": 200, "text": md})())
     cfg = Config(); cfg.assistant.allow_network = True
     assert W.page_text("https://agoda.com/x", cfg) == "Swandor Cam Ranh\nChỗ ở\nLô D13, Đại lộ Nguyễn Tất Thành, Nha Trang"
+
+
+def test_page_text_keeps_outbound_links_but_not_own_or_common_sites(monkeypatch):
+    from core.config import Config
+    from detectors.analyzers import web_live as W
+    html = ("<title>Shop đồng hồ</title><p>" + "Đồng hồ chính hãng giá tốt. " * 10 + "</p>"
+            "<a href='/cart'>Giỏ</a><a href='https://shop.vn/a'>A</a>"
+            "<a href='https://www.facebook.com/shop'>FB</a>"
+            "<a href='https://pay-vietcombank.xyz/login?x=1'>Thanh toán</a>"
+            "<form action='http://45.9.1.2/collect'></form>"
+            "<a href='https://sub.pay-vietcombank.xyz/b'>B</a>")
+    monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
+    cfg = Config(); cfg.assistant.allow_network = True
+    text = W.page_text("https://shop.vn/p", cfg)
+    assert text.endswith("Liên kết ra ngoài trong trang:\nhttps://pay-vietcombank.xyz/login?x=1\nhttp://45.9.1.2/collect")
+    assert len(W.page_links("https://a.vn", [f"https://s{i}.com" for i in range(9)])) == 5

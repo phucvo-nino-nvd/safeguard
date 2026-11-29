@@ -288,6 +288,17 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         r"\bbi\s+(?:lua|lua\s+dao|scam)\b",
         r"\b(?:boc\s+phot|to\s+cao)\b",
     )
+    _COMPLAINT = _rx(
+        r"\blua\s+dao\b", r"\bscam(?:mer)?\b", r"\b(?:lua|lua\s+dao)\s+(?:tien|khach|nguoi)\b",
+        r"\b(?:khong|chua|ko|k)\s+(?:nhan\s+duoc|thay|giao)\s+hang\b",
+        r"\b(?:chan|block)\s+(?:zalo|facebook|fb|so|sdt|lien\s+lac|tin\s+nhan|minh|em|toi)\b",
+        r"\bhang\s+(?:gia|nhai|fake|dom)\b", r"\bmat\s+(?:tien|coc)\b",
+        r"\b(?:1|mot)\s+sao\b", r"\b(?:dung|khong\s+nen)\s+(?:mua|chuyen\s+tien|tin)\b",
+    )
+    _COMPLAINT_CONTEXT = re.compile(
+        r"\b(?:canh\s+bao|phong\s+(?:chong|tranh)|chong|tranh\s+bi|nhan\s+dien|thu\s+doan)\s+(?:cac\s+)?(?:hinh\s+thuc\s+)?(?:lua\s+dao|lua|scam)\b",
+        re.IGNORECASE,
+    )
     _LOAN_PROMISE = _rx(
         r"\bbao\s+no\s+xau\b",
         r"\bbao\s+duyet\b",
@@ -662,7 +673,41 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 tags=["scam", "community-report"],
             ))
 
+        if artifact.source_type in (SourceType.URL, SourceType.WEB, SourceType.SOCIAL):
+            findings.extend(self._complaints(artifact, text))
+
         return findings
+
+    def _complaints(self, artifact: EmailArtifact, text: str) -> list[Finding]:
+        folded, nfc = fold_vi(text)
+        folded = self._COMPLAINT_CONTEXT.sub(lambda m: " " * len(m.group(0)), folded)
+        lines: dict[int, str] = {}
+        kinds: set[int] = set()
+        hits = 0
+        for i, rx in enumerate([*self._COMPLAINT, *self._WARNING]):
+            for m in rx.finditer(folded):
+                hits += 1
+                kinds.add(i)
+                start = folded.rfind("\n", 0, m.start()) + 1
+                end = folded.find("\n", m.end())
+                lines.setdefault(start, " ".join(nfc[start:end if end >= 0 else len(nfc)].split())[:200])
+        if hits < 3 or len(kinds) < 2:
+            return []
+        return [self._make(
+            artifact,
+            id="SCAM_PAGE_COMPLAINTS",
+            severity=Severity.HIGH if hits >= 6 and len(lines) >= 3 else Severity.MEDIUM,
+            title=f"Bình luận, đánh giá có {hits} lần tố lừa đảo hoặc không nhận được hàng",
+            description=(
+                "Phần bình luận, đánh giá trên trang này có nhiều người kể bị lừa, không nhận được hàng, "
+                "bị chặn liên lạc hoặc nhận hàng giả. Đây là lời kể chưa được xác minh, nhưng càng nhiều "
+                "người khác nhau phản ánh thì càng đáng lo."
+            ),
+            evidence={"hits": hits, "lines": len(lines), "samples": list(lines.values())[:5]},
+            confidence=0.7,
+            recommendation="Đọc kỹ các bình luận này và tìm thêm phản ánh về người bán trước khi chuyển tiền.",
+            tags=["scam", "community-report", "reviews"],
+        )]
 
     # ================================================================== #
     # Signal helpers

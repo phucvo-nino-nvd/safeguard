@@ -204,3 +204,31 @@ def test_installment_promise_with_upfront_money_is_high_and_zero_down_alone_is_l
     for benign in ("Bán iPhone 13 giá 9tr, cọc trước 500k giữ máy.", "Trả góp qua thẻ tín dụng, duyệt trong 15 phút.",
                    "Hồ sơ tốt đưa trước 0đ, góp qua Home Credit"):
         assert "SCAM_LOAN_UPFRONT" not in _run_text(benign)
+
+
+def _page(text):
+    from intake.main import ingest_text
+    from intake.schema import SourceType
+    return ingest_text(text, SourceType.URL)
+
+
+def test_page_reviews_with_many_complaints_are_flagged():
+    from core.config import load_config
+    from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+    page = ("Bán iPhone 15 giá rẻ\nĐánh giá\n"
+            "Chuyển cọc xong shop chặn zalo luôn\n"
+            "Không nhận được hàng, lừa đảo\n"
+            "Shop lừa đảo, đừng mua\n"
+            "Hàng giả, mất tiền oan\n")
+    found = {f.id: f for f in ScamPatternsAnalyzer().analyze(_page(page), load_config())}
+    f = found["SCAM_PAGE_COMPLAINTS"]
+    assert f.severity == "high" and f.evidence["lines"] == 4
+
+
+def test_scam_awareness_page_is_not_a_complaint_page():
+    from core.config import load_config
+    from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
+    page = ("Vietcombank cảnh báo lừa đảo\nPhòng chống lừa đảo trực tuyến\n"
+            "Nhận diện thủ đoạn lừa đảo mới\nCách tránh bị lừa khi mua hàng online\n")
+    ids = {f.id for f in ScamPatternsAnalyzer().analyze(_page(page), load_config())}
+    assert "SCAM_PAGE_COMPLAINTS" not in ids

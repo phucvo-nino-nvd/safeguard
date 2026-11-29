@@ -49,7 +49,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-RESULT_VERSION = 6
+RESULT_VERSION = 7
 
 class SessionStore:
     def __init__(self, config: Config):
