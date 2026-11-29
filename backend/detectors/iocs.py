@@ -66,7 +66,7 @@ def extract_iocs(artifact: EmailArtifact, reputation: Optional[dict[str, str]] =
 
     # Phones / attachment hashes (multichannel)
     for phone in artifact.phones:
-        add("phone", phone)
+        add("phone", phone, reputation=rep(phone))
     for att in artifact.attachments:
         add("sha256", att.sha256, source=att.filename)
 

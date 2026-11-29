@@ -16,6 +16,25 @@
 .cells { font: 14px/1 var(--mono); white-space: pre; overflow: hidden; }
 .cells span { color: #444; }
 .verdict p { margin: 0; font-size: 15px; color: var(--fg-2); }
+.gate { --gate: var(--med); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px;
+	background: radial-gradient(65% 90% at 0% 0%, color-mix(in srgb, var(--gate) 16%, transparent), transparent 70%), var(--glass);
+	border: 1px solid color-mix(in srgb, var(--gate) 42%, var(--bd));
+	box-shadow: inset 3px 0 0 var(--gate), var(--gtop), 0 12px 32px -18px color-mix(in srgb, var(--gate) 45%, transparent); }
+.gate[data-gate='stop'] { --gate: var(--crit); }
+.gate[data-gate='caution'] { --gate: var(--high); }
+.gate[data-gate='verify_and_cap'] { --gate: #5fd4a8; }
+.gate p { margin: 0; font-size: 13.5px; color: var(--fg-2); line-height: 1.5; }
+.gateHead { display: flex; flex-direction: column; gap: 3px; }
+.gateHead span { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--gate); }
+.gateHead b { font-size: 15.5px; font-weight: 600; color: var(--fg); }
+.gateMeta { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 12px; margin: 0; }
+.gateMeta div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--glass); border: 1px solid var(--bd); min-width: 0; }
+.gateMeta dt { font-size: 11px; color: var(--muted); }
+.gateMeta dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
+.gateWarn { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--crit);
+	background: color-mix(in srgb, var(--crit) 14%, transparent); border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent); }
+.gateLink { align-self: flex-start; font-size: 12.5px; font-weight: 500; color: var(--fg); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--gate) 50%, transparent); padding-bottom: 1px; }
+.gateLink:hover { color: var(--gate); border-bottom-color: var(--gate); }
 .reasons { display: flex; flex-direction: column; gap: 8px; }
 .reason { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 10px; background: var(--glass); border: 1px solid var(--bd); box-shadow: inset 2px 0 0 currentColor, var(--gtop); }
 .reason b { color: var(--fg); font-weight: 600; }

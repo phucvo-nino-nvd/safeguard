@@ -1,12 +1,12 @@
-import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx } from '@/lib/format';
-import { evidenceImageUrl, staticReportUrl, type Assessment, type Attachment, type Check, type ToolRun } from '@/shared/api/client';
+import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
+import { evidenceImageUrl, staticReportUrl, type Assessment, type Attachment, type Check, type ToolRun, type TransferGate } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
 import s from './report.module.css';
 
 const CELLS = 20;
-const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ' };
+const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán' };
 
 const TOOL: Record<string, string> = {
 	scam_patterns: 'Kịch bản lừa đảo',
@@ -68,6 +68,68 @@ function Targets({ checks }: { checks: Check[] }) {
 			</div>
 		);
 	});
+}
+
+function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGate }) {
+	const chatAmt = formatVnd(gate.amount_vnd);
+	const qrAmt = formatVnd(gate.qr_amount_vnd);
+	const qrHigher = gate.qr_amount_vnd != null && gate.amount_vnd != null && gate.qr_amount_vnd > gate.amount_vnd;
+	const hasMeta = Boolean(gate.bank_name || gate.account_number || gate.account_holder || chatAmt || qrAmt || gate.purpose);
+	return (
+		<section className={s.gate} data-gate={gate.action} aria-label="Cổng quyết định trước khi chuyển tiền">
+			<div className={s.gateHead}>
+				<span>Cổng quyết định trước khi chuyển tiền</span>
+				<b>{gate.title}</b>
+			</div>
+			<p>{gate.detail}</p>
+			{hasMeta && (
+				<dl className={s.gateMeta}>
+					{gate.bank_name && (
+						<div>
+							<dt>Ngân hàng</dt>
+							<dd>{gate.bank_name}</dd>
+						</div>
+					)}
+					{gate.account_number && (
+						<div>
+							<dt>STK</dt>
+							<dd>{gate.account_number}</dd>
+						</div>
+					)}
+					{gate.account_holder && (
+						<div>
+							<dt>Chủ TK</dt>
+							<dd>{gate.account_holder}</dd>
+						</div>
+					)}
+					{chatAmt && (
+						<div>
+							<dt>Tiền trong chat</dt>
+							<dd>{chatAmt}</dd>
+						</div>
+					)}
+					{qrAmt && (
+						<div>
+							<dt>Tiền trong QR</dt>
+							<dd>
+								{qrAmt}
+								{qrHigher && <span className={s.gateWarn}>Lệch cao hơn thỏa thuận</span>}
+							</dd>
+						</div>
+					)}
+					{gate.purpose && (
+						<div>
+							<dt>Nội dung CK</dt>
+							<dd>{gate.purpose}</dd>
+						</div>
+					)}
+				</dl>
+			)}
+			<a className={s.gateLink} href={staticReportUrl(caseId)} target="_blank" rel="noopener">
+				Đã lỡ chuyển tiền? Mở Hồ sơ Bằng chứng Khẩn cấp →
+			</a>
+		</section>
+	);
 }
 
 export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
@@ -211,6 +273,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 					</div>
 					<p>{a.summary}</p>
 				</div>
+				{a.transfer_gate && <TransferGateBanner caseId={caseId} gate={a.transfer_gate} />}
 				{unboxed.length > 0 && (
 					<div className={s.reasons}>
 						{unboxed.map((r) => (

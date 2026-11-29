@@ -204,6 +204,7 @@ class EmailArtifact(Model):
     sender_hint: Optional[str] = Field(None, description="Sender inferred from a chat header (@handle/phone)")
     turns: list[ChatTurn] = Field(default_factory=list, description="Chat bubbles by side (screenshots only)")
     ocr_boxes: list[OcrBox] = Field(default_factory=list, description="OCR text blocks, coordinates as fractions of the image")
+    vietqr: list[dict] = Field(default_factory=list, description="Decoded VietQR / MoMo payment QR payloads")
 
     raw_size: int = 0
     parse_warnings: list[str] = Field(default_factory=list)

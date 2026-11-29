@@ -7,10 +7,12 @@ dynamic string is escaped and the page is served with a CSP that forbids scripts
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from html import escape
 
 from assessor.schema import CaseAssessment, CaseVerdict
 from core.textutils import fold_vi
+from intake.vietqr import format_vnd
 
 CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
 
@@ -87,7 +89,93 @@ def _transcript(text: str, marks: list[tuple[str, int, str]]) -> str:
     return "".join(rows) or '<div class="b plain muted">(không có chữ)</div>'
 
 
-def render_report(a: CaseAssessment, attachments: list[dict]) -> str:
+def _dossier_html(a: CaseAssessment, facts=None, vietqrs=None) -> str:
+    """Build XSS-escaped transaction identity dossier table for emergency reporting."""
+    vlist = vietqrs or []
+    gate = a.transfer_gate
+    exported_at = datetime.now(timezone(timedelta(hours=7))).strftime("%H:%M %d/%m/%Y (UTC+7)")
+
+    bank = (
+        (gate.bank_name if gate else None)
+        or (facts.bank_name.value if facts and facts.bank_name else None)
+        or next((q.get("bank_name") for q in vlist if q.get("bank_name")), None)
+    )
+    stk = (
+        (gate.account_number if gate else None)
+        or (facts.bank_account_number.value if facts and facts.bank_account_number else None)
+        or next((q.get("account_number") for q in vlist if q.get("account_number")), None)
+    )
+    holder = (
+        (gate.account_holder if gate else None)
+        or (facts.account_holder.value if facts and facts.account_holder else None)
+        or next((q.get("receiver_name") for q in vlist if q.get("receiver_name")), None)
+    )
+    seller = facts.seller_name.value if facts and facts.seller_name else None
+
+    price_parts = []
+    if facts and facts.deposit:
+        dep = format_vnd(facts.deposit_vnd) if facts.deposit_vnd else facts.deposit.value
+        price_parts.append(f"Cọc: {dep}")
+    elif facts and facts.deposit_vnd:
+        price_parts.append(f"Cọc: {format_vnd(facts.deposit_vnd)}")
+    if facts and facts.asking_price:
+        ask = format_vnd(facts.asking_price_vnd) if facts.asking_price_vnd else facts.asking_price.value
+        price_parts.append(f"Giá rao: {ask}")
+    elif facts and facts.asking_price_vnd:
+        price_parts.append(f"Giá rao: {format_vnd(facts.asking_price_vnd)}")
+    price_str = " / ".join(price_parts) if price_parts else None
+
+    qr_amt = (
+        (gate.qr_amount_vnd if gate else None)
+        or next((q.get("amount_vnd") for q in vlist if q.get("amount_vnd") is not None), None)
+    )
+    qr_amt_str = format_vnd(qr_amt) if qr_amt is not None else None
+
+    indicators: list[str] = []
+    if facts and facts.seller_contacts:
+        for c in facts.seller_contacts:
+            if c.value and c.value not in indicators:
+                indicators.append(c.value)
+    for chk in a.checks:
+        if chk.kind in ("phone", "email", "address", "link", "domain") and chk.target:
+            if chk.target not in indicators:
+                indicators.append(chk.target)
+    indicators_str = ", ".join(indicators) if indicators else None
+
+    rows = [
+        ("Mã vụ", a.session_id),
+        ("Thời điểm xuất", exported_at),
+        ("Ngân hàng", bank or "Chưa rõ"),
+        ("Số tài khoản", stk or "Chưa rõ"),
+        ("Chủ tài khoản", holder or "Chưa rõ"),
+        ("Tên người bán", seller or "Chưa rõ"),
+        ("Số tiền cọc / Giá rao", price_str or "Chưa rõ"),
+        ("Số tiền nhúng trong QR", qr_amt_str or "Không có"),
+        ("SĐT / Email / Địa chỉ / Link đã kiểm tra", indicators_str or "Chưa có"),
+    ]
+    trs = "".join(
+        f'<tr><th>{escape(label)}</th><td>{escape(str(val))}</td></tr>'
+        for label, val in rows
+    )
+    return (
+        '<h2>Hồ sơ định danh giao dịch (tóm tắt trình báo)</h2>'
+        f'<table class="dossier"><tbody>{trs}</tbody></table>'
+        '<section class="emergency">'
+        '<h2>Quy trình 15 phút vàng nếu đã lỡ chuyển tiền</h2>'
+        '<ol>'
+        '<li>Gọi ngay tổng đài ngân hàng chuyển tiền hoặc hotline MoMo <b>1900 5454 41</b> '
+        'yêu cầu tra soát / phong tỏa giao dịch nghi vấn lừa đảo.</li>'
+        '<li>Tuyệt đối <b>KHÔNG</b> chuyển thêm bất kỳ khoản nào được gọi là '
+        '“phí mở khóa”, “phí hoàn tiền”, hay “thuế xác minh”.</li>'
+        '<li>Nhấn <b>Ctrl + P</b> (hoặc Lưu PDF) trang hồ sơ này, đính kèm ảnh biên lai / '
+        'sao kê chuyển khoản và toàn bộ ảnh chat gốc.</li>'
+        '<li>Trình báo ngay tại <b>canhbao.ncsc.gov.vn</b> và cơ quan Công an phường/xã '
+        'gần nhất (hoặc Phòng An ninh mạng địa phương).</li>'
+        '</ol></section>'
+    )
+
+
+def render_report(a: CaseAssessment, attachments: list[dict], *, facts=None, vietqrs=None) -> str:
     vlabel, vcolor = _VERDICT[CaseVerdict(a.verdict)]
     scores = {e.evidence_id: e for e in a.evidence}
 
@@ -172,11 +260,24 @@ ul {{ padding-left:20px; margin:6px 0; }}
 mark {{ background:color-mix(in srgb, var(--m) 28%, transparent); color:inherit; border-bottom:2px solid var(--m);
   border-radius:3px; padding:0 1px; }}
 .legend {{ font-size:13px; }}
+.dossier {{ width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line);
+  border-radius:10px; overflow:hidden; margin:8px 0 18px; }}
+.dossier th, .dossier td {{ text-align:left; padding:8px 12px; border-bottom:1px solid var(--line);
+  vertical-align:top; overflow-wrap:anywhere; }}
+.dossier th {{ width:34%; font-weight:600; color:var(--muted); }}
+.dossier tr:last-child th, .dossier tr:last-child td {{ border-bottom:none; }}
+.emergency {{ background:var(--card); border:1px solid var(--line); border-left:4px solid #cf222e;
+  border-radius:10px; padding:14px 18px; margin:18px 0; }}
+.emergency h2 {{ margin:0 0 8px; color:#cf222e; }}
+.emergency ol {{ padding-left:20px; margin:6px 0; }}
+.emergency li {{ margin:6px 0; }}
 footer {{ margin-top:32px; font-size:13px; color:var(--muted); }}
 </style></head>
 <body><main>
 <div class="verdict"><div class="v">{escape(vlabel)}</div><div class="s">{escape(a.summary)}</div>
 <div class="muted">Điểm rủi ro {a.score:.0f}/100 · {len(a.reasons)} điểm khả nghi · {len(attachments)} bằng chứng</div></div>
+
+{_dossier_html(a, facts=facts, vietqrs=vietqrs)}
 
 <h2>Những điểm khả nghi</h2>
 {reasons_html}

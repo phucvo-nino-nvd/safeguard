@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -18,12 +18,49 @@ class Fact(Model):
     quote: str = Field(..., description="Short span copied character-for-character from that evidence")
 
 
+class ChannelProfile(Model):
+    """Seller channel/group/profile metadata observed in screenshots or listings."""
+
+    channel_kind: Literal["fb_group", "fb_profile", "chotot_profile", "shop_page", "other"] = "other"
+    name: Optional[Fact] = Field(None, description="Group, shop, or seller profile name")
+    members_count: Optional[Fact] = Field(None, description="Member or follower count text, e.g. '120 thành viên'")
+    posts_per_day: Optional[Fact] = Field(None, description="Posting activity text, e.g. '0 bài viết hôm nay'")
+    created_or_active_since: Optional[Fact] = Field(None, description="Creation or join date, e.g. 'Tạo 03/2026'")
+    badges: list[Fact] = Field(default_factory=list, description="Trust/status badges such as 'Tài khoản mới' or 'Đã khóa trang cá nhân'")
+
+
+ManipulationTechnique = Literal[
+    "artificial_scarcity",
+    "time_pressure",
+    "channel_isolation",
+    "authority_spoof",
+    "unverified_upfront",
+    "cross_evidence_contradiction",
+]
+
+
+class ManipulationCue(Model):
+    """A grounded social-engineering / psychological manipulation tactic quoted from seller evidence."""
+
+    technique: ManipulationTechnique
+    source: str = Field(..., description="id of the evidence block the quote is copied from")
+    quote: str = Field(..., description="Short verbatim span from seller/listing text (NEVER from a [right] buyer line)")
+
+
 class ExtractedFacts(Model):
     """What the LLM fills (its reply is constrained to this JSON schema). Not stated -> null / []."""
 
+    deal_type: Literal["electronics", "lodging", "rental", "other"] = Field(
+        "other",
+        description="Transaction type: electronics (laptop/phone/camera/tech), lodging (hotel/homestay/resort/villa booking), rental (room/apartment lease), or other",
+    )
     product: Optional[Fact] = Field(None, description="Item for sale: model, specs, condition")
     asking_price: Optional[Fact] = Field(None, description="Price the seller asks for the item")
     deposit: Optional[Fact] = Field(None, description="Deposit / upfront payment the seller asks for")
+    deposit_reason: Optional[Fact] = Field(
+        None,
+        description="Reason the seller gave for asking a deposit, e.g. 'cọc giữ máy cuối tuần qua lấy', 'cọc giữ phòng'",
+    )
     payment_method: Optional[Fact] = Field(
         None, description="How payment happens: chuyển khoản trước, COD, gặp trực tiếp, ví điện tử…")
     bank_account_number: Optional[Fact] = Field(None, description="Receiving bank account number (STK)")
@@ -36,6 +73,18 @@ class ExtractedFacts(Model):
     seller_requests: list[Fact] = Field(
         default_factory=list,
         description="What the seller asks the buyer to do: cọc trước, chuyển khoản ngoài sàn, gửi OTP, bấm link…")
+    seller_verification_response: Optional[Fact] = Field(
+        None,
+        description="How the seller responded when asked to verify (cooperating vs evading/refusing/getting angry)",
+    )
+    manipulation_cues: list[ManipulationCue] = Field(
+        default_factory=list,
+        description="Grounded seller manipulation cues from the 6 fixed techniques; quote must be verbatim and NEVER from [right]",
+    )
+    channel_profile: Optional[ChannelProfile] = Field(
+        None,
+        description="Seller channel/group/profile metadata (name, member/follower count, posts/day, creation/join date, badges)",
+    )
 
 
 class TransactionFacts(ExtractedFacts):

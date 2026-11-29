@@ -160,7 +160,7 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
     cfg, st, sid = _case(tmp_path, texts=(JEE,))
     cfg.assistant.allow_network = False
     off = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
-    assert off == {("0707 011 995", "blacklist"): "not_checked", ("jeeagency.vn", "blacklist"): "no_match",
+    assert off == {("0707 011 995", "blacklist"): "no_match", ("jeeagency.vn", "blacklist"): "no_match",
                    ("jee.talent@gmail.com", "blacklist"): "not_checked",
                    ("0707 011 995", "web_search"): "not_checked", ("jee.talent@gmail.com", "web_search"): "not_checked",
                    ("jeeagency.vn", "domain_age"): "not_checked", ("jeeagency.vn", "safe_browsing"): "not_checked",

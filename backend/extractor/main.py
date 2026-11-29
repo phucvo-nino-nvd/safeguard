@@ -25,7 +25,15 @@ from pydantic import ValidationError
 from core import settings_store
 from core.textutils import fold_vi
 from detectors.main import detect_transaction
-from extractor.schema import ExtractedFacts, ExtractRequest, Fact, FactsVersion, TransactionFacts
+from extractor.schema import (
+    ChannelProfile,
+    ExtractedFacts,
+    ExtractRequest,
+    Fact,
+    FactsVersion,
+    ManipulationCue,
+    TransactionFacts,
+)
 from investigator.client import make_client
 from store.main import open_session_store
 
@@ -57,8 +65,70 @@ SYSTEM_PROMPT = (
     "- asking_price: the listing's price line (e.g. '9.900.000 đ') or the seller's 'Giá/Zá: 9tr8'. 'Zá' is slang for 'Giá'.\n"
     "- seller_claims = what the seller asserts; seller_requests = what the seller asks the buyer to do. "
     "Never attribute a [right] line to the seller.\n"
+    "- channel_profile: if the evidence shows a Facebook group/profile, Chợ Tốt profile, or shop page "
+    "(channel_kind, name, members_count, posts_per_day, created_or_active_since, badges such as "
+    "'Tài khoản mới' or 'Đã khóa trang cá nhân'), fill it with exact verbatim quotes.\n"
+    "- deal_type: classify the transaction as 'electronics' (laptop/phone/camera/tech), 'lodging' "
+    "(hotel/homestay/resort/villa booking), 'rental' (room/apartment lease), or 'other'.\n"
+    "- deposit_reason: if the seller asks for a deposit, quote the reason they gave (e.g. 'cọc giữ máy cuối tuần qua lấy', 'cọc giữ phòng').\n"
+    "- seller_verification_response: if asked to verify (meet, video call, bill, live photo, hotline), quote how the seller reacted (cooperating vs evading/refusing/getting angry).\n"
+    "- manipulation_cues: fill ONLY when the seller uses one of the 6 techniques: "
+    "artificial_scarcity, time_pressure, channel_isolation, authority_spoof, unverified_upfront, "
+    "cross_evidence_contradiction. Each quote MUST be verbatim from seller/listing text and NEVER from a [right] buyer line.\n"
     "- Reply with JSON matching the schema only."
 )
+
+
+_CHANNEL_SCALARS = ("name", "members_count", "posts_per_day", "created_or_active_since")
+
+
+def _ground_channel(
+    ch: ChannelProfile,
+    evidence: dict[str, str],
+    ungrounded: Optional[list[str]] = None,
+) -> Optional[ChannelProfile]:
+    """Keep only grounded sub-facts inside ``ChannelProfile``; return None if nothing survives."""
+    dropped = False
+    updates: dict = {}
+    for field in _CHANNEL_SCALARS:
+        f = getattr(ch, field)
+        if f is not None and not _grounded(f, evidence):
+            updates[field] = None
+            dropped = True
+        else:
+            updates[field] = f
+    kept_badges = [b for b in ch.badges if _grounded(b, evidence)]
+    if len(kept_badges) < len(ch.badges):
+        dropped = True
+    updates["badges"] = kept_badges
+    if dropped and ungrounded is not None:
+        ungrounded.append("channel_profile")
+    if not any(updates[k] for k in _CHANNEL_SCALARS) and not kept_badges:
+        return None
+    return ChannelProfile(channel_kind=ch.channel_kind, **updates)
+
+
+def _merge_channel(
+    cur: Optional[ChannelProfile],
+    old: Optional[ChannelProfile],
+    evidence: dict[str, str],
+) -> Optional[ChannelProfile]:
+    """Carry over grounded sub-facts from ``old`` when ``cur`` omitted them."""
+    if old is None:
+        return cur
+    old_g = _ground_channel(old, evidence)
+    if old_g is None:
+        return cur
+    if cur is None:
+        return old_g
+    merged: dict = {
+        "channel_kind": cur.channel_kind if cur.channel_kind != "other" else old_g.channel_kind,
+    }
+    for field in _CHANNEL_SCALARS:
+        merged[field] = getattr(cur, field) or getattr(old_g, field)
+    seen = {_norm(b.quote) for b in cur.badges}
+    merged["badges"] = list(cur.badges) + [b for b in old_g.badges if _norm(b.quote) not in seen]
+    return ChannelProfile(**merged)
 
 
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
@@ -79,7 +149,15 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
     ungrounded: list[str] = []
     for name in ExtractedFacts.model_fields:
         val = getattr(raw, name)
-        if isinstance(val, list):
+        if name == "deal_type":
+            kept[name] = val
+        elif name == "channel_profile":
+            kept[name] = _ground_channel(val, evidence, ungrounded) if val is not None else None
+        elif name == "manipulation_cues":
+            kept[name] = [c for c in val if _grounded_cue(c, evidence)]
+            if len(kept[name]) < len(val):
+                ungrounded.append(name)
+        elif isinstance(val, list):
             kept[name] = [f for f in val if _grounded(f, evidence)]
             if len(kept[name]) < len(val):
                 ungrounded.append(name)
@@ -91,7 +169,19 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
     if previous is not None:
         for name in ExtractedFacts.model_fields:
             old = getattr(previous, name)
-            if isinstance(old, list):
+            if name == "deal_type":
+                if kept.get("deal_type", "other") == "other" and old != "other":
+                    kept["deal_type"] = old
+            elif name == "channel_profile":
+                kept[name] = _merge_channel(kept.get(name), old, evidence)
+            elif name == "manipulation_cues":
+                seen = {(c.technique, _norm(c.quote)) for c in kept[name]}
+                for c in old:
+                    k = (c.technique, _norm(c.quote))
+                    if _grounded_cue(c, evidence) and k not in seen:
+                        seen.add(k)
+                        kept[name].append(c)
+            elif isinstance(old, list):
                 seen = {_norm(f.quote) for f in kept[name]}
                 kept[name] += [f for f in old if _grounded(f, evidence) and _norm(f.quote) not in seen]
             elif old is not None and kept.get(name) is None and _grounded(old, evidence):
@@ -114,6 +204,24 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
 
     if kept.get("asking_price") is None:
         kept["asking_price"] = _price_by_rule(evidence)
+    if kept.get("deposit") is None:
+        kept["deposit"] = _deposit_from_requests(kept["seller_requests"])
+    if kept.get("deposit") is not None:
+        has_in_person = any(
+            _IN_PERSON_CLAIM.search(fold_vi(f"{f.value} {f.quote}")[0].lower())
+            for f in (
+                kept.get("payment_method"),
+                kept.get("deposit_reason"),
+                *kept["seller_requests"],
+                *kept["seller_claims"],
+            )
+            if f is not None
+        )
+        if not has_in_person and (claim := _in_person_claim_by_rule(evidence)):
+            if _norm(claim.quote) not in {_norm(f.quote) for f in kept["seller_claims"]}:
+                kept["seller_claims"].append(claim)
+    if kept.get("deal_type", "other") == "other":
+        kept["deal_type"] = _infer_deal_type(evidence, kept)
     price, deposit = kept.get("asking_price"), kept.get("deposit")
     return TransactionFacts(
         **kept,
@@ -135,6 +243,20 @@ def _norm(s: str) -> str:
 _AMOUNT = r"\d+(?:[.,]\d+)*\s*(?:trieu|tr|k|nghin|vnd|d)\d*\b"
 _PRICE_RULES = (re.compile(rf"(?m)^[ \t]*\d{{1,3}}(?:[.,]\d{{3}}){{2,3}}[ \t]*(?:vnd|d)\b"),
                 re.compile(rf"\b(?:gia ban|gia|za|price)[ \t]*[:=-]?[ \t]*{_AMOUNT}"))
+_DEPOSIT_REQ = re.compile(
+    r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc))\b"
+)
+
+
+def _deposit_from_requests(requests: list[Fact]) -> Optional[Fact]:
+    """Promote a deposit ask from seller_requests when the LLM left `deposit` null."""
+    for r in requests:
+        folded = fold_vi(f"{r.value} {r.quote}")[0].lower()
+        if _FINANCING.search(folded):
+            continue
+        if _DEPOSIT_REQ.search(folded) and (amt := parse_vnd(r.quote)) and amt > 0:
+            return r
+    return None
 
 
 def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
@@ -146,6 +268,74 @@ def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
             if m := rx.search(folded.lower()):
                 quote = nfc[m.start():m.end()].strip()
                 return Fact(value=quote, source=eid, quote=quote)
+    return None
+
+
+_SIDE_TAG = re.compile(r"^\s*\[(?:left|center)\]\s*", re.IGNORECASE)
+_DEAL_LODGING = re.compile(
+    r"\b(?:khach\s+san|homestay|resort|villa|dat\s+phong|book\s+phong|nhan\s+phong|check[-\s]?in|phong\s+1\s+dem|phong\s+doi|phong\s+deluxe|le\s+tan)\b"
+)
+_DEAL_RENTAL = re.compile(
+    r"\b(?:phong\s+tro|thue\s+(?:tro|can\s+ho|chung\s+cu|nha\s+nguyen\s+can)|tien\s+phong\s+hang\s+thang|hop\s+dong\s+thue)\b"
+)
+_DEAL_ELECTRONICS = re.compile(
+    r"\b(?:thinkpad|macbook|laptop|iphone|ipad|samsung|xiaomi|may\s+anh|canon|sony|fujifilm|airpods|apple\s+watch|rtx|gpu|pc\s+gaming)\b"
+)
+
+
+def _seller_text(text: str) -> str:
+    return "\n".join(
+        _SIDE_TAG.sub("", ln)
+        for ln in (text or "").splitlines()
+        if not ln.lstrip().lower().startswith("[right]")
+    )
+
+
+def _grounded_cue(cue: ManipulationCue, evidence: dict[str, str]) -> bool:
+    text = evidence.get(cue.source)
+    raw_q = (cue.quote or "").strip()
+    if not text or not raw_q or raw_q.lstrip().lower().startswith("[right]"):
+        return False
+    q = _SIDE_TAG.sub("", raw_q)
+    return bool(q) and _norm(q) in _norm(_seller_text(text))
+
+
+def _infer_deal_type(evidence: dict[str, str], kept: dict) -> str:
+    """Fallback deal_type classification when the LLM returned 'other'."""
+    parts: list[str] = []
+    prod = kept.get("product")
+    if prod is not None:
+        parts.extend([prod.value, prod.quote])
+    for text in evidence.values():
+        parts.append(_seller_text(text))
+    folded = fold_vi(" ".join(p for p in parts if p))[0].lower()
+    if _DEAL_LODGING.search(folded):
+        return "lodging"
+    if _DEAL_RENTAL.search(folded):
+        return "rental"
+    if _DEAL_ELECTRONICS.search(folded):
+        return "electronics"
+    return "other"
+
+
+_IN_PERSON_CLAIM = re.compile(
+    r"\b(?:(?:qua|den|ghe|ra|toi)\s+(?:shop|cua\s+hang|tiem)\s+(?:xem|check|test|lay|kiem\s+tra)"
+    r"(?:\s+(?:may|hang)(?:\s+(?:truc\s+tiep|thoai\s+mai|tai\s+cho))?)?|"
+    r"(?:xem|kiem\s+tra)\s+(?:may|hang)\s+truc\s+tiep|gap\s+truc\s+tiep)\b"
+)
+_IN_PERSON_NEG = re.compile(r"\b(?:khong|ko|chua|k)\s+(?:cho\s+|duoc\s+|the\s+)?$")
+
+
+def _in_person_claim_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
+    """Deterministic fallback capturing explicit in-person/shop inspection offers missed by the LLM."""
+    for eid, text in evidence.items():
+        folded, nfc = fold_vi(_seller_text(text))
+        low = folded.lower()
+        for m in _IN_PERSON_CLAIM.finditer(low):
+            if _IN_PERSON_NEG.search(low[max(0, m.start() - 32):m.start()]):
+                continue
+            quote = nfc[m.start():m.end()].strip()
+            return Fact(value=quote, source=eid, quote=quote)
     return None
 
 

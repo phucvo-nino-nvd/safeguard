@@ -216,8 +216,9 @@ _PLACE_FIELDS = ",".join(f"places.{f}" for f in (
 
 
 def place_search(query: str) -> tuple[str, list[dict]]:
-    """Google Places text search: (status, places). not_checked without GOOGLE_PLACE_API_KEY."""
-    key = os.environ.get("GOOGLE_PLACE_API_KEY")
+    """Google Places text search: (status, places). Uses GOOGLE_PLACE_API_KEY, falling back to GOOGLE_VISION_API_KEY."""
+    place_key = os.environ.get("GOOGLE_PLACE_API_KEY")
+    key = place_key or os.environ.get("GOOGLE_VISION_API_KEY")
     if not key:
         return "not_checked", []
     if query in _places:
@@ -227,6 +228,16 @@ def place_search(query: str) -> tuple[str, list[dict]]:
                           json={"textQuery": query, "languageCode": "vi", "regionCode": "VN", "pageSize": 3},
                           headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": _PLACE_FIELDS, "User-Agent": UA},
                           timeout=TIMEOUT)
+        if r.status_code == 403:
+            return "tool_error", [{
+                "error": (
+                    "GOOGLE_PLACE_API_KEY bị từ chối quyền (403 — cần bật Places API New)"
+                    if place_key
+                    else "GOOGLE_VISION_API_KEY chưa được bật Places API (New) trên Google Cloud"
+                )
+            }]
+        if r.status_code == 429:
+            return "tool_error", [{"error": "hết quota Google Places API"}]
         r.raise_for_status()
         res = ("ok", r.json().get("places", []))
     except Exception as exc:  # noqa: BLE001

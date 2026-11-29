@@ -44,6 +44,7 @@ from detectors.live_intel import reverse_image
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
+from intake.vietqr import format_vietqr_line, parse_vietqr
 from store.main import MEDIA_DIR, open_session_store, remember
 
 log = get_logger("ocr_ingest")
@@ -54,7 +55,7 @@ router = APIRouter(tags=["intake"])
 # Structured as bounded labels (<=8 labels, each <=63 chars, path <=2048) so a long delimiter-
 # free token cannot trigger catastrophic (quadratic) backtracking — a DoS on adversarial OCR/paste.
 _URL_RE = re.compile(
-    r"""(?xi)\b((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
+    r"""(?xi)(?<![a-z0-9.\-])((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
 # Hard cap on text scanned for entities — OCR of a dense image (or a pasted blob) can be huge.
 MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
@@ -192,8 +193,14 @@ def _artifact_from_text(
 def evidence_text(art) -> str:
     """Screenshot -> one '[side] text' line per turn; anything else -> subject + body as-is."""
     if art.turns:
-        return "\n".join(f"[{t.side}] {line}" for t in art.turns for line in t.text.split("\n"))
-    return "\n".join(p for p in (art.subject, art.body_text) if p)
+        base = "\n".join(f"[{t.side}] {line}" for t in art.turns for line in t.text.split("\n"))
+    else:
+        base = "\n".join(p for p in (art.subject, art.body_text) if p)
+    vietqr = getattr(art, "vietqr", None)
+    if vietqr:
+        qr_lines = "\n".join(format_vietqr_line(q) for q in vietqr)
+        return f"{base}\n{qr_lines}" if base else qr_lines
+    return base
 
 
 def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailArtifact:
@@ -214,12 +221,20 @@ def ingest_image(data: bytes, source_type: SourceType, config: Config) -> EmailA
     image_sha256 = hashlib.sha256(data).hexdigest()
 
     image, theme = _preprocess(data, config) if config.ocr.preprocess else (data, "unknown")
+    qr_strings = _decode_qr(data, config) if config.ocr.enable_qr else []
     ocr = _run_ocr(image, config, theme, data)
     if ocr.engine is None:
-        raise RuntimeError(
-            "OCR needs Datalab: turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY. "
-            "Pasted text works without OCR."
+        has_qr_payload = any(
+            parse_vietqr(s) is not None or bool(extract_entities(s)["urls"]) or "://" in s
+            for s in qr_strings
         )
+        if qr_strings and has_qr_payload:
+            ocr = OcrResult(text="", engine="qr_only", theme=theme)
+        else:
+            raise RuntimeError(
+                "OCR needs Datalab: turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY. "
+                "Pasted text works without OCR."
+            )
 
     width, height = _image_size(image, data)
     sender = sender_hint(ocr.tokens, height)
@@ -234,9 +249,35 @@ def ingest_image(data: bytes, source_type: SourceType, config: Config) -> EmailA
                                      w=round(t.bbox[2] / width, 4), h=round(t.bbox[3] / height, 4))
                               for t in ocr.tokens]
     if config.ocr.enable_qr:
-        _merge_qr_urls(artifact, _decode_qr(data, config))
+        remaining = _merge_vietqr(artifact, qr_strings)
+        _merge_qr_urls(artifact, remaining)
     _merge_sender(artifact, sender)
     return artifact
+
+
+def _merge_vietqr(artifact: EmailArtifact, qr_strings: list[str]) -> list[str]:
+    """Decode VietQR / MoMo payment QR strings onto ``artifact.vietqr`` and return remaining strings."""
+    if not qr_strings:
+        return []
+    existing = {
+        (q.get("bank_bin"), q.get("account_number"), q.get("amount_vnd"), q.get("purpose"))
+        for q in artifact.vietqr
+    }
+    remaining: list[str] = []
+    added = 0
+    for s in qr_strings:
+        parsed = parse_vietqr(s)
+        if parsed is None:
+            remaining.append(s)
+            continue
+        key = (parsed.get("bank_bin"), parsed.get("account_number"), parsed.get("amount_vnd"), parsed.get("purpose"))
+        if key not in existing:
+            artifact.vietqr.append(parsed)
+            existing.add(key)
+            added += 1
+    if added:
+        artifact.parse_warnings.append(f"{added} VietQR payment code(s) decoded")
+    return remaining
 
 
 def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
@@ -339,15 +380,16 @@ def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> li
     """
     import tempfile
     from concurrent.futures import ThreadPoolExecutor
+    from pathlib import Path
 
     from datalab_sdk import ConvertOptions, DatalabClient  # type: ignore
 
-    with tempfile.NamedTemporaryFile(suffix=".png") as f, ThreadPoolExecutor(1) as pool:
-        f.write(raw)
-        f.flush()
+    with tempfile.TemporaryDirectory() as tmp_dir, ThreadPoolExecutor(1) as pool:
+        tmp_path = Path(tmp_dir) / "upload.png"
+        tmp_path.write_bytes(raw)
         result = pool.submit(
             DatalabClient(api_key=os.environ.get("DATALAB_API_KEY")).convert,
-            file_path=f.name,
+            file_path=str(tmp_path),
             options=ConvertOptions(output_format="json", mode="balanced",
                                    disable_image_extraction=True, disable_image_captions=True),
         ).result()
@@ -402,8 +444,20 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
         img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
         if img is None:
             return []
-        ok, decoded, _points, _ = cv2.QRCodeDetector().detectAndDecodeMulti(img)
-        return [s for s in (decoded or []) if s] if ok else []
+        detector = cv2.QRCodeDetector()
+        ok, decoded, _points, _ = detector.detectAndDecodeMulti(img)
+        results = [s for s in (decoded or []) if s] if ok else []
+        if not results:
+            val, _pts, _ = detector.detectAndDecode(img)
+            if val:
+                results = [val]
+        if not results:
+            gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            up = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            val, _pts, _ = detector.detectAndDecode(up)
+            if val:
+                results = [val]
+        return results
     except Exception as exc:  # noqa: BLE001 — best-effort
         log.debug("OpenCV QR decode failed: %s", exc)
         return []

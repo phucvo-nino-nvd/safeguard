@@ -24,6 +24,7 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from math import prod
 from pathlib import Path
@@ -32,18 +33,21 @@ from typing import Optional, Union
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from common.threat_feeds import ThreatIntelStore
 from core.config import Config
 from core.logging import get_logger
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
-                             SignalContribution, Verdict)
+                             SignalContribution, TransferGate, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
-from core.textutils import fold_vi, match_phrases
+from core.textutils import defang, fold_vi, match_phrases
 from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
-from extractor.schema import TransactionFacts
+from extractor.schema import Fact, TransactionFacts
 from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
+from intake.vietqr import format_vietqr_line, format_vnd
+from investigator.websearch import web_search
 from store.main import SessionStore, get_artifact, open_session_store, remember
 
 log = get_logger("risk_engine")
@@ -71,7 +75,10 @@ _SUMMARY = {
 _FAMILY = {
     "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
     "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
+    "TXN_LODGING_URGENT_DEPOSIT": "prepay", "TXN_SE_UNVERIFIED_UPFRONT": "prepay",
+    "TXN_OFF_PLATFORM": "off_platform", "TXN_SE_CHANNEL_ISOLATION": "off_platform",
     "TXN_PRESSURE": "pressure", "CONTENT_URGENCY": "pressure",
+    "TXN_SE_TIME_PRESSURE": "pressure", "TXN_SE_ARTIFICIAL_SCARCITY": "pressure",
 }
 
 
@@ -368,13 +375,13 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
             out[k].evidence_ids = seen + [att["artifact_id"]] if att["artifact_id"] not in seen else seen
         skipped = res.analyzer_status.get("web_live") == "degraded:WEB_LIVE_SKIPPED"
         for i in res.iocs:
-            if i.type in ("phone", "email"):
-                put(Check(target=i.value, kind=i.type, check="blacklist", status="not_checked"))
-            elif i.type == "domain":
+            if i.type == "email":
+                put(Check(target=i.value, kind="email", check="blacklist", status="not_checked"))
+            elif i.type in ("phone", "domain"):
                 status = ("tool_error" if i.reputation is None
                           else "no_match" if i.reputation in ("unknown", "clean") else "hit")
-                put(Check(target=i.value, kind="domain", check="blacklist", status=status))
-                if skipped:
+                put(Check(target=i.value, kind=i.type, check="blacklist", status=status))
+                if i.type == "domain" and skipped:
                     put(Check(target=i.value, kind="domain", check="domain_age", status="not_checked"))
         for f in res.findings:
             ev = f.evidence or {}
@@ -448,12 +455,13 @@ def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngi
             return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
         return [(ev, _norm(q)) for q in _quotes(f) if _norm(q)]
 
-    order = sorted(tagged, key=lambda t: (t[1] is not None, -engine._finding_p(t[0])))
+    order = sorted(tagged, key=lambda t: (t[1] is not None, t[0].id.startswith("TXN_SE_"), -engine._finding_p(t[0])))
     kept: list[Finding] = []
     seen: dict[str, list[tuple[str, str]]] = {}
     for f, ev in order:
         fam, sp = _FAMILY.get(f.id), spots(f, ev)
-        covered = fam and ev is not None and sp and all(
+        droppable = ev is not None or f.id.startswith("TXN_SE_")
+        covered = fam and droppable and sp and all(
             any(e == e2 and (q in q2 or q2 in q) for e2, q2 in seen.get(fam, [])) for e, q in sp)
         if covered:
             continue
@@ -472,6 +480,311 @@ def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
     return list(best.values())
 
 
+def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
+    """Collect decoded VietQR payloads from stored artifacts, attaching _source and _quote."""
+    out: list[dict] = []
+    for a in atts:
+        raw = store.get_artifact_json(session_id, a["artifact_id"])
+        if not raw:
+            continue
+        try:
+            art = EmailArtifact.model_validate_json(raw)
+        except Exception:  # noqa: BLE001
+            continue
+        for q in art.vietqr:
+            item = dict(q)
+            item["_source"] = a["artifact_id"]
+            item["_quote"] = format_vietqr_line(q)
+            out.append(item)
+    return out
+
+
+def _vietqr_checks(vietqrs: list[dict], findings: list[Finding]) -> list[Check]:
+    """Emit one Check(kind='vietqr', check='vietqr') per decoded VietQR."""
+    hit = any(f.id in ("TXN_VIETQR_AMOUNT_MISMATCH", "TXN_VIETQR_ACCOUNT_MISMATCH") for f in findings)
+    out: list[Check] = []
+    for q in vietqrs:
+        bank = q.get("bank_name") or q.get("bank_bin") or "Ngân hàng"
+        stk = q.get("account_number") or "?"
+        parts = []
+        if q.get("receiver_name"):
+            parts.append(f"Chủ TK: {q['receiver_name']}")
+        if q.get("amount_vnd") is not None:
+            parts.append(f"Số tiền: {format_vnd(q['amount_vnd'])}")
+        if q.get("purpose"):
+            parts.append(f"Nội dung: {q['purpose']}")
+        if q.get("crc_valid") is False:
+            parts.append("CRC không hợp lệ")
+        out.append(Check(
+            target=f"{bank} · {stk}",
+            kind="vietqr",
+            check="vietqr",
+            status="hit" if hit else "ok",
+            detail=" | ".join(parts) or None,
+            evidence_ids=[q["_source"]] if q.get("_source") else [],
+        ))
+    return out
+
+
+_SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
+
+
+def _mentions_account(text: str, digits: str) -> bool:
+    return digits in re.sub(r"\D", "", text or "") and bool(_SCAM_WORDS.search(text or ""))
+
+
+def _bank_account_reputation(
+    facts: Optional[TransactionFacts],
+    vietqrs: list[dict],
+    config: Config,
+) -> tuple[list[Finding], list[Check]]:
+    """Two-tier reputation check for receiving bank accounts (offline SQLite -> optional web search)."""
+    accounts: dict[str, dict] = {}
+
+    def register(raw_acct: Optional[str], bank_name: Optional[str], eid: Optional[str], quote: Optional[str]) -> None:
+        digits = re.sub(r"\D", "", raw_acct or "")
+        if len(digits) < 6:
+            return
+        entry = accounts.setdefault(digits, {"bank_name": None, "evidence_ids": [], "cite": None})
+        if bank_name and not entry["bank_name"]:
+            entry["bank_name"] = bank_name
+        if eid and eid not in entry["evidence_ids"]:
+            entry["evidence_ids"].append(eid)
+        if entry["cite"] is None and eid:
+            entry["cite"] = {"value": digits, "source": eid, "quote": quote or digits}
+
+    if facts and facts.bank_account_number:
+        register(
+            facts.bank_account_number.value,
+            facts.bank_name.value if facts.bank_name else None,
+            facts.bank_account_number.source,
+            facts.bank_account_number.quote,
+        )
+    for q in vietqrs:
+        register(
+            str(q.get("account_number") or ""),
+            q.get("bank_name") or q.get("bank_bin"),
+            q.get("_source"),
+            q.get("_quote") or format_vietqr_line(q),
+        )
+    if not accounts:
+        return [], []
+
+    findings: list[Finding] = []
+    checks: list[Check] = []
+
+    store = ThreatIntelStore(config)
+    db_ok = True
+    tier1: dict[str, dict] = {}
+    try:
+        store.connect()
+        for digits, info in accounts.items():
+            tier1[digits] = store.lookup_bank_account(digits, bank=info["bank_name"])
+    except Exception:  # noqa: BLE001
+        db_ok = False
+    finally:
+        store.close()
+
+    for digits, info in accounts.items():
+        bank_name = info["bank_name"]
+        display_stk = f"{bank_name} · {digits}" if bank_name else digits
+        eids = info["evidence_ids"]
+        cite = [info["cite"]] if info["cite"] else []
+
+        rep = tier1.get(digits)
+        if rep and rep["reputation"] == "malicious":
+            findings.append(Finding(
+                id="INTEL_MALICIOUS_BANK_ACCOUNT",
+                analyzer="threat_intel",
+                category=Category.INTEL,
+                severity=Severity.HIGH,
+                title=f"Số tài khoản '{display_stk}' nằm trong danh sách lừa đảo",
+                description=f"Số tài khoản {display_stk} khớp danh sách cảnh báo lừa đảo nội bộ ({rep['detail']}).",
+                evidence={
+                    "account_number": digits,
+                    "bank_name": bank_name,
+                    "sources": rep["sources"],
+                    **({"facts": cite} if cite else {}),
+                },
+                confidence=0.85,
+                recommendation="Dừng chuyển tiền ngay; tài khoản nhận đã bị báo cáo liên quan tới lừa đảo.",
+                tags=["intel", "reputation", "bank_account"],
+            ))
+            checks.append(Check(
+                target=display_stk,
+                kind="bank_account",
+                check="bank_account_reputation",
+                status="hit",
+                detail=rep.get("detail") or f"listed in: {', '.join(rep['sources'])}",
+                evidence_ids=eids,
+            ))
+            continue
+
+        if config.assistant.allow_network and config.assistant.allow_web_search:
+            queries = [f"{digits} lừa đảo", f"{digits} checkscam OR bóc phốt"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                batches = list(pool.map(lambda q: web_search(q, config), queries))
+            seen_urls: set[str] = set()
+            hits: list[dict] = []
+            for batch in batches:
+                for r in batch:
+                    if _mentions_account(f"{r.get('title', '')} {r.get('snippet', '')}", digits):
+                        key = r.get("url") or r.get("title") or ""
+                        if key not in seen_urls:
+                            seen_urls.add(key)
+                            hits.append(r)
+            if hits:
+                findings.append(Finding(
+                    id="INTEL_BANK_ACCOUNT_WEB_REPORT",
+                    analyzer="threat_intel",
+                    category=Category.INTEL,
+                    severity=Severity.MEDIUM,
+                    title=f"Có trang web nhắc số tài khoản {display_stk} kèm cảnh báo lừa đảo",
+                    description=(
+                        f"Tìm thấy {len(hits)} kết quả web nhắc tới STK {digits} kèm từ khoá lừa đảo/cảnh báo. "
+                        "Đây là lời kể chưa xác minh từ cộng đồng."
+                    ),
+                    evidence={
+                        "account_number": digits,
+                        "bank_name": bank_name,
+                        "results": [{"title": r.get("title", ""), "url": defang(r.get("url", ""))} for r in hits[:3]],
+                        **({"facts": cite} if cite else {}),
+                    },
+                    confidence=0.45,
+                    recommendation="Đọc kỹ các bài tố cáo và chỉ giao dịch COD đồng kiểm hoặc gặp trực tiếp.",
+                    tags=["intel", "online", "bank_account", "web-search"],
+                ))
+                checks.append(Check(
+                    target=display_stk,
+                    kind="bank_account",
+                    check="bank_account_reputation",
+                    status="hit",
+                    detail=f"{len(hits)} trang web nhắc kèm cảnh báo lừa đảo",
+                    url=hits[0].get("url") or None,
+                    evidence_ids=eids,
+                ))
+            else:
+                checks.append(Check(
+                    target=display_stk,
+                    kind="bank_account",
+                    check="bank_account_reputation",
+                    status="no_match" if db_ok else "tool_error",
+                    detail=None if db_ok else "lỗi tra cứu dữ liệu nội bộ",
+                    evidence_ids=eids,
+                ))
+        else:
+            checks.append(Check(
+                target=display_stk,
+                kind="bank_account",
+                check="bank_account_reputation",
+                status="no_match" if db_ok else "tool_error",
+                detail="không có trong danh sách nội bộ (chưa tìm web)" if db_ok else "lỗi tra cứu dữ liệu nội bộ",
+                evidence_ids=eids,
+            ))
+
+    return findings, checks
+
+
+def _channel_checks(facts: Optional[TransactionFacts], findings: list[Finding]) -> list[Check]:
+    """Emit Check(kind='channel', check='channel_trust') when channel metadata was extracted."""
+    if facts is None or facts.channel_profile is None:
+        return []
+    ch = facts.channel_profile
+    low = next((f for f in findings if f.id == "CHANNEL_LOW_TRUST"), None)
+    target = (ch.name.value if ch.name else None) or ch.channel_kind
+    eids: list[str] = []
+    for f in [ch.name, ch.members_count, ch.posts_per_day, ch.created_or_active_since, *ch.badges]:
+        if f is not None and f.source and f.source not in eids:
+            eids.append(f.source)
+    detail = "; ".join(low.evidence.get("reasons", [])) if low else "chưa thấy dấu hiệu bất thường"
+    return [Check(
+        target=target,
+        kind="channel",
+        check="channel_trust",
+        status="hit" if low else "ok",
+        detail=detail,
+        evidence_ids=eids,
+    )]
+
+
+def _transfer_gate(
+    verdict: CaseVerdict,
+    findings: list[Finding],
+    facts: Optional[TransactionFacts],
+    vietqrs: list[dict],
+) -> Optional[TransferGate]:
+    """Build the pre-transfer decision gate when payment/deposit/STK/VietQR signals exist."""
+    txn_triggers = {
+        "TXN_DEPOSIT_BEFORE_INSPECTION",
+        "TXN_HIGH_DEPOSIT_RATIO",
+        "TXN_VIETQR_AMOUNT_MISMATCH",
+        "TXN_VIETQR_ACCOUNT_MISMATCH",
+        "TXN_OTP_REQUEST",
+        "INTEL_MALICIOUS_BANK_ACCOUNT",
+        "TXN_LODGING_PERSONAL_ACCOUNT",
+        "TXN_LODGING_URGENT_DEPOSIT",
+    }
+    has_signal = (
+        bool(vietqrs)
+        or bool(facts and (facts.bank_account_number or facts.deposit or facts.deposit_vnd))
+        or any(f.id in txn_triggers for f in findings)
+    )
+    if not has_signal:
+        return None
+
+    has_qr_amt_mismatch = any(f.id == "TXN_VIETQR_AMOUNT_MISMATCH" for f in findings)
+    has_malicious_bank = any(f.id == "INTEL_MALICIOUS_BANK_ACCOUNT" for f in findings)
+    if verdict == CaseVerdict.HIGH_RISK or has_qr_amt_mismatch or has_malicious_bank:
+        action = "stop"
+        title = "DỪNG CHUYỂN TIỀN"
+        detail = (
+            "Phát hiện dấu hiệu rủi ro cao, tài khoản nhận nằm trong danh sách lừa đảo, hoặc sai lệch số tiền trên mã VietQR. "
+            "Tuyệt đối không chuyển khoản, không đặt cọc và không gửi mã OTP."
+        )
+    elif verdict in (CaseVerdict.SUSPICIOUS, CaseVerdict.VERIFICATION_REQUIRED):
+        action = "caution"
+        title = "KHÔNG CHUYỂN TRƯỚC — CHỈ COD ĐỒNG KIỂM HOẶC GẶP TRỰC TIẾP"
+        detail = (
+            "Chưa đủ cơ sở an toàn để chuyển tiền trước. Hãy hẹn gặp trực tiếp kiểm tra hàng "
+            "hoặc yêu cầu giao hàng COD cho phép đồng kiểm trước khi thanh toán."
+        )
+    else:
+        action = "verify_and_cap"
+        title = "CHỈ CHUYỂN KHI ĐÃ XÁC MINH ĐỦ THÔNG TIN"
+        detail = (
+            "Đối chiếu kỹ tên chủ tài khoản, số tiền và kiểm tra tình trạng máy thực tế "
+            "trước khi xác nhận thanh toán."
+        )
+
+    bank_name = (
+        (facts.bank_name.value if facts and facts.bank_name else None)
+        or next((q.get("bank_name") for q in vietqrs if q.get("bank_name")), None)
+    )
+    account_number = (
+        (facts.bank_account_number.value if facts and facts.bank_account_number else None)
+        or next((q.get("account_number") for q in vietqrs if q.get("account_number")), None)
+    )
+    account_holder = (
+        (facts.account_holder.value if facts and facts.account_holder else None)
+        or next((q.get("receiver_name") for q in vietqrs if q.get("receiver_name")), None)
+    )
+    amount_vnd = (facts.deposit_vnd or facts.asking_price_vnd) if facts else None
+    qr_amount_vnd = next((q.get("amount_vnd") for q in vietqrs if q.get("amount_vnd") is not None), None)
+    purpose = next((q.get("purpose") for q in vietqrs if q.get("purpose")), None)
+
+    return TransferGate(
+        action=action,
+        title=title,
+        detail=detail,
+        bank_name=bank_name,
+        account_number=account_number,
+        account_holder=account_holder,
+        amount_vnd=amount_vnd,
+        qr_amount_vnd=qr_amount_vnd,
+        purpose=purpose,
+    )
+
+
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
@@ -480,14 +793,18 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     atts = store.get_attachments(session_id)
     engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
+    vietqrs = _case_vietqrs(store, session_id, atts)
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+    per_checks = _checks(per_evidence)
     tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
     if facts is not None:
-        tagged += [(f, None) for f in detect_transaction(facts)]
+        tagged += [(f, None) for f in detect_transaction(facts, vietqrs=vietqrs, checks=per_checks)]
+    bank_findings, bank_checks = _bank_account_reputation(facts, vietqrs, config)
+    tagged += [(f, None) for f in bank_findings]
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
-    checks = _checks(per_evidence)
+    checks = per_checks + _vietqr_checks(vietqrs, findings) + bank_checks + _channel_checks(facts, findings)
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
     stale = facts is not None and set(facts.based_on) != evidence_ids
@@ -508,6 +825,8 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     else:
         verdict = CaseVerdict.VERIFICATION_REQUIRED
 
+    transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
+
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
@@ -517,7 +836,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                                   facts=_facts_from(facts, a["artifact_id"])) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match")}],
-        checks=checks,
+        checks=checks, transfer_gate=transfer_gate,
     )
 
 
@@ -551,8 +870,12 @@ def assess_report(session_id: str) -> HTMLResponse:
     try:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
+        atts = store.get_attachments(session_id)
+        versions = store.get_facts(session_id)
+        facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+        vietqrs = _case_vietqrs(store, session_id, atts)
         assessment = assess_case(store, session_id, settings_store.effective())
-        html = render_report(assessment, store.get_attachments(session_id))
+        html = render_report(assessment, atts, facts=facts, vietqrs=vietqrs)
     finally:
         store.close()
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})

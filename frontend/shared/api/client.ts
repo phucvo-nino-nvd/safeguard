@@ -14,9 +14,20 @@ type Reason = {
 	advice: string | null;
 	where: Location[];
 };
-export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null; evidence_ids?: string[] };
+export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address' | 'vietqr' | 'bank_account' | 'channel'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews' | 'vietqr' | 'bank_account_reputation' | 'channel_trust'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null; evidence_ids?: string[] };
 export type ToolRun = { name: string; status: 'ok' | 'skipped' | 'degraded' | 'error'; detail?: string | null; found: string[] };
 type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null; tools?: ToolRun[]; facts?: string[] };
+export type TransferGate = {
+	action: 'stop' | 'caution' | 'verify_and_cap';
+	title: string;
+	detail: string;
+	bank_name?: string | null;
+	account_number?: string | null;
+	account_holder?: string | null;
+	amount_vnd?: number | null;
+	qr_amount_vnd?: number | null;
+	purpose?: string | null;
+};
 export type Assessment = {
 	verdict: Verdict;
 	score: number;
@@ -28,6 +39,7 @@ export type Assessment = {
 	missing: string[];
 	not_checked: string[];
 	checks?: Check[];
+	transfer_gate?: TransferGate | null;
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import Field
 
@@ -102,13 +102,27 @@ class EvidenceSummary(Model):
 
 class Check(Model):
     target: str
-    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link' | 'image' | 'address'")
-    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews'")
+    kind: str = Field(..., description="'phone' | 'email' | 'domain' | 'link' | 'image' | 'address' | 'vietqr' | 'bank_account' | 'channel'")
+    check: str = Field(..., description="'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews' | 'vietqr' | 'bank_account_reputation' | 'channel_trust'")
     status: str = Field(..., description="'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'ok' (geocode found / same_area agrees) | 'miss' (geocode: not on the map, place_reviews: no shop)")
     detail: Optional[str] = None
     reviews: list[str] = Field(default_factory=list, description="place_reviews: Google Maps reviews, 'N★ when: text'")
     url: Optional[str] = None
     evidence_ids: list[str] = Field(default_factory=list, description="Evidence the target was found in; empty = cross-evidence")
+
+
+class TransferGate(Model):
+    """Pre-transfer decision gate derived from verdict, findings, facts, and decoded VietQR."""
+
+    action: Literal["stop", "caution", "verify_and_cap"]
+    title: str
+    detail: str
+    bank_name: Optional[str] = None
+    account_number: Optional[str] = None
+    account_holder: Optional[str] = None
+    amount_vnd: Optional[int] = None
+    qr_amount_vnd: Optional[int] = None
+    purpose: Optional[str] = None
 
 
 class CaseAssessment(Model):
@@ -125,3 +139,4 @@ class CaseAssessment(Model):
     missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")
     checks: list[Check] = Field(default_factory=list, description="Each phone/domain seen and what each lookup found")
+    transfer_gate: Optional[TransferGate] = None

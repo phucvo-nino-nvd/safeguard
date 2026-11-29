@@ -47,13 +47,36 @@ export const checkText = (c: Check) => {
 				hit: `${c.detail}. Có đánh giá thấp hoặc bình luận than phiền`,
 				no_match: `${c.detail}. Không thấy bình luận than phiền (không chứng minh người bán là cửa hàng này)`,
 				miss: 'không thấy cửa hàng nào ở địa chỉ này trên Google Maps',
-				not_checked: 'chưa tra Google Maps (thiếu GOOGLE_PLACE_API_KEY hoặc tắt 🌐 Mạng)',
+				not_checked: 'chưa tra Google Maps (thiếu GOOGLE_PLACE_API_KEY / GOOGLE_VISION_API_KEY hoặc tắt 🌐 Mạng)',
 				tool_error: `lỗi khi tra Google Maps${c.detail ? ` (${c.detail})` : ''}`,
 			} as Record<string, string>)[c.status],
 			...(c.reviews ?? []),
 		].join('\n');
 	if (c.check === 'same_area')
 		return c.status === 'hit' ? `các địa chỉ nằm ở tỉnh/thành khác nhau: ${c.detail}` : `các địa chỉ cùng ở ${c.detail}`;
+	if (c.check === 'vietqr')
+		return ({
+			hit: `VietQR phát hiện sai lệch thông tin${c.detail ? `: ${c.detail}` : ''}`,
+			no_match: `VietQR đã giải mã${c.detail ? `: ${c.detail}` : ''}`,
+			ok: `VietQR đã giải mã${c.detail ? `: ${c.detail}` : ''}`,
+			not_checked: 'chưa giải mã VietQR',
+			tool_error: `lỗi giải mã VietQR${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
+	if (c.check === 'bank_account_reputation')
+		return ({
+			hit: `Cảnh báo STK: ${c.detail || 'có dấu hiệu rủi ro'}`,
+			no_match: `STK ${c.detail || 'chưa có cảnh báo lừa đảo'}`,
+			not_checked: 'chưa tra cứu STK',
+			tool_error: `lỗi khi tra cứu STK${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
+	if (c.check === 'channel_trust')
+		return ({
+			hit: `Kênh bán đáng lưu ý: ${c.detail || 'độ tin cậy thấp'}`,
+			ok: `Kênh bán: ${c.detail || 'đã đọc thông tin kênh bán'}`,
+			no_match: `Kênh bán: ${c.detail || 'đã kiểm tra'}`,
+			not_checked: 'chưa đánh giá kênh bán',
+			tool_error: `lỗi kiểm tra kênh bán${c.detail ? ` (${c.detail})` : ''}`,
+		} as Record<string, string>)[c.status] ?? '';
 	const st = c.status as Exclude<Check['status'], 'miss' | 'ok'>;
 	if (c.check in ONLINE) return `${ONLINE[c.check]} ${STATUS[st]}${c.detail ? ` (${c.detail})` : ''}`;
 	if (c.check === 'reverse_image')
@@ -81,8 +104,7 @@ export const checkText = (c: Check) => {
 		return {
 			hit: 'có trong danh sách lừa đảo',
 			no_match: 'không có trong danh sách lừa đảo đã biết',
-			not_checked:
-				c.kind === 'domain' ? 'chưa tra danh sách lừa đảo' : `chưa có danh sách ${c.kind === 'phone' ? 'SĐT' : 'email'} lừa đảo để tra`,
+			not_checked: c.kind === 'email' ? 'chưa có danh sách email lừa đảo để tra' : 'chưa tra danh sách lừa đảo',
 			tool_error: 'lỗi khi tra danh sách lừa đảo',
 		}[st];
 	return {
@@ -112,7 +134,12 @@ const CHECK_NAME: Record<Check['check'], string> = {
 	geocode: 'Bản đồ',
 	same_area: 'Cùng khu vực',
 	place_reviews: 'Google Maps',
+	vietqr: 'Giải mã VietQR',
+	bank_account_reputation: 'Tra cứu STK',
+	channel_trust: 'Độ tin cậy kênh bán',
 };
+
+export const formatVnd = (n?: number | null) => (n != null && Number.isFinite(n) ? `${Math.round(n).toLocaleString('vi-VN')} đ` : '');
 
 export const checkChip = (c: Check) => {
 	const state =
@@ -120,7 +147,13 @@ export const checkChip = (c: Check) => {
 			? 'chưa tra'
 			: c.status === 'tool_error'
 				? 'lỗi'
-				: c.check === 'geocode'
+				: c.check === 'vietqr'
+					? c.status === 'hit' ? c.detail || 'lệch thông tin' : c.detail || 'đã đọc'
+					: c.check === 'bank_account_reputation'
+						? c.status === 'hit' ? c.detail || 'có cảnh báo' : 'không có'
+						: c.check === 'channel_trust'
+							? c.status === 'hit' ? c.detail || 'độ tin cậy thấp' : c.detail || 'đã kiểm tra'
+					: c.check === 'geocode'
 					? c.status === 'miss' ? 'không thấy' : c.detail || 'có trên bản đồ'
 					: c.check === 'place_reviews'
 						? c.status === 'hit' ? 'có than phiền' : c.status === 'miss' ? 'không thấy' : c.detail?.split(': ').pop() || 'có cửa hàng'

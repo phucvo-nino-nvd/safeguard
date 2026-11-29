@@ -136,3 +136,10 @@
 {"value": "employee-portal-update.co", "kind": "domain", "verdict": "malicious", "source": "bootstrap-example"}
 {"value": "mailer-3xz.ru", "kind": "domain", "verdict": "malicious", "source": "bootstrap-example"}
 {"value": "hr-payroll-desk.com", "kind": "domain", "verdict": "malicious", "source": "bootstrap-example"}
+{"value": "0999888777", "kind": "phone", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "0900123456", "kind": "phone", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "19009988", "kind": "phone", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "999988887777", "kind": "bank_account", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "vcb:000011112222", "kind": "bank_account", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "mb:888800009999", "kind": "bank_account", "verdict": "malicious", "source": "bootstrap-vn-demo"}
+{"value": "tcb:190000008888", "kind": "bank_account", "verdict": "malicious", "source": "bootstrap-vn-demo"}
