@@ -1,5 +1,13 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { Icon } from '@/components/icon';
+import { useToast } from '@/components/toast';
 import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
-import { evidenceImageUrl, staticReportUrl, type Assessment, type Attachment, type Check, type ToolRun, type TransferGate } from '@/shared/api/client';
+import {
+	evidenceImageUrl, staticReportUrl,
+	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type VerificationKit,
+} from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
@@ -132,6 +140,98 @@ function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGa
 	);
 }
 
+function VerificationKitCard({ kit }: { kit: VerificationKit }) {
+	const toast = useToast();
+	const [copied, setCopied] = useState<number | null>(null);
+	const [checked, setChecked] = useState<Set<number>>(() => new Set());
+	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (timerRef.current) clearTimeout(timerRef.current);
+		};
+	}, []);
+
+	const copyMsg = async (idx: number, text: string) => {
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopied(idx);
+			if (timerRef.current) clearTimeout(timerRef.current);
+			timerRef.current = setTimeout(() => setCopied(null), 1800);
+			toast('Đã chép tin nhắn kiểm chứng.', true);
+		} catch {
+			toast('Không sao chép được.');
+		}
+	};
+
+	const toggleCheck = (idx: number) => {
+		setChecked((prev) => {
+			const next = new Set(prev);
+			if (next.has(idx)) next.delete(idx);
+			else next.add(idx);
+			return next;
+		});
+	};
+
+	const checkedCount = kit.checklist.filter((_, i) => checked.has(i)).length;
+
+	return (
+		<section className={s.kit} aria-label="Điệp viên hỏi ngược và checklist kiểm chứng">
+			<div className={s.kitHead}>
+				<b>Điệp viên hỏi ngược · Checklist kiểm chứng</b>
+				{kit.category_label && <span className={s.kitBadge}>{kit.category_label}</span>}
+			</div>
+
+			{kit.messages.length > 0 && (
+				<div className={s.kitMsgs}>
+					{kit.messages.map((m, i) => {
+						const isCopied = copied === i;
+						return (
+							<div key={i} className={s.kitMsg}>
+								<div className={s.kitMsgTop}>
+									<div>
+										<b>{m.label}</b>
+										{m.why && <small>{m.why}</small>}
+									</div>
+									<button
+										type="button"
+										className={cx(s.kitCopy, isCopied && s.kitDone)}
+										onClick={() => void copyMsg(i, m.text)}
+									>
+										<Icon name={isCopied ? 'check' : 'copy'} />
+										<span>{isCopied ? 'Đã chép' : 'Chép'}</span>
+									</button>
+								</div>
+								<blockquote>“{m.text}”</blockquote>
+							</div>
+						);
+					})}
+				</div>
+			)}
+
+			{kit.checklist.length > 0 && (
+				<div className={s.kitList}>
+					<header>
+						<span>Checklist trước khi tin / chuyển tiền</span>
+						<small>
+							{checkedCount}/{kit.checklist.length} đã kiểm
+						</small>
+					</header>
+					{kit.checklist.map((item, i) => {
+						const done = checked.has(i);
+						return (
+							<label key={i} className={cx(s.kitItem, done && s.kitDone)}>
+								<input type="checkbox" checked={done} onChange={() => toggleCheck(i)} />
+								<span>{item}</span>
+							</label>
+						);
+					})}
+				</div>
+			)}
+		</section>
+	);
+}
+
 export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
 	const v = VERDICT[a.verdict] ?? { label: a.verdict, sev: 'info' };
 	const marks = marksByEvidence(a.reasons);
@@ -165,7 +265,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 				<Screenshot src={evidenceImageUrl(caseId, att.id)} boxes={att.boxes} marks={own} />
 			) : att.image ? (
 				<img className={s.raw} src={evidenceImageUrl(caseId, att.id)} alt={att.filename ?? ''} />
-			) : att.kind !== 'url' && att.text && own.length ? (
+			) : att.kind !== 'url' && att.text && (own.length || att.kind === 'audio') ? (
 				<div className={s.chat}>
 					<Transcript text={att.text} marks={own} />
 				</div>
@@ -293,6 +393,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 					</div>
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
+				{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
 				{miss}
 				{rows.length > 0 && (
 					<div className={s.shots}>

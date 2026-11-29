@@ -11,7 +11,11 @@
 .box .evRow textarea { padding: 5px 4px; min-height: 32px; max-height: 140px; font-size: 15px; line-height: 22px; }
 .box .question { padding-top: 10px; }
 .pending { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 14px 12px; }
-.pending span { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 6px 6px 12px; border-radius: 14px; font-size: 13px; background: #ffffff0f; border: 1px solid var(--bd); overflow-wrap: anywhere; }
+.pending > span { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 6px 6px 12px; border-radius: 14px; font-size: 13px; background: #ffffff0f; border: 1px solid var(--bd); overflow-wrap: anywhere; }
+.pending > span.audioFile { padding-left: 8px; border-color: color-mix(in srgb, var(--info) 35%, var(--bd)); background: color-mix(in srgb, var(--info) 10%, #ffffff0a); }
+.audioBadge { display: grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 8px; color: var(--info); background: color-mix(in srgb, var(--info) 18%, transparent); }
+.audioBadge :global(.ic) { width: 14px; height: 14px; }
+.fileName { min-width: 0; overflow-wrap: anywhere; }
 .pending button { cursor: pointer; display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #000; border: 0; }
 .pending :global(.ic) { width: 12px; height: 12px; }
 .pending .thumb { position: relative; width: 64px; height: 64px; padding: 0; overflow: hidden; }
@@ -44,6 +48,12 @@
 .round { width: 32px; }
 .round[aria-pressed='true'] { color: var(--fg); background: radial-gradient(120% 120% at 30% 15%, #ffffff2b, #ffffff0a 60%); border-color: #ffffff2e; }
 .round[aria-pressed='false'] { color: #6f6f6f; }
+.recBtn { color: var(--fg-2); }
+.recBtn.recording { padding: 0 12px; width: auto; color: #fff; border-color: color-mix(in srgb, var(--crit) 65%, transparent);
+	background: radial-gradient(120% 120% at 30% 15%, color-mix(in srgb, var(--crit) 35%, transparent), color-mix(in srgb, var(--crit) 18%, transparent) 65%);
+	animation: recPulse 1.4s ease-in-out infinite; }
+.recBtn.recording :global(.ic) { color: var(--crit); }
+@keyframes recPulse { 50% { box-shadow: var(--gtop), 0 0 0 3px color-mix(in srgb, var(--crit) 24%, transparent); } }
 .libWrap { position: relative; }
 .libPop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 7; width: 300px; display: flex; flex-direction: column; padding: 6px; border-radius: 16px; text-align: left;
 	background: var(--pop); -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%); border: 1px solid var(--gbd); box-shadow: var(--gtop), 0 24px 48px -12px #000c; }

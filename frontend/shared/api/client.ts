@@ -28,6 +28,8 @@ export type TransferGate = {
 	qr_amount_vnd?: number | null;
 	purpose?: string | null;
 };
+export type VerificationMessage = { label: string; text: string; why: string };
+export type VerificationKit = { category_label: string; messages: VerificationMessage[]; checklist: string[] };
 export type Assessment = {
 	verdict: Verdict;
 	score: number;
@@ -40,6 +42,7 @@ export type Assessment = {
 	not_checked: string[];
 	checks?: Check[];
 	transfer_gate?: TransferGate | null;
+	verification_kit?: VerificationKit | null;
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };
@@ -50,6 +53,13 @@ export type CaseDetail = { session: CaseSummary; messages: Message[]; attachment
 
 export type AssistantStatus = { available: boolean; datalab_key?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
+export type OllamaModelsInfo = {
+	reachable: boolean;
+	base_url: string;
+	models: string[];
+	recommended_model: string | null;
+	recommended_vision_model: string | null;
+};
 
 export type ChatEvent =
 	| { type: 'case'; assessment: Assessment }
@@ -93,6 +103,7 @@ export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}
 export const extract = (caseId: string) => request<unknown>('/extract', json('POST', { session_id: caseId }));
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
+export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
 
 export function createCase(title: string) {
 	const form = new FormData();
@@ -103,6 +114,10 @@ export function createCase(title: string) {
 export type Added = { artifact_id: string; kind: string; verdict: string; score: number };
 export const addEvidence = (caseId: string, form: FormData) =>
 	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form });
+
+export type SeededCase = { id: string; title: string; preset: string; attachments: number };
+export const seedDemoCase = (preset: string) =>
+	request<SeededCase>(`/demo/seed/${id(preset)}`, { method: 'POST' });
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
 export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {

@@ -25,11 +25,14 @@ when no OCR engine is installed.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import re
+import statistics
 from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+from io import BytesIO
+from typing import Any, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
@@ -43,6 +46,7 @@ from core.logging import get_logger
 from core.textutils import fold_vi
 from detectors.live_intel import reverse_image
 from detectors.vision_inspect import inspect_product_image
+from intake.audio import AUDIO_EXTENSIONS, ingest_audio
 from intake.parser import parse_bytes
 from intake.ocr_layout import chat_turns, reading_order, sender_hint
 from intake.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
@@ -51,6 +55,7 @@ from store.main import MEDIA_DIR, open_session_store, remember
 
 log = get_logger("ocr_ingest")
 router = APIRouter(tags=["intake"])
+_RAPID_OCR = None
 
 # Loose enough to catch OCR-mangled hosts (digit-corrupted TLDs like 'c0m'), but the TLD must
 # START with a letter so prices ('1.99') and versions ('18.00') are not mistaken for domains.
@@ -234,7 +239,8 @@ def ingest_image(data: bytes, source_type: SourceType, config: Config) -> EmailA
             ocr = OcrResult(text="", engine="qr_only", theme=theme)
         else:
             raise RuntimeError(
-                "OCR needs Datalab: turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY. "
+                "OCR needs Datalab (turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY) "
+                "or Local OCR (pip install -r backend/requirements-local.txt / Ollama Vision). "
                 "Pasted text works without OCR."
             )
 
@@ -304,7 +310,7 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
 
 
 def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:
-    if artifact.source_format in ("image", "text") and artifact.body_text:
+    if artifact.source_format in ("image", "text", "audio") and artifact.body_text:
         ent = extract_entities(artifact.body_text)
         artifact.urls = [u for u in artifact.urls if u.source != "ocr"] + [_url_item(u, "ocr") for u in ent["urls"]]
         artifact.phones = ent["phones"]
@@ -368,11 +374,157 @@ def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
         return None, None
 
 
+def _rapidocr_tokens(
+    raw: bytes, size: tuple[Optional[int], Optional[int]]
+) -> Optional[tuple[list[OcrToken], Optional[float]]]:
+    global _RAPID_OCR
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+        from rapidocr_onnxruntime import RapidOCR  # type: ignore
+
+        if _RAPID_OCR is None:
+            _RAPID_OCR = RapidOCR()
+        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        result, _ = _RAPID_OCR(img)
+        if not result:
+            return None
+        ih, iw = img.shape[:2]
+        sx = size[0] / iw if size[0] and iw else 1.0
+        sy = size[1] / ih if size[1] and ih else 1.0
+        tokens: list[OcrToken] = []
+        confs: list[float] = []
+        for item in result:
+            if len(item) < 2:
+                continue
+            box, raw_text = item[0], item[1]
+            conf_raw = item[2] if len(item) > 2 else None
+            text = str(raw_text or "").strip()
+            if not text or not box:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+            conf = float(conf_raw) if conf_raw is not None else None
+            if conf is not None:
+                confs.append(conf)
+            tokens.append(OcrToken(
+                text=text,
+                bbox=(int(x0 * sx), int(y0 * sy), int((x1 - x0) * sx), int((y1 - y0) * sy)),
+                conf=conf,
+            ))
+        if not tokens:
+            return None
+        med = statistics.median(confs) if confs else None
+        return tokens, med
+    except Exception as exc:  # noqa: BLE001
+        log.debug("rapidocr skipped: %s", exc)
+        return None
+
+
+def _tesseract_tokens(
+    image, raw: bytes, size: tuple[Optional[int], Optional[int]]
+) -> Optional[tuple[list[OcrToken], Optional[float]]]:
+    try:
+        import pytesseract  # type: ignore
+        from PIL import Image  # type: ignore
+
+        pil_img = Image.open(BytesIO(raw))
+        try:
+            data = pytesseract.image_to_data(pil_img, lang="vie+eng", output_type=pytesseract.Output.DICT)
+        except pytesseract.TesseractError:
+            data = pytesseract.image_to_data(pil_img, lang="eng", output_type=pytesseract.Output.DICT)
+        pw, ph = pil_img.size
+        sx = size[0] / pw if size[0] and pw and size[0] != pw else 1.0
+        sy = size[1] / ph if size[1] and ph and size[1] != ph else 1.0
+        texts = data.get("text") or []
+        confs_raw = data.get("conf") or []
+        lefts = data.get("left") or []
+        tops = data.get("top") or []
+        widths = data.get("width") or []
+        heights = data.get("height") or []
+        tokens: list[OcrToken] = []
+        confs: list[float] = []
+        for i, raw_text in enumerate(texts):
+            text = str(raw_text or "").strip()
+            if not text:
+                continue
+            try:
+                conf_num = float(confs_raw[i])
+            except (IndexError, TypeError, ValueError):
+                continue
+            if int(conf_num) < 0:
+                continue
+            conf = max(0.0, min(1.0, conf_num / 100.0))
+            confs.append(conf)
+            tokens.append(OcrToken(
+                text=text,
+                bbox=(int(lefts[i] * sx), int(tops[i] * sy), int(widths[i] * sx), int(heights[i] * sy)),
+                conf=conf,
+            ))
+        if not tokens:
+            return None
+        med = statistics.median(confs) if confs else None
+        return tokens, med
+    except Exception as exc:  # noqa: BLE001
+        log.debug("tesseract skipped: %s", exc)
+        return None
+
+
+def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
+    if not (
+        config.assistant.backend == "ollama"
+        and config.assistant.vision_model
+        and config.assistant.base_url
+    ):
+        return None
+    try:
+        import requests
+
+        url = f"{config.assistant.base_url.rstrip('/')}/api/chat"
+        payload: dict[str, Any] = {
+            "model": config.assistant.vision_model,
+            "stream": False,
+            "messages": [{
+                "role": "user",
+                "content": (
+                    "Đọc và trích xuất nguyên văn toàn bộ chữ trong ảnh chụp này, "
+                    "giữ nguyên số điện thoại, số tài khoản, giá tiền và đường link. "
+                    "Chỉ trả về văn bản đọc được."
+                ),
+                "images": [base64.b64encode(raw).decode("ascii")],
+            }],
+        }
+        if config.assistant.vision_model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
+            payload["think"] = False
+        resp = requests.post(
+            url,
+            json=payload,
+            timeout=(3.0, 45.0),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        txt = ((data.get("message") or {}).get("content") or "").strip()
+        return txt or None
+    except Exception as exc:  # noqa: BLE001
+        log.debug("ollama vision ocr skipped: %s", exc)
+        return None
+
+
 def _run_ocr(image, config: Config, theme: str, raw: bytes) -> OcrResult:
-    if not config.cloud_ocr_allowed():
-        return OcrResult(theme=theme)
-    tokens = _datalab_tokens(raw, _image_size(image, raw))
-    return OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
+    size = _image_size(image, raw)
+    if config.cloud_ocr_allowed():
+        tokens = _datalab_tokens(raw, size)
+        return OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
+    if (res := _rapidocr_tokens(raw, size)):
+        return OcrResult(tokens=res[0], text=reading_order(res[0]), mean_confidence=res[1], engine="rapidocr", theme=theme)
+    if (res := _tesseract_tokens(image, raw, size)):
+        return OcrResult(tokens=res[0], text=reading_order(res[0]), mean_confidence=res[1], engine="tesseract", theme=theme)
+    if (txt := _ollama_vision_ocr(raw, config)):
+        return OcrResult(tokens=[], text=txt, mean_confidence=None, engine="ollama_vision", theme=theme)
+    return OcrResult(theme=theme)
 
 
 def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
@@ -589,6 +741,14 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
                 ref.write_bytes(raw)
                 bytes_ref = str(ref)
+            elif ctype.startswith("audio/") or lname.endswith(AUDIO_EXTENSIONS):
+                try:
+                    artifact = ingest_audio(raw, name, cfg, content_type=ctype)
+                except ValueError as exc:
+                    raise HTTPException(status_code=413 if "15MB" in str(exc) else 400, detail=str(exc)) from exc
+                except RuntimeError as exc:
+                    raise HTTPException(status_code=501, detail=str(exc)) from exc
+                kind = "audio"
             elif lname.endswith((".eml", ".msg")):
                 artifact, kind = parse_bytes(raw, source_path=name), "eml"
             else:
@@ -596,7 +756,9 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
         result = analyze_artifact(artifact, cfg)
         remember(artifact, result)
         store.add_attachment(
-            session_id, artifact.artifact_id, name, kind, sha256=artifact.image_sha256, bytes_ref=bytes_ref,
+            session_id, artifact.artifact_id, name, kind,
+            sha256=artifact.image_sha256 or (hashlib.sha256(raw).hexdigest() if kind == "audio" else None),
+            bytes_ref=bytes_ref,
             text=evidence_text(artifact),
             artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
             result_json=result.model_dump_json())

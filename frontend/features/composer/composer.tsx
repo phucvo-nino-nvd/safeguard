@@ -18,6 +18,10 @@ const TEMPLATES = [
 
 export const productPhotos = new WeakSet<File>();
 
+const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|webm)$/i;
+const isAudioFile = (f: File) => f.type.startsWith('audio/') || AUDIO_EXT.test(f.name);
+const formatSecs = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+
 type Props = {
 	onSend: (question: string, evidence: string, files: File[]) => void;
 	busy?: boolean;
@@ -51,9 +55,15 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 	const [prod, setProd] = useState<Set<File>>(new Set());
 	const [lib, setLib] = useState(false);
 	const [saving, setSaving] = useState(false);
+	const [recording, setRecording] = useState(false);
+	const [recSeconds, setRecSeconds] = useState(0);
 	const area = useRef<HTMLTextAreaElement>(null);
 	const evArea = useRef<HTMLTextAreaElement>(null);
 	const picker = useRef<HTMLInputElement>(null);
+	const mediaRecRef = useRef<MediaRecorder | null>(null);
+	const streamRef = useRef<MediaStream | null>(null);
+	const chunksRef = useRef<Blob[]>([]);
+	const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const net = !!status?.permissions?.allow_network;
 	const empty = !text.trim() && !evid.trim() && !files.length;
 
@@ -67,6 +77,16 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		document.addEventListener('click', close);
 		return () => document.removeEventListener('click', close);
 	}, [lib]);
+	useEffect(() => {
+		return () => {
+			if (timerRef.current) clearInterval(timerRef.current);
+			if (mediaRecRef.current) {
+				mediaRecRef.current.onstop = null;
+				if (mediaRecRef.current.state !== 'inactive') mediaRecRef.current.stop();
+			}
+			streamRef.current?.getTracks().forEach((t) => t.stop());
+		};
+	}, []);
 
 	const submit = (e?: FormEvent) => {
 		e?.preventDefault();
@@ -96,6 +116,61 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		}
 	};
 
+	const toggleRecord = async () => {
+		if (recording) {
+			if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
+				mediaRecRef.current.stop();
+			}
+			return;
+		}
+		if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+			toast('Không bật được micro (hoặc bị từ chối quyền). Hãy bấm nút + để tải file ghi âm .mp3/.wav/.m4a.');
+			return;
+		}
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+			streamRef.current = stream;
+			chunksRef.current = [];
+			const mime = MediaRecorder.isTypeSupported?.('audio/webm')
+				? 'audio/webm'
+				: MediaRecorder.isTypeSupported?.('audio/ogg')
+					? 'audio/ogg'
+					: 'audio/mp4';
+			const ext = mime === 'audio/webm' ? 'webm' : mime === 'audio/ogg' ? 'ogg' : 'm4a';
+			const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported?.(mime) ? { mimeType: mime } : undefined);
+			mediaRecRef.current = rec;
+			rec.ondataavailable = (e) => {
+				if (e.data.size > 0) chunksRef.current.push(e.data);
+			};
+			rec.onstop = () => {
+				if (timerRef.current) {
+					clearInterval(timerRef.current);
+					timerRef.current = null;
+				}
+				streamRef.current?.getTracks().forEach((t) => t.stop());
+				streamRef.current = null;
+				mediaRecRef.current = null;
+				setRecording(false);
+				setRecSeconds(0);
+				const blob = new Blob(chunksRef.current, { type: mime });
+				chunksRef.current = [];
+				if (!blob.size) return;
+				const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+				const file = new File([blob], `ghi-am-cuoc-goi-${stamp}.${ext}`, { type: mime });
+				setFiles((prev) => [...prev, file]);
+				toast('Đã đính kèm file ghi âm cuộc gọi.', true);
+			};
+			rec.start();
+			setRecording(true);
+			setRecSeconds(0);
+			timerRef.current = setInterval(() => setRecSeconds((n) => n + 1), 1000);
+		} catch {
+			streamRef.current?.getTracks().forEach((t) => t.stop());
+			streamRef.current = null;
+			toast('Không bật được micro (hoặc bị từ chối quyền). Hãy bấm nút + để tải file ghi âm .mp3/.wav/.m4a.');
+		}
+	};
+
 	return (
 		<div
 			className={s.composer}
@@ -108,7 +183,13 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			<form className={s.box} onSubmit={submit}>
 				<div className={s.part}>
 					<div className={s.evRow}>
-						<button className={s.cb} type="button" aria-label="Thêm ảnh chụp hoặc tệp" title="Thêm ảnh chụp, tệp .eml hoặc .txt" onClick={() => picker.current?.click()}>
+						<button
+							className={s.cb}
+							type="button"
+							aria-label="Thêm ảnh chụp, ghi âm cuộc gọi hoặc tệp"
+							title="Thêm ảnh chụp, ghi âm cuộc gọi (.mp3/.wav/.m4a), tệp .eml hoặc .txt"
+							onClick={() => picker.current?.click()}
+						>
 							<Icon name="plus" />
 						</button>
 						<input
@@ -116,7 +197,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							type="file"
 							hidden
 							multiple
-							accept="image/*,.eml,.msg,.txt"
+							accept="image/*,audio/*,.mp3,.wav,.m4a,.ogg,.webm,.eml,.msg,.txt"
 							onChange={(e) => {
 								add(e.target.files);
 								e.target.value = '';
@@ -126,7 +207,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							ref={evArea}
 							rows={1}
 							value={evid}
-							placeholder="Bằng chứng: dán link tin đăng, đoạn chat người bán, hoặc bấm + để thêm ảnh"
+							placeholder="Bằng chứng: dán link, đoạn chat, ảnh hoặc bấm + để thêm ảnh/ghi âm"
 							aria-label="Bằng chứng"
 							onChange={(e) => setEvid(e.target.value)}
 							onPaste={(e) => add(e.clipboardData.files)}
@@ -140,25 +221,40 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					</div>
 					{files.length > 0 && (
 						<div className={s.pending}>
-							{files.map((f, i) => (
-								<span key={`${f.name}-${i}`} className={f.type.startsWith('image/') ? s.thumb : undefined} title={f.name}>
-									{f.type.startsWith('image/') ? <Thumb file={f} /> : f.name}
-									{f.type.startsWith('image/') && (
-										<button
-											type="button"
-											className={cx(s.prod, prod.has(f) && s.on)}
-											aria-pressed={prod.has(f)}
-											title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
-											onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
-										>
-											Sản phẩm
+							{files.map((f, i) => {
+								const isImg = f.type.startsWith('image/');
+								const isAud = !isImg && isAudioFile(f);
+								return (
+									<span key={`${f.name}-${i}`} className={isImg ? s.thumb : isAud ? s.audioFile : undefined} title={f.name}>
+										{isImg ? (
+											<Thumb file={f} />
+										) : isAud ? (
+											<>
+												<span className={s.audioBadge} aria-hidden="true">
+													<Icon name="microphone" />
+												</span>
+												<span className={s.fileName}>{f.name}</span>
+											</>
+										) : (
+											f.name
+										)}
+										{isImg && (
+											<button
+												type="button"
+												className={cx(s.prod, prod.has(f) && s.on)}
+												aria-pressed={prod.has(f)}
+												title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
+												onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
+											>
+												Sản phẩm
+											</button>
+										)}
+										<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+											<Icon name="x" />
 										</button>
-									)}
-									<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-										<Icon name="x" />
-									</button>
-								</span>
-							))}
+									</span>
+								);
+							})}
 						</div>
 					)}
 				</div>
@@ -210,6 +306,18 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					onClick={() => setNet(!net)}
 				>
 					<Icon name="globe" />
+				</button>
+				<button
+					className={cx(s.tool, s.wide, s.recBtn, recording && s.recording)}
+					type="button"
+					aria-pressed={recording}
+					aria-label={recording ? 'Dừng ghi âm cuộc gọi' : 'Ghi âm cuộc gọi'}
+					title={recording ? 'Bấm để dừng ghi âm và đính kèm cuộc gọi' : 'Ghi âm trực tiếp cuộc gọi hoặc bật loa ngoài để phân tích'}
+					disabled={busy}
+					onClick={() => void toggleRecord()}
+				>
+					<Icon name={recording ? 'stop-fill' : 'microphone'} />
+					<span className={recording ? undefined : s.tl}>{recording ? `Đang ghi ${formatSecs(recSeconds)}` : 'Ghi âm'}</span>
 				</button>
 				<span className={s.gap} />
 				<div className={s.libWrap} data-lib>
