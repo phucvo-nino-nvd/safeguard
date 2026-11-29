@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '@/components/icon';
 import { useToast } from '@/components/toast';
@@ -11,7 +12,7 @@ import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, deleteEvidence, extract, getCase, staticReportUrl, streamChat,
-	type Assessment, type Attachment, type ChatEvent,
+	type Assessment, type Attachment, type CaseSummary, type ChatEvent,
 } from '@/shared/api/client';
 import { takeHandoff } from './handoff';
 import { Markdown } from './markdown';
@@ -31,12 +32,13 @@ const MAX_UPLOAD_CONCURRENCY = 3;
 
 type Evidence = { name: string; kind: InputKind; id?: string };
 type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
-type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; seconds: number | null; shown: boolean; restored: boolean };
+type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; seconds: number | null; shown: boolean; restored: boolean; stopped?: boolean };
 type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; turn?: number; status?: string; tools: string[]; error?: string; stopped?: boolean; done: boolean };
 type Item = MeItem | CheckItem | BotItem;
 type Upload = { label: Evidence; form: FormData };
 
-const pause = (ms: number) => new Promise((r) => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms));
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+const snapshotRun = (run: Run): Run => ({ ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } });
 const nameOf = (att: Attachment) => (att.kind === 'text' && att.filename === 'pasted text' ? 'Đoạn chữ dán vào' : att.filename || att.artifact_id);
 const blocksOf = (att?: Attachment) => att?.boxes?.length ?? (att?.text ? att.text.split('\n').filter((l) => l.trim()).length : 0);
 const fileKind = (f: File): InputKind =>
@@ -84,18 +86,19 @@ function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | F
 }
 
 export function Thread({ caseId }: { caseId: string }) {
-	const { status, reloadCases } = useShell();
+	const { status, reloadCases, upsertCase } = useShell();
 	const toast = useToast();
 	const [items, setItems] = useState<Item[] | null>(null);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [failed, setFailed] = useState('');
+	const [loadKey, setLoadKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [speaking, setSpeaking] = useState<number | null>(null);
 	const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
 	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
-	const waiters = useRef(new Map<number, () => void>());
+	const sessionRef = useRef<CaseSummary | null>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
@@ -115,17 +118,24 @@ export function Thread({ caseId }: { caseId: string }) {
 		});
 	const reveal = (id: number) => {
 		setItems((list) => list?.map((it) => (it.kind === 'check' ? { ...it, shown: it.id === id } : it)) ?? list);
-		waiters.current.get(id)?.();
-		waiters.current.delete(id);
+	};
+	const bumpCaseUpdated = () => {
+		if (sessionRef.current) upsertCase({ ...sessionRef.current, updated: new Date().toISOString() });
+		else reloadCases();
 	};
 
 	useEffect(() => {
 		let live = true;
+		const ctl = new AbortController();
 		setItems(null);
 		setFailed('');
 		(async () => {
-			const detail = await getCase(caseId);
-			if (!live) return;
+			const [detail, assessed] = await Promise.all([
+				getCase(caseId, ctl.signal),
+				assess(caseId, ctl.signal).catch(() => null),
+			]);
+			if (!live || ctl.signal.aborted) return;
+			sessionRef.current = detail.session;
 			const handoff = takeHandoff(caseId);
 			if (handoff?.seeded) {
 				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
@@ -137,8 +147,7 @@ export function Thread({ caseId }: { caseId: string }) {
 				void runSeeded(detail.attachments, ask || undefined);
 				return;
 			}
-			const a = detail.attachments.length ? await assess(caseId) : null;
-			if (!live) return;
+			const a = detail.attachments.length > 0 ? assessed : null;
 			const list: Item[] = [];
 			const messages = [...detail.messages];
 			let turn = 0;
@@ -159,11 +168,14 @@ export function Thread({ caseId }: { caseId: string }) {
 			setAttachments(detail.attachments);
 			setItems(list);
 			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
-		})().catch((e) => live && setFailed(errorText(e)));
+		})().catch((e) => {
+			if (live && !ctl.signal.aborted && !isAbort(e)) setFailed(errorText(e));
+		});
 		return () => {
 			live = false;
+			ctl.abort();
 		};
-	}, [caseId]);
+	}, [caseId, loadKey]);
 
 	useEffect(() => {
 		const el = stage.current;
@@ -178,37 +190,45 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (follow.current) end.current?.scrollIntoView({ block: 'end' });
 	}, [items]);
 
-	async function runExtractAndScore(cid: number, run: Run, t0: number, commit: () => void, settled: Promise<void>) {
+	async function runExtractAndScore(cid: number, run: Run, t0: number, commit: () => void, signal: AbortSignal): Promise<boolean> {
 		if (statusRef.current?.available) {
 			run.extract = { phase: 'run' };
 			commit();
 			try {
-				await extract(caseId);
+				await extract(caseId, signal);
 				run.extract = { phase: 'done', st: 'ok', note: EXTRACTED };
 			} catch (e) {
+				if (isAbort(e) || signal.aborted) {
+					run.extract = { phase: 'done', st: 'off', note: 'đã dừng' };
+					run.scoring = 'done';
+					patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
+					return false;
+				}
 				run.extract = { phase: 'done', st: 'err', note: errorText(e) };
 			}
 		} else run.extract = { phase: 'done', st: 'off', note: 'trợ lý đang tắt' };
 		commit();
-		await pause(300);
 
 		run.scoring = 'run';
 		commit();
 		try {
-			run.a = await assess(caseId);
+			run.a = await assess(caseId, signal);
 		} catch (e) {
+			if (isAbort(e) || signal.aborted) {
+				run.scoring = 'done';
+				patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
+				return false;
+			}
 			run.failed = errorText(e);
 		}
-		await pause(400);
 		run.scoring = 'done';
-		commit();
 		const seconds = (performance.now() - t0) / 1000;
 		saveSecs(caseId, seconds);
-		patchCheck(cid, { running: false, seconds });
-		await settled;
+		patchCheck(cid, { run: snapshotRun(run), running: false, seconds, shown: true });
+		return true;
 	}
 
-	async function check(uploads: Upload[]) {
+	async function check(uploads: Upload[], signal: AbortSignal): Promise<boolean> {
 		const t0 = performance.now();
 		const stamp = Date.now();
 		const run: Run = {
@@ -217,22 +237,25 @@ export function Thread({ caseId }: { caseId: string }) {
 			scoring: 'wait',
 		};
 		const cid = newId();
-		const commit = () => patchCheck(cid, { run: { ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } } });
+		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 		add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, restored: false });
-		const settled = new Promise<void>((resolve) => waiters.current.set(cid, resolve));
 
 		let nextIdx = 0;
 		await Promise.all(
 			Array.from({ length: Math.min(MAX_UPLOAD_CONCURRENCY, uploads.length) }, async () => {
-				while (nextIdx < uploads.length) {
+				while (nextIdx < uploads.length && !signal.aborted) {
 					const i = nextIdx++;
 					const u = uploads[i];
 					const inp = run.inputs[i];
 					inp.phase = 'run';
 					commit();
 					try {
-						inp.artifactId = (await addEvidence(caseId, u.form)).artifact_id;
+						inp.artifactId = (await addEvidence(caseId, u.form, signal)).artifact_id;
 					} catch (e) {
+						if (isAbort(e) || signal.aborted) {
+							inp.error = 'Đã dừng';
+							break;
+						}
 						inp.error = errorText(e);
 						toast(`Không thêm được ${u.label.name}: ${inp.error}`);
 					} finally {
@@ -242,19 +265,32 @@ export function Thread({ caseId }: { caseId: string }) {
 				}
 			}),
 		);
-		const detail = await getCase(caseId).catch(() => null);
+		if (signal.aborted) {
+			for (const inp of run.inputs) inp.phase = 'done';
+			run.scoring = 'done';
+			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
+			return false;
+		}
+		const detail = await getCase(caseId, signal).catch(() => null);
+		if (signal.aborted) {
+			run.scoring = 'done';
+			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
+			return false;
+		}
 		if (detail) {
+			sessionRef.current = detail.session;
 			setAttachments(detail.attachments);
 			for (const inp of run.inputs) inp.blocks = blocksOf(detail.attachments.find((x) => x.artifact_id === inp.artifactId));
 		}
 		for (const inp of run.inputs) inp.phase = 'done';
 		commit();
-		await pause(300);
 
-		await runExtractAndScore(cid, run, t0, commit, settled);
+		return runExtractAndScore(cid, run, t0, commit, signal);
 	}
 
 	async function runSeeded(atts: Attachment[], message?: string) {
+		const ctl = new AbortController();
+		abort.current = ctl;
 		setBusy(true);
 		try {
 			const t0 = performance.now();
@@ -271,25 +307,28 @@ export function Thread({ caseId }: { caseId: string }) {
 				scoring: 'wait',
 			};
 			const cid = newId();
-			const commit = () => patchCheck(cid, { run: { ...run, inputs: run.inputs.map((x) => ({ ...x })), extract: { ...run.extract } } });
+			const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 			add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, restored: false });
-			const settled = new Promise<void>((resolve) => waiters.current.set(cid, resolve));
 
-			await runExtractAndScore(cid, run, t0, commit, settled);
-			if (message && statusRef.current?.available) await chat(message);
+			const ok = await runExtractAndScore(cid, run, t0, commit, ctl.signal);
+			if (ok && !ctl.signal.aborted && message && statusRef.current?.available) {
+				await chat(message, undefined, ctl.signal);
+			}
 		} finally {
+			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
-			reloadCases();
+			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
 	}
 
-	async function chat(message: string, edit?: number) {
+	async function chat(message: string, edit?: number, externalSignal?: AbortSignal) {
 		const bid = newId();
 		const turn = edit ?? turns.current;
 		turns.current = turn + 1;
 		add({ kind: 'bot', id: bid, text: '', ask: message, turn, status: STAGE.thinking, tools: [], done: false });
-		const ctl = new AbortController();
-		abort.current = ctl;
+		const ownCtl = externalSignal ? null : new AbortController();
+		const signal = externalSignal ?? ownCtl!.signal;
+		if (ownCtl) abort.current = ownCtl;
 		let heard = false;
 		const handle = (ev: ChatEvent) => {
 			heard = true;
@@ -305,12 +344,13 @@ export function Thread({ caseId }: { caseId: string }) {
 			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
 		};
 		try {
-			await streamChat(caseId, message, handle, ctl.signal, edit);
+			await streamChat(caseId, message, handle, signal, edit);
 		} catch (e) {
-			if (!heard && !ctl.signal.aborted) turns.current = turn;
-			patchBot(bid, () => (ctl.signal.aborted ? { stopped: true } : { error: errorText(e) }));
+			const aborted = signal.aborted || isAbort(e);
+			if (!heard && !aborted) turns.current = turn;
+			patchBot(bid, () => (aborted ? { stopped: true } : { error: errorText(e) }));
 		} finally {
-			abort.current = null;
+			if (ownCtl && abort.current === ownCtl) abort.current = null;
 			patchBot(bid, () => ({ done: true, status: undefined }));
 		}
 	}
@@ -330,13 +370,17 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (!message && uploads.length && statusRef.current?.available) message = 'Đánh giá giúp tôi giao dịch này dựa trên các bằng chứng vừa gửi.';
 		follow.current = true;
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
+		const ctl = new AbortController();
+		abort.current = ctl;
 		setBusy(true);
 		try {
-			if (uploads.length) await check(uploads);
-			if (message) await chat(message);
+			let ok = true;
+			if (uploads.length) ok = await check(uploads, ctl.signal);
+			if (ok && !ctl.signal.aborted && message) await chat(message, undefined, ctl.signal);
 		} finally {
+			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
-			reloadCases();
+			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
 	}
 
@@ -353,27 +397,70 @@ export function Thread({ caseId }: { caseId: string }) {
 				return x.evidence.length ? [{ ...x, text: undefined, turn: undefined }] : [];
 			}),
 		);
+		const ctl = new AbortController();
+		abort.current = ctl;
 		setBusy(true);
 		try {
-			await chat(text, turn);
+			await chat(text, turn, ctl.signal);
 		} finally {
+			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
-			reloadCases();
+			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
 	}
 
 	async function rescore(id: number, run: Run) {
+		if (busy) return;
+		const ctl = new AbortController();
+		abort.current = ctl;
+		setBusy(true);
+		const nextRun = snapshotRun(run);
+		nextRun.failed = undefined;
+		const needsExtract = statusRef.current?.available && (run.extract.st === 'err' || run.a?.missing?.includes('facts_not_extracted'));
 		try {
-			patchCheck(id, { run: { ...run, a: await assess(caseId), failed: undefined }, shown: true });
+			if (needsExtract) {
+				nextRun.extract = { phase: 'run' };
+				nextRun.scoring = 'run';
+				patchCheck(id, { run: snapshotRun(nextRun), running: true, stopped: false });
+				try {
+					await extract(caseId, ctl.signal);
+					nextRun.extract = { phase: 'done', st: 'ok', note: EXTRACTED };
+				} catch (e) {
+					if (isAbort(e) || ctl.signal.aborted) throw e;
+					nextRun.extract = { phase: 'done', st: 'err', note: errorText(e) };
+				}
+			} else {
+				nextRun.scoring = 'run';
+				patchCheck(id, { run: snapshotRun(nextRun), running: true, stopped: false });
+			}
+			const a = await assess(caseId, ctl.signal);
+			nextRun.scoring = 'done';
+			nextRun.a = a;
+			patchCheck(id, { run: snapshotRun(nextRun), running: false, shown: true, stopped: false });
 		} catch (e) {
-			toast(errorText(e));
+			if (isAbort(e) || ctl.signal.aborted) {
+				if (nextRun.extract.phase === 'run') nextRun.extract = { phase: 'done', st: 'off', note: 'đã dừng' };
+				nextRun.scoring = 'done';
+				patchCheck(id, { run: snapshotRun(nextRun), running: false, stopped: true });
+			} else {
+				nextRun.scoring = 'done';
+				nextRun.failed = errorText(e);
+				patchCheck(id, { run: snapshotRun(nextRun), running: false });
+				toast(errorText(e));
+			}
+		} finally {
+			if (abort.current === ctl) abort.current = null;
+			setBusy(false);
 		}
 	}
 
 	async function removeEvidence(attId: string, name: string) {
+		if (busy) return;
+		setBusy(true);
 		try {
 			await deleteEvidence(caseId, attId);
 			const detail = await getCase(caseId);
+			sessionRef.current = detail.session;
 			const a = detail.attachments.length ? await assess(caseId) : null;
 			setAttachments(detail.attachments);
 			setItems((list) => {
@@ -386,10 +473,18 @@ export function Thread({ caseId }: { caseId: string }) {
 			toast(`Đã xoá ${name}.`, true);
 		} catch (e) {
 			toast(errorText(e));
+		} finally {
+			setBusy(false);
 		}
 	}
 
-	useEffect(() => () => void (typeof speechSynthesis !== 'undefined' && speechSynthesis.cancel()), []);
+	useEffect(
+		() => () => {
+			abort.current?.abort();
+			if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+		},
+		[],
+	);
 
 	function speak(id: number, text: string) {
 		speechSynthesis.cancel();
@@ -419,6 +514,14 @@ export function Thread({ caseId }: { caseId: string }) {
 						<div className={s.errbox}>
 							<b>Không mở được vụ này</b>
 							<span>{failed}</span>
+							<div className={s.errActs}>
+								<button className="btn primary" type="button" onClick={() => setLoadKey((k) => k + 1)}>
+									Thử lại
+								</button>
+								<Link className="btn" href="/">
+									Về trang chủ
+								</Link>
+							</div>
 						</div>
 					</div>
 				</Stage>
@@ -437,6 +540,19 @@ export function Thread({ caseId }: { caseId: string }) {
 			<Header pill={v && <span className={`pill s-${v.sev}`}>{v.label}</span>} exportHref={verdict ? staticReportUrl(caseId) : undefined} />
 			<Stage ref={stage}>
 				<div className={s.thread} aria-live="polite">
+					{items === null && (
+						<>
+							<div className={s.skelCard} aria-hidden="true">
+								<div className={cx(s.skel, s.skelSm)} />
+								<div className={cx(s.skel, s.skelLg)} />
+							</div>
+							<div className={cx(s.skelCard, s.skelTall)} aria-hidden="true">
+								<div className={cx(s.skel, s.skelMd)} />
+								<div className={cx(s.skel, s.skelLg)} />
+								<div className={cx(s.skel, s.skelLg)} />
+							</div>
+						</>
+					)}
 					{items?.map((it) => {
 						if (it.kind === 'me')
 							return (
@@ -504,16 +620,23 @@ export function Thread({ caseId }: { caseId: string }) {
 							return (
 								<div key={it.id} className={s.check}>
 									<Pipeline nodes={buildGraph(it.run)} running={it.running} seconds={it.seconds} startFolded={it.restored} onSettled={() => reveal(it.id)} />
+									{it.running && it.run.extract.phase === 'run' && status?.backend === 'ollama' && (
+										<div className={s.status} role="status">
+											<span className={s.typing} />
+											Đang chạy mô hình cục bộ (Ollama) để trích dữ kiện — có thể mất 15–45 giây…
+										</div>
+									)}
+									{it.stopped && <div className={s.status}>Đã dừng.</div>}
 									{it.shown && it.run.a && (
 										<div className={s.reveal}>
 											<VerdictCard caseId={caseId} a={it.run.a} attachments={attachments} />
 										</div>
 									)}
-									{!it.running && !it.run.a && it.run.failed && (
+									{!it.running && !it.stopped && ((!it.run.a && it.run.failed) || (it.run.extract.st === 'err' && status?.available)) && (
 										<div className={s.errbox}>
-											<b>Chưa chấm được vụ này</b>
-											<span>{it.run.failed}</span>
-											<button className="btn" type="button" onClick={() => rescore(it.id, it.run)}>
+											<b>{!it.run.a ? 'Chưa chấm được vụ này' : 'Chưa trích được dữ kiện từ mô hình AI'}</b>
+											<span>{it.run.failed || it.run.extract.note}</span>
+											<button className="btn" type="button" disabled={busy} onClick={() => void rescore(it.id, it.run)}>
 												Thử lại
 											</button>
 										</div>

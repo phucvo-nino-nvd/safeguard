@@ -28,15 +28,46 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 	const toast = useToast();
 	const [copied, setCopied] = useState<number | null>(null);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const drawerRef = useRef<HTMLDivElement>(null);
+	const closeRef = useRef<HTMLButtonElement>(null);
+	const prevFocusRef = useRef<HTMLElement | null>(null);
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
 
 	useEffect(() => {
 		if (!open) return;
+		prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		closeRef.current?.focus();
+
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') onClose();
+			if (e.key === 'Escape') {
+				onCloseRef.current();
+				return;
+			}
+			if (e.key !== 'Tab' || !drawerRef.current) return;
+			const focusables = Array.from(
+				drawerRef.current.querySelectorAll<HTMLElement>(
+					'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+				),
+			).filter((el) => el.offsetParent !== null || el === document.activeElement);
+			if (!focusables.length) return;
+			const first = focusables[0];
+			const last = focusables[focusables.length - 1];
+			if (e.shiftKey && document.activeElement === first) {
+				e.preventDefault();
+				last.focus();
+			} else if (!e.shiftKey && document.activeElement === last) {
+				e.preventDefault();
+				first.focus();
+			}
 		};
 		document.addEventListener('keydown', onKey);
-		return () => document.removeEventListener('keydown', onKey);
-	}, [open, onClose]);
+		return () => {
+			document.removeEventListener('keydown', onKey);
+			prevFocusRef.current?.focus?.();
+			prevFocusRef.current = null;
+		};
+	}, [open]);
 
 	useEffect(() => {
 		return () => {
@@ -68,7 +99,7 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 				if (e.target === e.currentTarget) onClose();
 			}}
 		>
-			<div className={s.drawer}>
+			<div ref={drawerRef} className={s.drawer}>
 				<div className={s.banner}>
 					<span className={s.bannerIcon}>
 						<Icon name="shield-warning" />
@@ -77,7 +108,7 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 						<b id="call-shield-title">Lá chắn cuộc gọi khẩn cấp · Không cần mạng</b>
 						<p>Hít thở sâu 3 giây — tuyệt đối KHÔNG mở app ngân hàng hay chuyển cọc khi đang nghe máy!</p>
 					</div>
-					<button className={s.closeBtn} type="button" aria-label="Đóng lá chắn" onClick={onClose}>
+					<button ref={closeRef} className={s.closeBtn} type="button" aria-label="Đóng lá chắn" onClick={onClose}>
 						<Icon name="x" />
 					</button>
 				</div>

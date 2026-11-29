@@ -6,7 +6,7 @@ import { cx } from '@/lib/format';
 import type { FlowNode, Phase, Status } from './graph';
 import s from './pipeline.module.css';
 
-const LABEL: Record<Status, string> = { ok: 'Done', hit: 'Flagged', nomatch: 'No match', off: 'Unchecked', err: 'Error' };
+const LABEL: Record<Status, string> = { ok: 'Xong', hit: 'Có dấu hiệu', nomatch: 'Không khớp', off: 'Chưa kiểm tra', err: 'Lỗi' };
 const SPREAD = 13;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -55,7 +55,7 @@ function layout(nodes: FlowNode[], boxes: Map<string, Box>): Edge[] {
 }
 
 function statusLine(n: FlowNode) {
-	if (n.phase === 'run') return <i>Running</i>;
+	if (n.phase === 'run') return <i>Đang chạy</i>;
 	if (n.phase === 'wait') return null;
 	if (!n.st || (n.id === 'score' && n.st !== 'err')) return n.note;
 	return (
@@ -66,10 +66,22 @@ function statusLine(n: FlowNode) {
 	);
 }
 
+function ElapsedTimer({ running, seconds }: { running: boolean; seconds: number | null }) {
+	const [elapsed, setElapsed] = useState(0);
+	useEffect(() => {
+		if (!running) return;
+		setElapsed(0);
+		const t0 = performance.now();
+		const id = setInterval(() => setElapsed((performance.now() - t0) / 1000), 100);
+		return () => clearInterval(id);
+	}, [running]);
+	const time = running ? elapsed : seconds;
+	return <>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</>;
+}
+
 export function Pipeline({ nodes, running, seconds, startFolded = false, onSettled }: Props) {
 	const [folded, setFolded] = useState(startFolded);
 	const [step, setStep] = useState<number | null>(null);
-	const [elapsed, setElapsed] = useState(0);
 	const [edges, setEdges] = useState<Edge[]>([]);
 	const stage = useRef<HTMLDivElement>(null);
 	const els = useRef(new Map<string, HTMLDivElement>());
@@ -101,7 +113,7 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 		setEdges((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
 	}, []);
 
-	useLayoutEffect(draw);
+	useLayoutEffect(draw, [nodes, folded, step, draw]);
 	useEffect(() => {
 		const el = stage.current;
 		if (!el) return;
@@ -109,12 +121,6 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, [draw]);
-	useEffect(() => {
-		if (!running) return;
-		const t0 = performance.now();
-		const id = setInterval(() => setElapsed((performance.now() - t0) / 1000), 100);
-		return () => clearInterval(id);
-	}, [running]);
 	useEffect(() => {
 		const ended = was.current && !running;
 		was.current = running;
@@ -142,7 +148,6 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 	const inputs = groups.reduce((n, g) => n + (g.count ?? 1), 0);
 	const modules = nodes.length - groups.length;
 	const failed = nodes.some((n) => n.id === 'score' && n.st === 'err');
-	const time = running ? elapsed : seconds;
 
 	return (
 		<section className={cx(s.flow, folded && s.folded)} aria-label="Luồng kiểm tra">
@@ -174,7 +179,9 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 							</div>
 							<div>
 								<dt>Thời gian</dt>
-								<dd>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</dd>
+								<dd>
+									<ElapsedTimer running={running} seconds={seconds} />
+								</dd>
 							</div>
 						</dl>
 						<div className={cx(s.btns, running && s.hide)} aria-hidden={running || undefined}>

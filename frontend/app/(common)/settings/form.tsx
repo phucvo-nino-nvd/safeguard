@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useToast } from '@/components/toast';
 import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { errorText } from '@/lib/format';
-import { getOllamaModels, getSettings, getStatus, saveSettings, type AssistantSettings, type OllamaModelsInfo } from '@/shared/api/client';
+import { getOllamaModels, getSettings, saveSettings, type AssistantSettings, type OllamaModelsInfo } from '@/shared/api/client';
 import s from './settings.module.css';
 
 const KEYS = {
@@ -29,24 +29,18 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 
 export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const toast = useToast();
-	const { reloadStatus } = useShell();
+	const { status, reloadStatus } = useShell();
 	const [values, setValues] = useState<AssistantSettings | null>(null);
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
-	const [hasKey, setHasKey] = useState(true);
-	const [locked, setLocked] = useState(false);
 	const [ollamaInfo, setOllamaInfo] = useState<OllamaModelsInfo | null>(null);
 	const [presetWarn, setPresetWarn] = useState('');
 
+	const locked = !!status?.settings_locked;
+	const hasKey = status?.datalab_key !== false;
+
 	useEffect(() => {
 		getSettings().then(setValues, (e) => setError(errorText(e)));
-		getStatus().then(
-			(st) => {
-				setHasKey(st.datalab_key !== false);
-				setLocked(!!st.settings_locked);
-			},
-			() => {},
-		);
 		if (!privacy) getOllamaModels().then(setOllamaInfo, () => {});
 	}, [privacy]);
 
@@ -55,7 +49,24 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 			<>
 				<Header />
 				<Stage>
-					<div className={s.page}>{error && <div className={s.err}>Không tải được dữ liệu: {error}</div>}</div>
+					<div className={s.page}>
+						{error ? (
+							<div className={s.err}>Không tải được dữ liệu: {error}</div>
+						) : (
+							<>
+								<div className={s.skelCard} aria-hidden="true">
+									<div className={`${s.skel} ${s.skelTitle}`} />
+									<div className={`${s.skel} ${s.skelLine}`} />
+								</div>
+								<div className={s.skelCard} aria-hidden="true">
+									<div className={`${s.skel} ${s.skelTitle}`} />
+									<div className={`${s.skel} ${s.skelRow}`} />
+									<div className={`${s.skel} ${s.skelRow}`} />
+									<div className={`${s.skel} ${s.skelRow}`} />
+								</div>
+							</>
+						)}
+					</div>
 				</Stage>
 				<Foot />
 			</>

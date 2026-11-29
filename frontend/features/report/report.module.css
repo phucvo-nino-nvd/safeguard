@@ -117,7 +117,7 @@
 .screen img { display: block; max-width: 100%; max-height: 720px; border-radius: 22px; }
 .box { position: absolute; border-radius: 4px; outline: 1px dashed #0000002e; }
 .hot { outline: 2px solid currentColor; outline-offset: 2px; box-shadow: 0 0 0 6px color-mix(in srgb, currentColor 20%, transparent); }
-.hot:hover, .hot:focus-visible { z-index: 2; background: color-mix(in srgb, currentColor 18%, transparent); }
+.hot:hover, .hot:focus-visible, .hot[data-open='true'] { z-index: 2; background: color-mix(in srgb, currentColor 18%, transparent); }
 .hot em { position: absolute; left: -4px; bottom: calc(100% + 5px); padding: 0 6px; border-radius: 4px; font: 600 9px/16px var(--sans); font-style: normal; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; background: currentColor; }
 .hot em span { color: #160806; }
 .tip { display: none; position: absolute; top: calc(100% + 8px); left: -4px; z-index: 3; width: min(260px, 70vw); padding: 10px 12px; flex-direction: column; gap: 4px; border-radius: 10px; text-align: left;
@@ -125,7 +125,7 @@
 	font: 13px/1.45 var(--sans); color: var(--fg-2); }
 .tip b { color: var(--fg); }
 .tipRight { left: auto; right: -4px; }
-.hot:hover .tip, .hot:focus-visible .tip { display: flex; }
+.hot:hover .tip, .hot:focus-visible .tip, .hot[data-open='true'] .tip { display: flex; }
 .advice { color: var(--muted); }
 .note { color: var(--fg); font-weight: 500; }
 
@@ -137,8 +137,21 @@
 .plain { max-width: 100%; background: #e2e0dc; }
 .mark { color: inherit; background: color-mix(in srgb, currentColor 22%, transparent); text-decoration: underline 2px; text-underline-offset: 3px; }
 
+.diag { display: flex; flex-direction: column; gap: 10px; }
+.diagToggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 10px; cursor: pointer;
+	background: var(--glass); border: 1px solid var(--bd); box-shadow: var(--gtop); color: var(--fg); font-size: 13px; font-weight: 500; text-align: left; }
+.diagToggle:hover { background: var(--knob-hover); }
+.diagToggle small { font-size: 12px; color: var(--muted); font-weight: 400; flex: none; }
+.diagBody { min-width: 0; }
+
 @media (max-width: 820px) {
 	.evRow { grid-template-columns: minmax(0, 1fr); }
 	.verdict { grid-template-columns: minmax(0, 1fr); }
 	.score { grid-row: auto; }
+}
+@media (max-width: 480px) {
+	.bar { padding: 14px 14px 0; }
+	.body { padding: 14px; gap: 14px; }
+	.cells { font-size: 12px; max-width: 100%; }
+	.miss { grid-template-columns: minmax(0, 1fr); }
 }
