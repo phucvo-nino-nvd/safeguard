@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from assessor.main import assess_case
 from assessor.schema import CaseAssessment
+from common.runtime import http_get, is_demo_settings_locked
 from core import settings_store
 from core.config import Config
 from core.logging import get_logger
@@ -333,6 +334,7 @@ def assistant_status() -> JSONResponse:
                         "allow_web_fetch": ac.allow_web_fetch, "allow_vision": ac.allow_vision,
                         "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},
         "datalab_key": bool(os.environ.get("DATALAB_API_KEY")),
+        "settings_locked": is_demo_settings_locked(),
         "allowed_tools": ac.allowed_tools,
         "effective_tools": [t["name"] for t in enabled_tools(cfg)],
     })
@@ -381,6 +383,8 @@ def get_settings() -> JSONResponse:
 
 @router.patch("/settings")
 async def patch_settings(request: Request) -> JSONResponse:
+    if is_demo_settings_locked():
+        raise HTTPException(status_code=403, detail="Cài đặt toàn cục đang khóa trên bản demo công khai.")
     try:
         body = await request.json()
     except ValueError as exc:  # JSONDecodeError subclasses ValueError
@@ -438,7 +442,7 @@ def get_ollama_models() -> JSONResponse:
         else "http://localhost:11434"
     ).rstrip("/")
     try:
-        resp = requests.get(f"{base_url}/api/tags", timeout=2.0)
+        resp = http_get(f"{base_url}/api/tags", timeout=2.0)
         if resp.status_code != 200:
             return JSONResponse({
                 "reachable": False,

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from common.runtime import is_demo_settings_locked
 from common.threat_feeds import ThreatIntelStore
 from core import settings_store
 
@@ -31,6 +32,8 @@ def feeds_status() -> JSONResponse:
 
 @router.post("/feeds/update")
 def feeds_update() -> JSONResponse:
+    if is_demo_settings_locked():
+        raise HTTPException(status_code=403, detail="Đồng bộ Threat Feeds đang khóa trên bản demo công khai.")
     store = ThreatIntelStore(settings_store.CONFIG)
     try:
         return JSONResponse({"results": store.sync()})

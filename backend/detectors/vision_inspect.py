@@ -5,15 +5,14 @@ from __future__ import annotations
 import base64
 import os
 import re
-import time
 
 import requests
 from pydantic import BaseModel, Field
 
+from common.runtime import TTLCache, http_post
 from core.config import Config
 
-_TTL = 3600.0
-_cache: dict[str, tuple[float, dict]] = {}
+_cache = TTLCache(max_size=256, ttl_seconds=3600.0)
 
 _PROMPT = (
     "Bạn là chuyên gia kiểm định hàng hóa bảo vệ người mua đồ cũ tại Việt Nam. "
@@ -103,8 +102,8 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
 
     if sha256:
         hit = _cache.get(sha256)
-        if hit and time.monotonic() - hit[0] < _TTL:
-            return hit[1]
+        if hit is not None:
+            return hit
 
     img_bytes, mime = _prepare_image_bytes(data)
     data_url = f"data:{mime};base64,{base64.b64encode(img_bytes).decode('ascii')}"
@@ -125,7 +124,7 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
     }
 
     try:
-        r = requests.post(
+        r = http_post(
             "https://openrouter.ai/api/v1/chat/completions",
             headers={
                 "Authorization": f"Bearer {key}",
@@ -159,5 +158,5 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
 
     result = {"status": "ok", "model": model, **report.model_dump()}
     if sha256:
-        _cache[sha256] = (time.monotonic(), result)
+        _cache.set(sha256, result)
     return result

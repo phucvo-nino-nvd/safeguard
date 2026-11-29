@@ -17,6 +17,7 @@ import io
 import json
 import re
 import sqlite3
+import threading
 import zipfile
 from datetime import datetime, timezone
 from typing import Iterable, Optional
@@ -24,6 +25,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from common.runtime import http_get
 from core.config import ROOT, Config
 from core.domains import is_private_ip, registered_domain
 from core.logging import get_logger
@@ -128,6 +130,14 @@ _FEED_URLS = {
     "tranco": "https://tranco-list.eu/top-1m.csv.zip",  # allowlist base (zip of CSV)
 }
 _TRANCO_LIMIT = 100_000
+_INTEL_INIT_LOCK = threading.Lock()
+_INITIALIZED_INTEL_DBS: set[str] = set()
+
+
+def reset_intel_db_init_cache() -> None:
+    """Clear cached ThreatIntel DB schema-init paths."""
+    with _INTEL_INIT_LOCK:
+        _INITIALIZED_INTEL_DBS.clear()
 
 
 class ThreatIntelStore:
@@ -143,10 +153,27 @@ class ThreatIntelStore:
     def connect(self) -> sqlite3.Connection:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(self.db_path))
-            self._ensure_schema(self._conn)
-            if self._is_empty(self._conn) or self._needs_snapshot_upgrade(self._conn):
-                self._load_snapshot(self._conn)
+            resolved_key = str(self.db_path.resolve())
+            with _INTEL_INIT_LOCK:
+                needs_init = (
+                    resolved_key not in _INITIALIZED_INTEL_DBS
+                    or not self.db_path.is_file()
+                    or self.db_path.stat().st_size == 0
+                )
+                conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
+                try:
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA synchronous=NORMAL")
+                    conn.execute("PRAGMA busy_timeout=5000")
+                    if needs_init:
+                        self._ensure_schema(conn)
+                        if self._is_empty(conn) or self._needs_snapshot_upgrade(conn):
+                            self._load_snapshot(conn)
+                        _INITIALIZED_INTEL_DBS.add(resolved_key)
+                except Exception:
+                    conn.close()
+                    raise
+                self._conn = conn
         return self._conn
 
     def close(self) -> None:
@@ -167,7 +194,7 @@ class ThreatIntelStore:
                 PRIMARY KEY (value, source)
             );
             CREATE INDEX IF NOT EXISTS idx_ind_value ON indicators(value);
-            DROP INDEX IF EXISTS idx_ind_kind;
+            CREATE INDEX IF NOT EXISTS idx_ind_kind ON indicators(kind);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             """
         )
@@ -354,7 +381,7 @@ class ThreatIntelStore:
                 results[name] = "unknown feed"
                 continue
             try:
-                resp = requests.get(url, timeout=self.tcfg.sync_timeout, headers=headers)
+                resp = http_get(url, timeout=self.tcfg.sync_timeout, headers=headers)
                 resp.raise_for_status()
                 rows = list(self._parse_feed(name, resp))
                 conn.executemany(

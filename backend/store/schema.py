@@ -16,7 +16,18 @@ SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS facts (  -- append-only: one row per extraction = one version
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
                 based_on TEXT NOT NULL, facts TEXT NOT NULL, model TEXT, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS api_cache (
+                namespace  TEXT NOT NULL,
+                cache_key  TEXT NOT NULL,
+                value      TEXT NOT NULL,
+                created    REAL NOT NULL,
+                expires_at REAL,
+                PRIMARY KEY (namespace, cache_key)
+            );
             CREATE INDEX IF NOT EXISTS idx_msg_session ON messages(session_id);
             CREATE INDEX IF NOT EXISTS idx_att_session ON attachments(session_id);
+            CREATE INDEX IF NOT EXISTS idx_att_session_art ON attachments(session_id, artifact_id);
+            CREATE INDEX IF NOT EXISTS idx_att_bytes_ref ON attachments(bytes_ref);
             CREATE INDEX IF NOT EXISTS idx_facts_session ON facts(session_id);
+            CREATE INDEX IF NOT EXISTS idx_sess_updated ON sessions(updated);
             """

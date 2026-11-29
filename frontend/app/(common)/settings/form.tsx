@@ -34,12 +34,19 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [hasKey, setHasKey] = useState(true);
+	const [locked, setLocked] = useState(false);
 	const [ollamaInfo, setOllamaInfo] = useState<OllamaModelsInfo | null>(null);
 	const [presetWarn, setPresetWarn] = useState('');
 
 	useEffect(() => {
 		getSettings().then(setValues, (e) => setError(errorText(e)));
-		getStatus().then((st) => setHasKey(st.datalab_key !== false), () => {});
+		getStatus().then(
+			(st) => {
+				setHasKey(st.datalab_key !== false);
+				setLocked(!!st.settings_locked);
+			},
+			() => {},
+		);
 		if (!privacy) getOllamaModels().then(setOllamaInfo, () => {});
 	}, [privacy]);
 
@@ -62,7 +69,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 				<b>{title}</b>
 				<small>{desc}</small>
 				<span className={s.switch}>
-					<input type="checkbox" aria-label={title} checked={!!values[key] && !(sub && netOff)} disabled={sub && netOff} onChange={(e) => set(key, e.target.checked)} />
+					<input type="checkbox" aria-label={title} checked={!!values[key] && !(sub && netOff)} disabled={locked || (sub && netOff)} onChange={(e) => set(key, e.target.checked)} />
 					<span />
 				</span>
 			</label>
@@ -75,10 +82,11 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 			</label>
 		);
 	const text = (key: string, type = 'text', list?: string) => (value: string) => (
-		<input type={type} list={list} value={value} onChange={(e) => set(key, e.target.value)} />
+		<input type={type} list={list} value={value} disabled={locked} onChange={(e) => set(key, e.target.value)} />
 	);
 
 	const save = async () => {
+		if (locked) return;
 		setBusy(true);
 		setPresetWarn('');
 		try {
@@ -93,6 +101,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	};
 
 	const applyPreset = async (preset: (typeof PRESETS)[number]) => {
+		if (locked) return;
 		setBusy(true);
 		setPresetWarn('');
 		try {
@@ -167,6 +176,11 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 								: 'Mặc định trợ lý dùng gpt-oss-120b qua OpenRouter và ảnh được đọc bằng Datalab — cả hai gửi nội dung vụ ra ngoài. Quyền gửi dữ liệu ra ngoài nằm ở mục Quyền riêng tư.'}
 						</p>
 					</header>
+					{locked && (
+						<div className={s.lockBanner} role="status">
+							Cài đặt toàn cục đang ở chế độ chỉ đọc trên bản demo công khai để tránh ảnh hưởng phiên chấm thi của giám khảo khác.
+						</div>
+					)}
 					{!privacy && (
 						<section className={s.card}>
 							<h2>Chế độ vận hành nhanh</h2>
@@ -178,7 +192,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 											key={preset.id}
 											type="button"
 											className={`${s.presetBtn} ${active ? s.presetActive : ''}`}
-											disabled={busy}
+											disabled={busy || locked}
 											onClick={() => void applyPreset(preset)}
 										>
 											<b>{preset.title}</b>
@@ -199,7 +213,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 							<h2>Trợ lý & mô hình</h2>
 							{toggle('enable_assistant', 'Bật trợ lý chat', 'Ollama chạy trên máy, hoặc OpenRouter/OpenAI qua API (gửi nội dung vụ ra ngoài, cần bật truy cập mạng và OPENROUTER_API_KEY/OPENAI_API_KEY). Dùng để trích xuất dữ kiện và giải thích kết luận.')}
 							{field('backend', 'Backend', (value) => (
-								<select value={value} onChange={(e) => set('backend', e.target.value)}>
+								<select value={value} disabled={locked} onChange={(e) => set('backend', e.target.value)}>
 									{['ollama', 'openrouter', 'openai', 'mock'].map((o) => (
 										<option key={o} value={o}>
 											{o}
@@ -231,7 +245,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 						</section>
 					)}
 					<div className={s.actions}>
-						<button className="btn primary" type="button" disabled={busy} onClick={save}>
+						<button className="btn primary" type="button" disabled={busy || locked} onClick={save}>
 							Lưu
 						</button>
 					</div>

@@ -122,7 +122,7 @@ def _seed_thinkpad_trap(store: SessionStore, sid: str, cfg: Config) -> int:
     prod_raw = (ASSETS_DIR / "thinkpad_product_sample.png").read_bytes()
     prod_sha = hashlib.sha256(prod_raw).hexdigest()
     try:
-        prod_art = ingest_image(prod_raw, SourceType.CHAT, cfg)
+        prod_art = ingest_image(prod_raw, SourceType.CHAT, cfg, skip_cloud_ocr=True)
     except RuntimeError:
         prod_art = EmailArtifact(
             artifact_id=prod_sha[:16],
@@ -138,12 +138,12 @@ def _seed_thinkpad_trap(store: SessionStore, sid: str, cfg: Config) -> int:
             f_web = pool.submit(reverse_image, prod_raw, prod_sha)
             f_vis = pool.submit(inspect_product_image, prod_raw, prod_sha, cfg)
             try:
-                status, detail, pages = f_web.result()
+                status, detail, pages = f_web.result(timeout=20.0)
                 prod_art.image_web = {"status": status, "detail": detail, "pages": pages}
             except Exception as exc:  # noqa: BLE001
                 prod_art.image_web = {"status": "tool_error", "detail": type(exc).__name__, "pages": []}
             try:
-                prod_art.product_vision = f_vis.result()
+                prod_art.product_vision = f_vis.result(timeout=20.0)
             except Exception as exc:  # noqa: BLE001
                 prod_art.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
     else:
