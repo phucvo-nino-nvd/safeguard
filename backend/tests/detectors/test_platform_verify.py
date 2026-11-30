@@ -19,7 +19,7 @@ from intake.schema import SourceType, UrlItem
 from intake.parser import parse_file
 from intake.main import ingest_text
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _run(artifact, config=None):

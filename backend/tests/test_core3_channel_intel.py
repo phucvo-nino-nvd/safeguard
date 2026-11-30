@@ -6,11 +6,9 @@ import json
 import sqlite3
 from datetime import date
 
-import pytest
 from fastapi.testclient import TestClient
 
 import assessor.main as am
-import common.main as feeds_api
 import extractor.main as ex
 from api.main import app
 from common.threat_feeds import (

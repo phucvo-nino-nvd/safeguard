@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Icon } from '@/components/icon';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { GlassIcon, Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
-import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
+import { EMAIL_ONLY, FACTS, MISSING, NOT_CHECKED, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
 	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
 	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type VerificationKit,
@@ -14,21 +14,7 @@ import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
 import s from './report.module.css';
 
-const CELLS = 20;
 const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán', product: 'Sản phẩm' };
-
-const TOOL: Record<string, string> = {
-	scam_patterns: 'Kịch bản lừa đảo',
-	content_nlp: 'Lời thúc ép, giả danh',
-	ai_authorship: 'Chữ do AI viết',
-	url_analyzer: 'Phân tích link',
-	platform_verify: 'Đối chiếu link với sàn',
-	web_live: 'Mở trang đích',
-	threat_intel: 'Danh sách cảnh báo',
-	header_forensics: 'Header email',
-	attachment_analyzer: 'Tệp đính kèm',
-};
-const EMAIL_ONLY = new Set(['header_forensics', 'attachment_analyzer']);
 
 type Chip = { key: string; st: string; name: string; state: string };
 
@@ -233,9 +219,47 @@ function VerificationKitCard({ kit }: { kit: VerificationKit }) {
 	);
 }
 
-export function VerdictCard({ caseId, a: initial, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
-	const [a, setA] = useState(initial);
-	useEffect(() => setA(initial), [initial]);
+const beam = (score: number) => {
+	const t = Math.min(100, Math.max(0, score));
+	const hue = t <= 40 ? 182 - (t / 40) * 140 : Math.max(-6, 42 - ((t - 40) / 35) * 48);
+	return `hsl(${hue.toFixed(0)} 72% 62%)`;
+};
+
+export function Kpis({ a }: { a: Assessment }) {
+	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
+	return (
+		<dl className={s.kpis} style={{ '--beam': beam(a.score) } as CSSProperties}>
+			{(
+				[
+					['Điểm rủi ro', 'gauge-fill', Math.round(a.score), '/100'],
+					['Dấu hiệu', 'warning-fill', a.reasons.length, ''],
+					['Đã tra cứu', 'list-magnifying-glass-fill', checks.length, 'mục'],
+					['Chưa kiểm tra', 'link-break-fill', a.not_checked?.length ?? 0, 'mục'],
+				] as const
+			).map(([label, icon, n, unit], i) => (
+				<div key={label} className={cx(s.kpi, i === 0 && s.lead)}>
+					<dt>{label}</dt>
+					<dd>
+						<GlassIcon name={icon} />
+						<b>{n}</b>
+						{unit && <small>{unit}</small>}
+					</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+const SHOWN = 2;
+const RANK = ['critical', 'high', 'medium', 'low', 'info'];
+
+export function VerdictCard({ caseId, a: initial, attachments, onChange }: { caseId: string; a: Assessment; attachments: Attachment[]; onChange?: (a: Assessment) => void }) {
+	const [a, setLocal] = useState(initial);
+	const setA = (next: Assessment) => {
+		setLocal(next);
+		onChange?.(next);
+	};
+	useEffect(() => setLocal(initial), [initial]);
 	const [checking, setChecking] = useState('');
 	const toast = useToast();
 	const checkProduct = async (artifactId: string) => {
@@ -250,6 +274,12 @@ export function VerdictCard({ caseId, a: initial, attachments }: { caseId: strin
 		}
 	};
 	const [diagOpen, setDiagOpen] = useState(true);
+	const [all, setAll] = useState(false);
+	const [folded, setFolded] = useState(false);
+	const jump = (id: string) => {
+		setDiagOpen(true);
+		requestAnimationFrame(() => document.getElementById(`ev-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+	};
 	useEffect(() => {
 		if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 480px)').matches) {
 			setDiagOpen(false);
@@ -267,9 +297,9 @@ export function VerdictCard({ caseId, a: initial, attachments }: { caseId: strin
 			),
 	);
 	const unboxed = a.reasons.filter((r) => !r.where.length || r.where.some((w) => !w.quote || !boxed.has(`${w.evidence_id}|${r.finding_id}|${w.quote}`)));
+	const listed = [...a.reasons].sort((x, y) => RANK.indexOf(x.severity) - RANK.indexOf(y.severity));
 	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
 	const shared = checks.filter((c) => !c.evidence_ids?.length);
-	const filled = Math.round((Math.min(100, Math.max(0, a.score)) / 100) * CELLS);
 	const rows = attachments.map((att, i) => {
 		const own = marks[att.artifact_id] ?? [];
 		const mine = checks.filter((c) => c.evidence_ids?.includes(att.artifact_id));
@@ -295,7 +325,7 @@ export function VerdictCard({ caseId, a: initial, attachments }: { caseId: strin
 				<p className={s.rawText}>{att.text || att.filename}</p>
 			);
 		return (
-			<div key={att.id} className={s.evRow}>
+			<div key={att.id} id={`ev-${att.artifact_id}`} className={s.evRow}>
 				<div className={s.evView}>{view}</div>
 				<section className={s.mod}>
 					<header>
@@ -385,71 +415,93 @@ export function VerdictCard({ caseId, a: initial, attachments }: { caseId: strin
 	return (
 		<article className={s.card} data-sev={v.sev}>
 			<div className={s.bar}>
-				<b>Kết luận</b>
-				<span>do hệ thống tính, không phải trợ lý viết</span>
+				<b className={s.brand} title="Do hệ thống tính, không phải trợ lý viết">
+					<em>Kết</em> luận
+				</b>
+				{listed.length > SHOWN && !folded && (
+					<button type="button" className={s.more} aria-expanded={all} aria-label={all ? 'Bớt lý do' : `Xem thêm ${listed.length - SHOWN} lý do`} onClick={() => setAll(!all)}>
+						<Icon name={all ? 'caret-down' : 'caret-right'} />
+						<span>+{listed.length - SHOWN}</span>
+					</button>
+				)}
+				<button type="button" className={s.fold} aria-expanded={!folded} aria-label={folded ? 'Mở kết luận' : 'Thu gọn kết luận'} onClick={() => setFolded(!folded)}>
+					<Icon name={folded ? 'plus' : 'x'} />
+				</button>
 			</div>
 			<div className={s.body}>
 				<div className={s.verdict}>
-					<div className={s.score}>
-						<b>{Math.round(a.score)}</b>
-						<small>/100</small>
-					</div>
 					<span className={`pill s-${v.sev}`}>{v.label}</span>
-					<div className={cx(s.cells, `s-${v.sev}`)} aria-hidden="true">
-						{'■'.repeat(filled)}
-						<span>{'□'.repeat(CELLS - filled)}</span>
-					</div>
 					<p>{a.summary}</p>
 				</div>
 				{a.transfer_gate && <TransferGateBanner caseId={caseId} gate={a.transfer_gate} />}
-				{unboxed.length > 0 && (
+				{!folded && listed.length > 0 && (
 					<div className={s.reasons}>
-						{unboxed.map((r) => (
-							<div key={r.finding_id} className={cx(s.reason, `s-${r.severity}`)}>
-								<b>{r.title}</b>
-								<span>{r.explanation}</span>
-								{r.advice && <span>{r.advice}</span>}
-								<div className={s.quotes}>
-									{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
-										<span key={q} className={s.q}>
-											“{q}”
-										</span>
-									))}
+						{(all ? listed : listed.slice(0, SHOWN)).map((r) => {
+							const n = attachments.findIndex((att) => r.where.some((w) => w.evidence_id === att.artifact_id));
+							return (
+								<div key={r.finding_id} className={s.reason} data-sev={r.severity}>
+									<header>
+										<i aria-hidden="true" />
+										<b>{r.title}</b>
+										{n >= 0 && (
+											<a
+												href={`#ev-${attachments[n].artifact_id}`}
+												onClick={(e) => {
+													e.preventDefault();
+													jump(attachments[n].artifact_id);
+												}}
+											>
+												Bằng chứng {n + 1}
+												<Icon name="arrow-up-right" />
+											</a>
+										)}
+									</header>
+									<p>{r.explanation}</p>
+									{r.advice && <p>{r.advice}</p>}
+									<div className={s.quotes}>
+										{[...new Set(r.where.map((w) => w.quote).filter(Boolean))].map((q) => (
+											<span key={q} className={s.q}>
+												“{q}”
+											</span>
+										))}
+									</div>
 								</div>
-							</div>
-						))}
+							);
+						})}
 					</div>
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
-				<div className={s.diag}>
-					<button
-						type="button"
-						className={s.diagToggle}
-						aria-expanded={diagOpen}
-						onClick={() => setDiagOpen((o) => !o)}
-					>
-						<span>Chi tiết dữ kiện &amp; lượt tra cứu</span>
-						<small>{diagOpen ? 'Thu gọn' : 'Xem chi tiết'}</small>
-					</button>
-					{diagOpen && <div className={s.diagBody}>{miss}</div>}
-				</div>
-				{rows.length > 0 && (
-					<div className={s.shots}>
-						<div className={s.hints}>
-							{unboxed.length < a.reasons.length && <span>Chạm hoặc rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
-							<span>Từng lượt tra nằm cạnh bằng chứng của nó.</span>
-							<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
-						</div>
-						<div className={s.legend}>
-							<span data-g="fact">Thông tin giao dịch</span>
-							<span data-g="look">Dấu hiệu và kết quả tra cứu</span>
-							<span data-g="skip">Chưa kiểm tra được</span>
-						</div>
-						{rows}
+				<div className={s.rest} hidden={folded}>
+					<div className={s.diag}>
+						<button
+							type="button"
+							className={s.diagToggle}
+							aria-expanded={diagOpen}
+							onClick={() => setDiagOpen((o) => !o)}
+						>
+							<span>Chi tiết dữ kiện &amp; lượt tra cứu</span>
+							<small>{diagOpen ? 'Thu gọn' : 'Xem chi tiết'}</small>
+						</button>
+						{diagOpen && <div className={s.diagBody}>{miss}</div>}
 					</div>
-				)}
-				<DeepProbe caseId={caseId} a={a} onAssess={setA} />
-				{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
+					{rows.length > 0 && (
+						<div className={s.shots}>
+							<div className={s.hints}>
+								{unboxed.length < a.reasons.length && <span>Chạm hoặc rê chuột vào vùng tô màu trên ảnh để xem vì sao nó khả nghi.</span>}
+								<span>Từng lượt tra nằm cạnh bằng chứng của nó.</span>
+								<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
+							</div>
+							<div className={s.legend}>
+								<span data-g="fact">Thông tin giao dịch</span>
+								<span data-g="look">Dấu hiệu và kết quả tra cứu</span>
+								<span data-g="skip">Chưa kiểm tra được</span>
+							</div>
+							{rows}
+						</div>
+					)}
+					<DeepProbe caseId={caseId} a={a} onAssess={setA} />
+					{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
+				</div>
 				<p className={s.never}>
 					SafeGuard không có mức “an toàn”: điểm thấp hay thiếu dấu hiệu không có nghĩa là giao dịch an toàn. Không tự liên hệ người bán, không chuyển tiền hay
 					gửi mã OTP theo yêu cầu của họ.

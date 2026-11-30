@@ -98,7 +98,16 @@
 @media (max-width: 480px) {
 	.app { height: 100dvh; }
 	.head { gap: 4px; padding: 0 8px; }
-	.title { font-size: 15px; max-width: 42vw; padding: 0 4px; }
+	.title { display: none; }
 	.shieldBtn { font-size: 12px; padding: 0 9px; }
 }
 @media (prefers-reduced-motion: reduce) { .side { transition: none; } }
+:global(html[data-flow='open']) .stage { visibility: hidden; }
+@media (min-width: 901px) {
+	:global(html[data-flow='open']) .app { grid-template-columns: 0 minmax(0, 1fr); }
+	:global(html[data-flow='open']) .side { visibility: hidden; }
+	:global(html[data-flow='open']) .main { margin-left: 8px; }
+	:global(html[data-flow='open']) .dock { position: absolute; z-index: 31; right: 26px; bottom: 26px; width: 366px; padding: 0; background: none; animation: dockIn .5s .45s cubic-bezier(.2, .75, .2, 1) both; }
+	:global(html[data-flow='open']) .foot { display: none; }
+}
+@keyframes dockIn { from { opacity: 0; transform: translateY(16px); } }

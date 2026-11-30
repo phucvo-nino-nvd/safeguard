@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Icon } from '@/components/icon';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { GlassIcon, Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
@@ -31,6 +31,7 @@ type Props = {
 	onStop?: () => void;
 	placeholder?: string;
 	autoFocus?: boolean;
+	head?: ReactNode;
 };
 
 const grow = (t: HTMLTextAreaElement | null, max: number) => {
@@ -49,7 +50,7 @@ function Thumb({ file }: { file: File }) {
 	return url ? <img src={url} alt={file.name} /> : null;
 }
 
-export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus }: Props) {
+export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
 	const { status, reloadStatus } = useShell();
 	const toast = useToast();
 	const [text, setText] = useState('');
@@ -223,6 +224,8 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 				void add(e.dataTransfer.files);
 			}}
 		>
+			{head && <div className={s.head}>{head}</div>}
+			<div className={s.inner}>
 			<form className={s.box} onSubmit={submit}>
 				<div className={s.part}>
 					<div className={s.evRow}>
@@ -332,7 +335,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							</span>
 						)}
 						<button className={cx(s.send, empty && !busy && s.empty)} type="submit" aria-label={busy ? 'Dừng' : 'Gửi'} title={busy ? 'Dừng' : 'Gửi'}>
-							<Icon name={busy ? 'stop-fill' : 'arrow-up-bold'} />
+							{busy ? <Icon name="stop-fill" /> : <GlassIcon name="paper-plane-right-fill" />}
 						</button>
 					</div>
 				</div>
@@ -347,7 +350,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					disabled={saving || !status}
 					onClick={() => setNet(!net)}
 				>
-					<Icon name="globe" />
+					<GlassIcon name="globe" />
 				</button>
 				<button
 					className={cx(s.tool, s.wide, s.recBtn, recording && s.recording)}
@@ -358,13 +361,13 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					disabled={busy}
 					onClick={() => void toggleRecord()}
 				>
-					<Icon name={recording ? 'stop-fill' : 'microphone'} />
+					{recording ? <Icon name="stop-fill" /> : <GlassIcon name="microphone" />}
 					<span className={recording ? undefined : s.tl}>{recording ? `Đang ghi ${formatSecs(recSeconds)} / ${formatSecs(MAX_REC_SECONDS)}` : 'Ghi âm'}</span>
 				</button>
 				<span className={s.gap} />
 				<div className={s.libWrap} data-lib>
-					<button className={cx(s.tool, s.wide)} type="button" aria-haspopup="menu" aria-expanded={lib} onClick={() => setLib(!lib)}>
-						<Icon name="book-open" />
+					<button className={cx(s.tool, s.wide, s.cta)} type="button" aria-haspopup="menu" aria-expanded={lib} onClick={() => setLib(!lib)}>
+						<Icon name="sparkle" />
 						<span className={s.tl}>Mẫu câu hỏi</span>
 					</button>
 					{lib && (
@@ -387,6 +390,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						</div>
 					)}
 				</div>
+			</div>
 			</div>
 		</div>
 	);

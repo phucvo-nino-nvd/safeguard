@@ -868,11 +868,6 @@ def page_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
     return body
 
 
-def reader_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
-    raw = _jina_raw(href, config)
-    return _md_parts(raw)[0][:limit] or None if raw else None
-
-
 def _static_text(html: str, limit: int) -> Optional[str]:
     head = [m.group(1) for m in _TITLE.finditer(html)][:1]
     head += [c.group(1) for m in _META.finditer(html) if (c := _CONTENT.search(m.group(0)))]

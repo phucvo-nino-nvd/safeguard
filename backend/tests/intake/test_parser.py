@@ -9,7 +9,7 @@ import pytest
 from intake.schema import EmailArtifact
 from intake.parser import parse_bytes, parse_file
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 @pytest.fixture(params=sorted(FIXTURES.glob("*.eml")), ids=lambda p: p.name)

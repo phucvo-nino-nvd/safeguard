@@ -16,7 +16,7 @@ from detectors.schema import Category, Severity
 from intake.schema import UrlItem, EmailArtifact
 from intake.parser import parse_file
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _analyze(fixture: str) -> list:

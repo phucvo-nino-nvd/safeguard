@@ -24,16 +24,6 @@ Why the two core signals work
 * **Stylometric "too clean" tells (no deps).** Zero typos, uniform paragraph
   lengths, high but not extreme vocabulary richness, and heavy hedge/politeness
   boilerplate ("we kindly ask", "at your earliest convenience") each add a little.
-
-Why ENSEMBLE beats LLM-as-judge alone
--------------------------------------
-An LLM judge (:mod:`detectors.judge`) is fluent but non-deterministic, promptable,
-unfalsifiable in isolation, and often unavailable. The statistical signals are
-deterministic, explainable, and always present. Blending them — with the judge
-weighted *modestly* and only when reachable — gives a verdict that is reproducible
-on the installed stack, cannot be flipped by prompt-injection alone, and still
-benefits from the judge's semantic read when we have it. The whole point is that
-**no single signal is trusted**; the weights are documented and transparent below.
 """
 
 from __future__ import annotations
@@ -46,7 +36,6 @@ from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from intake.schema import EmailArtifact, SourceType
-from detectors import judge as llm_judge
 
 # --------------------------------------------------------------------------- #
 # Ensemble weights — DELIBERATELY TRANSPARENT.
@@ -58,7 +47,6 @@ _WEIGHTS = {
     "burstiness": 0.40,   # workhorse: variance of sentence length (no deps)
     "stylometry": 0.30,   # "too clean" tells, richness, punctuation (no deps)
     "perplexity": 0.45,   # strong & orthogonal, but optional (transformers+torch)
-    "judge": 0.25,        # semantic vote, weighted modestly & only when reachable
 }
 
 _LABEL_AI = 0.65
@@ -115,10 +103,6 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
                      " và cài transformers+torch để dùng).")
         elif result.perplexity is None:
             note += " Đã bật perplexity nhưng thiếu transformers/torch nên bỏ qua."
-        if not cfg.enable_judge:
-            note += " Bỏ qua AI chấm phụ (bật ai_authorship.enable_judge)."
-        elif result.judge is None:
-            note += " Đã bật AI chấm phụ nhưng không kết nối được model nên bỏ qua."
 
         title = {
             "ai": "Nội dung có vẻ do AI viết",
@@ -126,10 +110,7 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
             "human": "Nội dung có vẻ do người viết",
         }[result.label]
 
-        signals_clause = (
-            (", perplexity" if result.perplexity is not None else "")
-            + (" và AI chấm phụ" if result.judge is not None else "")
-        )
+        signals_clause = ", perplexity" if result.perplexity is not None else ""
 
         finding = self.finding(
             id="AI_AUTHORSHIP_LIKELY",
@@ -195,16 +176,6 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
                                 "weight": _WEIGHTS["perplexity"],
                                 "detail": f"perplexity={perplexity:.1f} (low+smooth=AI-like)"})
 
-        # --- Signal 4: LLM-as-judge (optional, guarded, modest weight) -----
-        judge_out: Optional[dict[str, Any]] = None
-        if cfg.enable_judge:
-            if llm_judge.available(config):
-                judge_out = llm_judge.judge(text, config)
-                if judge_out and judge_out.get("p_ai") is not None:
-                    signals.append({"name": "judge", "p_ai": float(judge_out["p_ai"]),
-                                    "weight": _WEIGHTS["judge"],
-                                    "detail": judge_out.get("reasoning") or "LLM verdict"})
-
         # --- Weighted ensemble over whichever signals produced a value -----
         total_w = sum(s["weight"] for s in signals)
         if total_w > 0:
@@ -257,7 +228,6 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
             perplexity=perplexity,
             burstiness=round(burstiness, 4) if burstiness is not None else None,
             stylometry=stylo,
-            judge=judge_out,
             signals=signals,
             limitations=limitations,
         )

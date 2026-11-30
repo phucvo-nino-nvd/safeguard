@@ -61,15 +61,7 @@ attachment:
 ai_authorship:
   enable_perplexity: false  # needs the `ai` extra (transformers + torch)
   perplexity_model: gpt2
-  enable_judge: false       # needs a reachable LLM backend (see llm_judge)
   min_chars: 200
-
-llm_judge:
-  backend: ollama           # 'ollama' (local) or 'openai'
-  model: qwen3.5:4b
-  base_url: http://localhost:11434
-  temperature: 0.0
-  timeout: 60.0
 
 ocr:                        # screenshot ingest (chat/social/web) — engines optional
   preprocess: true

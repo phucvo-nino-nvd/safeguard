@@ -29,6 +29,19 @@ export const NOT_CHECKED: Record<string, { long: string; short: string }> = {
 	reverse_image: { long: 'Ảnh sản phẩm chưa được tìm ngược nguồn.', short: 'ảnh sản phẩm' },
 };
 
+export const TOOL: Record<string, string> = {
+	scam_patterns: 'Kịch bản lừa đảo',
+	content_nlp: 'Lời thúc ép, giả danh',
+	ai_authorship: 'Chữ do AI viết',
+	url_analyzer: 'Phân tích link',
+	platform_verify: 'Đối chiếu link với sàn',
+	web_live: 'Mở trang đích',
+	threat_intel: 'Danh sách cảnh báo',
+	header_forensics: 'Header email',
+	attachment_analyzer: 'Tệp đính kèm',
+};
+export const EMAIL_ONLY = new Set(['header_forensics', 'attachment_analyzer']);
+
 const ONLINE: Record<string, string> = { safe_browsing: 'Google Safe Browsing', urlhaus: 'URLhaus', virustotal: 'VirusTotal' };
 const STATUS = { hit: 'báo nguy hiểm', no_match: 'không có', not_checked: 'chưa tra', tool_error: 'lỗi' };
 

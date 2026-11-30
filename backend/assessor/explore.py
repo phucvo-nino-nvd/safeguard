@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
@@ -12,7 +13,7 @@ from intake.schema import SourceType
 
 log = get_logger("explore")
 
-PROBE_VERSION = 2
+PROBE_VERSION = 3
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
@@ -45,6 +46,18 @@ _REVIEW_PROMPT = (
 )
 
 
+_SPACE_RUN = re.compile(r"[ \t\u00a0]{3,}")
+
+
+def _garbled(text: str) -> bool:
+    words = re.findall(r"\w+", text.lower())
+    if not words or _SPACE_RUN.search(text):
+        return True
+    repeats = sum(a == b for a, b in zip(words, words[1:]))
+    stray = sum(len(w) == 1 and not w.isdigit() for w in words)
+    return repeats >= 2 or (stray >= 3 and stray * 6 > len(words))
+
+
 def _review(url: str, text: str, config: Config) -> Optional[dict]:
     from investigator.client import make_client
 
@@ -62,7 +75,12 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         data = json.loads(res.content[res.content.find("{"): res.content.rfind("}") + 1])
     except ValueError:
         return None
-    return data if isinstance(data, dict) and data.get("category") in CATEGORY_VI else None
+    if not isinstance(data, dict) or data.get("category") not in CATEGORY_VI:
+        return None
+    summary = data.get("summary")
+    data["summary"] = summary if isinstance(summary, str) and not _garbled(summary) else ""
+    data["red_flags"] = [x for x in data.get("red_flags") or [] if isinstance(x, str) and not _garbled(x)]
+    return data
 
 
 def _signs(res) -> list[str]:

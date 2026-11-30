@@ -47,7 +47,7 @@ from core import settings_store
 from core.textutils import defang, fold_vi, match_phrases
 from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
 from detectors.market_price import check_market_price
-from extractor.schema import Fact, TransactionFacts
+from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
 from intake.vietqr import format_vietqr_line, format_vnd

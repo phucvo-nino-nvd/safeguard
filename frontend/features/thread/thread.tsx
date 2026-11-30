@@ -5,9 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { Composer, productPhotos } from '@/features/composer/composer';
-import { buildGraph, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
+import { buildGraph, buildTree, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
 import { Pipeline } from '@/features/pipeline/pipeline';
-import { VerdictCard } from '@/features/report/verdict-card';
+import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
@@ -86,7 +86,8 @@ function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | F
 }
 
 export function Thread({ caseId }: { caseId: string }) {
-	const { status, reloadCases, upsertCase } = useShell();
+	const { status, reloadCases, upsertCase, cases } = useShell();
+	const caseTitle = cases?.find((c) => c.id === caseId)?.title;
 	const toast = useToast();
 	const [items, setItems] = useState<Item[] | null>(null);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -619,7 +620,7 @@ export function Thread({ caseId }: { caseId: string }) {
 						if (it.kind === 'check')
 							return (
 								<div key={it.id} className={s.check}>
-									<Pipeline nodes={buildGraph(it.run)} running={it.running} seconds={it.seconds} startFolded={it.restored} onSettled={() => reveal(it.id)} />
+									<Pipeline nodes={buildGraph(it.run)} tree={buildTree(it.run)} a={it.run.a} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.restored} onSettled={() => reveal(it.id)} />
 									{it.running && it.run.extract.phase === 'run' && status?.backend === 'ollama' && (
 										<div className={s.status} role="status">
 											<span className={s.typing} />
@@ -629,7 +630,7 @@ export function Thread({ caseId }: { caseId: string }) {
 									{it.stopped && <div className={s.status}>Đã dừng.</div>}
 									{it.shown && it.run.a && (
 										<div className={s.reveal}>
-											<VerdictCard caseId={caseId} a={it.run.a} attachments={attachments} />
+											<VerdictCard caseId={caseId} a={it.run.a} attachments={attachments} onChange={(a) => patchCheck(it.id, { run: { ...it.run, a } })} />
 										</div>
 									)}
 									{!it.running && !it.stopped && ((!it.run.a && it.run.failed) || (it.run.extract.st === 'err' && status?.available)) && (
@@ -698,6 +699,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			</Stage>
 			<Dock>
 				<Composer
+					head={verdict && <Kpis a={verdict} />}
 					busy={busy}
 					onStop={() => abort.current?.abort()}
 					onSend={(text, evidence, files) => void send(text, evidence, files)}

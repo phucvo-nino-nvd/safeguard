@@ -16,7 +16,7 @@ from core.config import Config
 from detectors.schema import Severity
 from intake.parser import parse_file
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _run(name: str):

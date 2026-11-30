@@ -53,3 +53,11 @@ def test_explore_stops_at_the_probe_budget(monkeypatch):
     monkeypatch.setattr(E, "_probe", _fake_probe(tree))
     nodes = E.explore_case(FakeStore(["https://a.vn"]), "s", Config())
     assert len(nodes) == E.MAX_PROBES
+
+
+def test_garbled_model_text_is_dropped_before_display():
+    assert E._garbled("đánh giá đánh                     ...;            ...  ")
+    assert E._garbled("chứng của c c  đánh  giá  đánh  bảo bảo c c  đánh c phải c phải c phien c t c không không không")
+    assert E._garbled("Có thể được các       ")
+    assert not E._garbled("Trang Modern Slavery Statement của Booking Holdings, công ty sở hữu Booking.com, Priceline, Agoda, ... cung cấp báo cáo.")
+    assert not E._garbled("Thu thập rất nhiều loại dữ liệu cá nhân, bao gồm hộ chiếu, số thẻ, vị trí GPS.")

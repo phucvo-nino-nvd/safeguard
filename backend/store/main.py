@@ -39,12 +39,6 @@ _INITIALIZED_SESSION_DBS: set[str] = set()
 _CACHE_LOCK = threading.Lock()
 
 
-def reset_session_db_init_cache() -> None:
-    """Clear cached session DB schema-init paths."""
-    with _DB_INIT_LOCK:
-        _INITIALIZED_SESSION_DBS.clear()
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

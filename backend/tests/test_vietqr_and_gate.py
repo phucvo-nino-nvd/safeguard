@@ -18,7 +18,6 @@ from intake.vietqr import (
     VN_BANK_BINS,
     build_vietqr,
     crc16_ccitt,
-    format_vietqr_line,
     format_vnd,
     parse_tlv,
     parse_vietqr,

@@ -1,68 +1,378 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon';
+import { Logo } from './logo';
 import { cx } from '@/lib/format';
-import type { FlowNode, Phase, Status } from './graph';
+import type { Assessment } from '@/shared/api/client';
+import type { Branch, FlowNode, Leaf, Status } from './graph';
 import s from './pipeline.module.css';
 
-const LABEL: Record<Status, string> = { ok: 'Xong', hit: 'Có dấu hiệu', nomatch: 'Không khớp', off: 'Chưa kiểm tra', err: 'Lỗi' };
-const SPREAD = 13;
+const LABEL: Record<Status, string> = { hit: 'Có dấu hiệu', err: 'Lỗi', ok: 'Đã kiểm tra', nomatch: 'Không khớp', off: 'Chưa kiểm tra' };
+const FILL: Record<Status, number> = { hit: 1, err: 2, off: 2, nomatch: 3, ok: 3 };
+const WEIGHT: Record<Status, number> = { hit: 1, err: 0.7, off: 0.5, nomatch: 0.3, ok: 0.2 };
+const STATS = ['score', 'lookup', 'detect', 'intake', 'deep', 'extract'];
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 type Box = { x: number; y: number; w: number; h: number };
-type Edge = { key: string; d: string; kind: string; on: boolean };
-type Props = { nodes: FlowNode[]; running: boolean; seconds: number | null; startFolded?: boolean; onSettled?: () => void };
+type Edge = { key: string; d: string; on: boolean; delay: number; lit?: boolean; end?: [number, number]; color?: string };
+type Pick = { tree: Branch[]; sel?: Branch; leaf?: Leaf; onPick: (id: string) => void; onLeaf: (id: string | null) => void };
+type Props = { nodes: FlowNode[]; tree: Branch[]; a?: Assessment; title?: string; running: boolean; seconds: number | null; startFolded?: boolean; onSettled?: () => void };
 
-function edgeKind(src: FlowNode, dst: FlowNode) {
-	if (src.phase === 'done' && (src.st === 'hit' || src.st === 'off' || src.st === 'err')) return src.st;
-	if (dst.phase === 'done' && (dst.st === 'off' || dst.st === 'err')) return dst.st;
-	return '';
+const count = (b: Branch) => (b.phase === 'done' || b.leaves.length ? b.leaves.length : '··');
+const vars = (v: Record<string, string | number>) => v as CSSProperties;
+
+const ROW = 40;
+const RADIUS = ROW * 11.5;
+
+function stem(x1: number, y1: number, b: Box) {
+	const x2 = b.x;
+	const y2 = b.y + b.h / 2;
+	const k = (x2 - x1) * 0.42;
+	return `M${x1},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2},${y2}`;
 }
 
-function layout(nodes: FlowNode[], boxes: Map<string, Box>): Edge[] {
-	const mid = (id: string) => boxes.get(id)!.y + boxes.get(id)!.h / 2;
-	const pairs = nodes.flatMap((n) => n.from.filter((a) => boxes.has(a) && boxes.has(n.id)).map((a) => ({ a, b: n.id, y1: 0, y2: 0 })));
-	const spread = (key: 'a' | 'b') => {
-		const groups = new Map<string, typeof pairs>();
-		for (const p of pairs) groups.set(p[key], [...(groups.get(p[key]) ?? []), p]);
-		const other = key === 'a' ? 'b' : 'a';
-		for (const [id, group] of groups) {
-			group.sort((p, q) => mid(p[other]) - mid(q[other]));
-			const gap = Math.min(SPREAD, (boxes.get(id)!.h - 16) / Math.max(group.length - 1, 1));
-			group.forEach((p, i) => {
-				p[key === 'a' ? 'y1' : 'y2'] = mid(id) + (i - (group.length - 1) / 2) * gap;
-			});
-		}
-	};
-	spread('a');
-	spread('b');
-	const byId = new Map(nodes.map((n) => [n.id, n]));
-	return pairs.map((p) => {
-		const ra = boxes.get(p.a)!;
-		const rb = boxes.get(p.b)!;
-		const x1 = ra.x + ra.w;
-		const x2 = rb.x;
-		const dx = (x2 - x1) / 2;
-		const dst = byId.get(p.b)!;
-		return {
-			key: `${p.a}>${p.b}`,
-			d: `M${x1},${p.y1} C${x1 + dx},${p.y1} ${x2 - dx},${p.y2} ${x2},${p.y2}`,
-			kind: edgeKind(byId.get(p.a)!, dst),
-			on: dst.phase !== 'wait',
-		};
-	});
+function twig(x1: number, y1: number, b: Box) {
+	const x2 = b.x - 9;
+	const y2 = b.y + b.h / 2;
+	const w = x2 - x1;
+	const h = y2 - y1;
+	return { d: `M${x1},${y1} C${x1 + w * 0.45},${y1 + h * 0.05} ${x2 - w * 0.55},${y2 - h * 0.25} ${x2},${y2}`, end: [x2, y2] as [number, number], tilt: Math.min(1, Math.abs(h) / (RADIUS * 0.7)) };
 }
 
-function statusLine(n: FlowNode) {
-	if (n.phase === 'run') return <i>Đang chạy</i>;
-	if (n.phase === 'wait') return null;
-	if (!n.st || (n.id === 'score' && n.st !== 'err')) return n.note;
+const Glyph = ({ l }: { l: { icon: Leaf['icon']; logo?: Leaf['logo'] } }) => (l.logo ? <Logo k={l.logo} /> : <Icon name={l.icon} />);
+
+function Bars({ st }: { st: Status }) {
+	return (
+		<span className={s.bars} data-st={st}>
+			{[0, 1, 2].map((i) => (
+				<i key={i} className={i < FILL[st] ? s.fill : undefined} />
+			))}
+		</span>
+	);
+}
+
+function Detail({ branch, leaf }: { branch?: Branch; leaf?: Leaf }) {
+	if (leaf)
+		return (
+			<>
+				<small className={s.kicker}>
+					<Glyph l={leaf} />
+					{branch?.title}
+				</small>
+				<b className={s.dTitle}>{leaf.title}</b>
+				<span className={s.pill} data-st={leaf.st}>
+					{LABEL[leaf.st]}
+				</span>
+				{leaf.sub && <p className={s.dim}>{leaf.sub}</p>}
+				{leaf.note && <p>{leaf.note}</p>}
+				{leaf.quote && <blockquote>“{leaf.quote}”</blockquote>}
+				{leaf.url && (
+					<a className={s.explore} href={leaf.url} target="_blank" rel="noopener noreferrer nofollow">
+						Mở trang <Icon name="caret-right" />
+					</a>
+				)}
+			</>
+		);
+	if (!branch) return null;
+	const tally = (Object.keys(LABEL) as Status[]).map((k) => [k, branch.leaves.filter((l) => l.st === k).length] as const).filter(([, n]) => n);
 	return (
 		<>
-			<i>{LABEL[n.st]}</i>
-			{n.note}
+			<small className={s.kicker}>
+				<Icon name={branch.icon} />
+				Nhóm
+			</small>
+			<b className={s.dTitle}>{branch.title}</b>
+			<div className={s.big}>
+				<b>{count(branch)}</b>
+				<small>mục</small>
+			</div>
+			{branch.phase === 'run' ? (
+				<p className={s.dim}>Đang chạy…</p>
+			) : (
+				<ul className={s.tally}>
+					{tally.map(([k, n]) => (
+						<li key={k} data-st={k}>
+							<i />
+							{LABEL[k]}
+							<b>{n}</b>
+						</li>
+					))}
+				</ul>
+			)}
+			{branch.leaves.length > 0 && <p className={s.dim}>Chọn một mục để xem chi tiết.</p>}
 		</>
+	);
+}
+
+function Tree({ tree, sel, leaf, onPick, onLeaf, nodes, title, zoom = 1, wide = false, aside }: Pick & { nodes: FlowNode[]; title?: string; zoom?: number; wide?: boolean; aside?: ReactNode }) {
+	const [view, setView] = useState<{ edges: Edge[]; grad: [number, number]; arc: Record<string, [number, number]> }>({ edges: [], grad: [0, 1], arc: {} });
+	const [intro, setIntro] = useState(true);
+	const stage = useRef<HTMLDivElement>(null);
+	const els = useRef(new Map<string, HTMLElement>());
+	const gid = `g${useId().replace(/:/g, '')}`;
+	const ref = (id: string) => (el: HTMLElement | null) => {
+		if (el) els.current.set(id, el);
+		else els.current.delete(id);
+	};
+	useEffect(() => {
+		const id = setTimeout(() => setIntro(false), 1800);
+		return () => clearTimeout(id);
+	}, []);
+	const base = intro ? 1.05 : 0.05;
+	const score = nodes.find((n) => n.id === 'score');
+	const ready = score?.phase === 'done' && score.score != null;
+	const hits = tree.find((b) => b.id === 'score')?.leaves.length ?? 0;
+
+	const draw = useCallback(() => {
+		const el = stage.current;
+		if (!el) return;
+		const box = el.getBoundingClientRect();
+		if (!box.width) return;
+		const at = (id: string): Box | null => {
+			const r = els.current.get(id)?.getBoundingClientRect();
+			return r ? { x: (r.left - box.left) / zoom, y: (r.top - box.top) / zoom, w: r.width / zoom, h: r.height / zoom } : null;
+		};
+		const orb = at('orb');
+		const edges: Edge[] = [];
+		tree.forEach((b, i) => {
+			const bb = at(`b-${b.id}`);
+			if (orb && bb) edges.push({ key: `core>${b.id}`, d: stem(orb.x + orb.w + 6, orb.y + orb.h / 2, bb), on: b.phase !== 'wait', delay: 0.2 + i * 0.1, lit: b.id === sel?.id });
+		});
+		const sb = sel && at(`b-${sel.id}`);
+		const list = at('leaves');
+		let grad: [number, number] = [0, 1];
+		const arc: Record<string, [number, number]> = {};
+		if (sel && sb && list) {
+			grad = [sb.x + sb.w, sb.x + sb.w + 120];
+			const pad = parseFloat(getComputedStyle(els.current.get('leaves')!).paddingLeft) || 0;
+			const x0 = list.x + pad;
+			const cy = orb ? orb.y + orb.h / 2 : sb.y + sb.h / 2;
+			const r = x0 - (orb ? orb.x + orb.w / 2 : sb.x);
+			sel.leaves.forEach((l, i) => {
+				const lb = at(`l-${l.id}`);
+				if (!lb) return;
+				const y = lb.y + lb.h / 2;
+				const dy = Math.min(Math.abs(y - cy), r);
+				const off = Math.min(pad - 24, r - Math.sqrt(r * r - dy * dy));
+				arc[l.id] = [-Math.round(off), Math.round(Math.max(0.35, 1 - Math.max(0, dy / r - 0.3) * 3) * 100) / 100];
+				if (y < list.y || y > list.y + list.h) return;
+				const tw = twig(sb.x + sb.w, sb.y + sb.h / 2, { ...lb, x: x0 - off });
+				edges.push({ key: `${sel.id}>${l.id}`, d: tw.d, end: tw.end, color: `color-mix(in srgb, #ecd29c ${Math.round(tw.tilt * 100)}%, #93e2ea)`, on: true, delay: base + Math.min(i, 20) * 0.04, lit: true });
+			});
+		}
+		const next = { edges, grad, arc };
+		setView((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+	}, [tree, sel, base, zoom]);
+
+	useLayoutEffect(draw, [draw]);
+	useEffect(() => {
+		const el = stage.current;
+		if (!el) return;
+		const ro = new ResizeObserver(draw);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [draw]);
+
+	return (
+		<div className={cx(s.tree, wide && s.wide)}>
+			<div className={s.scroll}>
+				<div className={s.stage} ref={stage} style={zoom !== 1 ? { transform: `scale(${zoom})` } : undefined}>
+					<svg className={s.svg} aria-hidden="true">
+						<defs>
+							<linearGradient id={gid} gradientUnits="userSpaceOnUse" x1={view.grad[0]} x2={view.grad[1]} y1="0" y2="0">
+								<stop offset="0" stopColor="#fff6dc" />
+								<stop offset="1" stopColor="#fff6dc" stopOpacity="0" />
+							</linearGradient>
+							<radialGradient id={`${gid}d`} cx=".35" cy=".35" r=".75">
+								<stop offset="0" stopColor="#fff3cf" />
+								<stop offset=".45" stopColor="#d8b46e" />
+								<stop offset="1" stopColor="#6b4e1f" />
+							</radialGradient>
+						</defs>
+						{view.edges.map((e) => (
+							<g key={e.key} className={cx(s.e, e.on && s.on, e.lit && s.lit, e.end && s.twig)} style={vars({ '--d': `${e.delay}s`, ...(e.color ? { '--c': e.color } : {}) })}>
+								<path className={s.co} d={e.d} pathLength={1} />
+								{e.end && <path className={s.sheen} d={e.d} style={{ stroke: `url(#${gid})` }} />}
+								<path className={s.gl} d={e.d} pathLength={1} />
+								{e.end && <circle className={s.dot} cx={e.end[0]} cy={e.end[1]} r={3.6} fill={`url(#${gid}d)`} />}
+							</g>
+						))}
+					</svg>
+					<div className={s.core}>
+						<div className={s.coreHead}>
+							{title && <b>{title}</b>}
+							<span>{score?.phase === 'done' ? <>Điểm <em>{ready ? score.score : '··'}</em> / 100</> : 'Đang chấm điểm…'}</span>
+						</div>
+						<button type="button" className={cx(s.globe, score?.phase === 'run' && s.run)} onClick={() => onLeaf(null)} aria-label={ready ? `Điểm ${score.score}/100, ${score.note}` : 'Đang chấm điểm'}>
+							<span className={s.disk} aria-hidden="true" />
+							<span className={s.fur} aria-hidden="true" />
+							<span className={cx(s.fur, s.fur2)} aria-hidden="true" />
+							<span className={s.orb} ref={ref('orb')} />
+						</button>
+						{score?.phase === 'done' && (
+							<div className={s.coreTags} data-sev={score.sev}>
+								<i>{score.note}</i>
+								<small>{hits} dấu hiệu</small>
+							</div>
+						)}
+					</div>
+					<div className={s.branches}>
+						{tree.map((b, i) => (
+							<button
+								key={b.id}
+								type="button"
+								ref={ref(`b-${b.id}`)}
+								className={cx(s.branch, b.id === sel?.id && s.sel, b.phase === 'run' && s.run, b.phase === 'wait' && s.wait)}
+								data-st={b.phase === 'done' ? b.st : undefined}
+								style={vars({ '--i': i })}
+								aria-pressed={b.id === sel?.id}
+								onClick={() => onPick(b.id)}
+							>
+								<span className={s.bTop}>
+									<span className={cx(s.bIc, s.glass)}>
+										<Icon name={b.icon} />
+									</span>
+									<b>{count(b)}</b>
+								</span>
+								<span className={s.bLabel}>{b.title}</span>
+							</button>
+						))}
+					</div>
+					<ul className={s.leaves} ref={ref('leaves')} onScroll={draw} onAnimationEnd={draw}>
+						{sel?.leaves.map((l, i) => {
+							const [x, o] = view.arc[l.id] ?? [0, 1];
+							return (
+								<li key={`${sel.id}-${l.id}`} style={vars({ '--d': `${base + 0.3 + Math.min(i, 20) * 0.04}s`, '--x': `${x}px`, '--o': o })}>
+									<button
+										type="button"
+										ref={ref(`l-${l.id}`)}
+										className={cx(s.leaf, l.id === leaf?.id && s.sel)}
+										data-st={l.st}
+										aria-pressed={l.id === leaf?.id}
+										title={l.sub ? `${l.title} · ${l.sub}` : l.title}
+										onClick={() => onLeaf(l.id === leaf?.id ? null : l.id)}
+									>
+										<span className={s.glass}>
+											<Glyph l={l} />
+										</span>
+										<b>{l.title}</b>
+										<span className={s.leafMeta}>
+											{l.sub && <small>{l.sub}</small>}
+											<Bars st={l.st} />
+										</span>
+									</button>
+								</li>
+							);
+						})}
+						{sel?.phase === 'done' && !sel.leaves.length && <li className={s.empty}>Không thấy mục nào · không có nghĩa là an toàn</li>}
+					</ul>
+				</div>
+			</div>
+			{aside && (
+				<aside className={s.panel} aria-live="polite">
+					{aside}
+				</aside>
+			)}
+		</div>
+	);
+}
+
+function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; score?: FlowNode }) {
+	const all = tree.flatMap((b) => b.leaves);
+	const st = leaf?.st ?? sel?.st;
+	const stats = STATS.map((id) => tree.find((b) => b.id === id)).filter((b): b is Branch => !!b).slice(0, 4);
+	return (
+		<>
+			<section className={s.card} aria-live="polite">
+				<small className={s.kicker}>
+					<Glyph l={leaf ?? sel ?? { icon: 'gauge' }} />
+					{leaf ? sel?.title : 'Nhóm đang xem'}
+				</small>
+				<h4>{leaf?.title ?? sel?.title}</h4>
+				<div className={s.meta}>
+					{st && (
+						<span className={s.pill} data-st={st}>
+							{LABEL[st]}
+						</span>
+					)}
+					<span>{leaf ? leaf.sub : `${sel?.leaves.length ?? 0} mục đã kiểm tra`}</span>
+					{leaf?.url && (
+						<a className={s.explore} href={leaf.url} target="_blank" rel="noopener noreferrer nofollow">
+							Mở trang <Icon name="caret-right" />
+						</a>
+					)}
+				</div>
+				{leaf?.quote && <blockquote>“{leaf.quote}”</blockquote>}
+			</section>
+			<section className={cx(s.card, s.rate)}>
+				<header>
+					<span>Điểm rủi ro</span>
+					{score?.phase === 'done' && <i data-sev={score.sev}>{score.note}</i>}
+				</header>
+				<div className={s.rateRow}>
+					<b>{score?.phase === 'done' && score.score != null ? score.score : '··'}</b>
+					<small>/100</small>
+					<span className={s.spark} aria-hidden="true">
+						{all.slice(0, 48).map((l, i) => (
+							<i key={i} data-st={l.st} style={{ height: `${18 + WEIGHT[l.st] * 82}%` }} />
+						))}
+					</span>
+				</div>
+			</section>
+			<div className={s.stats}>
+				{stats.map((b) => (
+					<button key={b.id} type="button" className={cx(s.stat, b.id === sel?.id && s.sel)} data-st={b.st} onClick={() => onPick(b.id)}>
+						<Icon name={b.icon} />
+						<b>{count(b)}</b>
+						<small>{b.title}</small>
+					</button>
+				))}
+			</div>
+			<section className={s.card}>
+				<small className={s.kicker}>
+					<Icon name="list-magnifying-glass" />
+					Phân tích
+				</small>
+				<p>{leaf?.note || a?.summary || 'Đang phân tích…'}</p>
+			</section>
+		</>
+	);
+}
+
+function Workspace(props: Pick & { nodes: FlowNode[]; a?: Assessment; title?: string; onClose: () => void }) {
+	const [zoom, setZoom] = useState(1);
+	const step = (d: number) => setZoom((z) => Math.min(1.4, Math.max(0.6, Math.round((z + d) * 10) / 10)));
+	return (
+		<div className={s.ws} role="dialog" aria-label="Sơ đồ kiểm tra">
+			<header className={s.wsBar}>
+				<button className={s.tool} type="button" aria-label="Quay lại cuộc trò chuyện" title="Quay lại" onClick={props.onClose}>
+					<Icon name="arrow-left" />
+				</button>
+				<b>{props.title ?? 'Sơ đồ kiểm tra'}</b>
+				<div className={s.tools}>
+					<button className={s.tool} type="button" aria-label="Thu nhỏ" title="Thu nhỏ" onClick={() => step(-0.1)}>
+						<Icon name="minus" />
+					</button>
+					<button className={s.tool} type="button" aria-label="Phóng to" title="Phóng to" onClick={() => step(0.1)}>
+						<Icon name="plus" />
+					</button>
+					<button className={s.tool} type="button" aria-label="Vừa khung" title="Vừa khung" onClick={() => setZoom(1)}>
+						<Icon name="corners-out" />
+					</button>
+				</div>
+				<button className={s.tool} type="button" aria-label="Đóng sơ đồ" title="Đóng (Esc)" onClick={props.onClose}>
+					<Icon name="x" />
+				</button>
+			</header>
+			<div className={s.wsCanvas}>
+				<Tree {...props} zoom={zoom} wide />
+			</div>
+			<aside className={s.wsPane}>
+				<Pane {...props} score={props.nodes.find((n) => n.id === 'score')} />
+			</aside>
+		</div>
 	);
 }
 
@@ -79,48 +389,29 @@ function ElapsedTimer({ running, seconds }: { running: boolean; seconds: number 
 	return <>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</>;
 }
 
-export function Pipeline({ nodes, running, seconds, startFolded = false, onSettled }: Props) {
+export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded = false, onSettled }: Props) {
 	const [folded, setFolded] = useState(startFolded);
-	const [step, setStep] = useState<number | null>(null);
-	const [edges, setEdges] = useState<Edge[]>([]);
-	const stage = useRef<HTMLDivElement>(null);
-	const els = useRef(new Map<string, HTMLDivElement>());
+	const [replays, setReplays] = useState(0);
+	const [pick, setPick] = useState<string | null>(null);
+	const [leafId, setLeafId] = useState<string | null>(null);
+	const [open, setOpen] = useState(false);
 	const settled = useRef(onSettled);
 	const was = useRef(running);
 	settled.current = onSettled;
 
-	const cols = Array.from(new Set(nodes.map((n) => n.col))).sort((x, y) => x - y);
-	const phaseOf = (n: FlowNode): Phase => {
-		const rank = cols.indexOf(n.col);
-		if (step === null || rank === 0 || rank < step) return n.phase;
-		return rank === step ? 'run' : 'wait';
+	const sel = tree.find((b) => b.id === pick) ?? tree.find((b) => b.st === 'hit') ?? tree.find((b) => b.phase === 'run') ?? tree[0];
+	const leaf = sel?.leaves.find((l) => l.id === leafId);
+	const picks: Pick = {
+		tree,
+		sel,
+		leaf,
+		onPick: (id) => {
+			setPick(id);
+			setLeafId(null);
+		},
+		onLeaf: setLeafId,
 	};
-	const shown = nodes.map((n) => ({ ...n, phase: phaseOf(n) }));
-	const shownRef = useRef(shown);
-	shownRef.current = shown;
 
-	const draw = useCallback(() => {
-		const el = stage.current;
-		if (!el) return;
-		const box = el.getBoundingClientRect();
-		if (!box.width) return;
-		const boxes = new Map<string, Box>();
-		for (const [id, node] of els.current) {
-			const r = node.getBoundingClientRect();
-			boxes.set(id, { x: r.left - box.left, y: r.top - box.top, w: r.width, h: r.height });
-		}
-		const next = layout(shownRef.current, boxes);
-		setEdges((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-	}, []);
-
-	useLayoutEffect(draw, [nodes, folded, step, draw]);
-	useEffect(() => {
-		const el = stage.current;
-		if (!el) return;
-		const ro = new ResizeObserver(draw);
-		ro.observe(el);
-		return () => ro.disconnect();
-	}, [draw]);
 	useEffect(() => {
 		const ended = was.current && !running;
 		was.current = running;
@@ -135,19 +426,26 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 		return () => clearTimeout(t);
 	}, [running]);
 	useEffect(() => {
-		if (step === null) return;
-		const t = setTimeout(() => setStep(step + 1 >= cols.length ? null : step + 1), 650);
-		return () => clearTimeout(t);
-	}, [step, cols.length]);
+		if (!open) return;
+		const root = document.documentElement;
+		root.dataset.flow = 'open';
+		const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+		addEventListener('keydown', key);
+		return () => {
+			delete root.dataset.flow;
+			removeEventListener('keydown', key);
+		};
+	}, [open]);
 
 	const replay = () => {
 		setFolded(false);
-		setStep(reduced() || cols.length < 2 ? null : 1);
+		setReplays((n) => n + 1);
 	};
 	const groups = nodes.filter((n) => n.col === 0);
 	const inputs = groups.reduce((n, g) => n + (g.count ?? 1), 0);
 	const modules = nodes.length - groups.length;
 	const failed = nodes.some((n) => n.id === 'score' && n.st === 'err');
+	const target = open ? document.querySelector('[data-main]') : null;
 
 	return (
 		<section className={cx(s.flow, folded && s.folded)} aria-label="Luồng kiểm tra">
@@ -166,7 +464,7 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 					<header className={s.head}>
 						<div>
 							<h3>Luồng kiểm tra</h3>
-							<p>Bằng chứng đi qua từng module. Điểm do code tính, trợ lý chỉ giải thích.</p>
+							<p>Bấm vào từng nhóm để xem các mục đã kiểm tra. Điểm do code tính, trợ lý chỉ giải thích.</p>
 						</div>
 						<dl className={s.kpi}>
 							<div>
@@ -185,6 +483,9 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 							</div>
 						</dl>
 						<div className={cx(s.btns, running && s.hide)} aria-hidden={running || undefined}>
+							<button className={s.knob} type="button" aria-label="Mở rộng sơ đồ" title="Mở rộng" onClick={() => setOpen(true)}>
+								<Icon name="arrows-out-simple" />
+							</button>
 							<button className={s.knob} type="button" aria-label="Phát lại luồng" title="Phát lại" onClick={replay}>
 								<Icon name="arrows-clockwise" />
 							</button>
@@ -193,57 +494,10 @@ export function Pipeline({ nodes, running, seconds, startFolded = false, onSettl
 							</button>
 						</div>
 					</header>
-					<div className={s.scroll}>
-						<div className={s.stage} ref={stage}>
-							<svg className={s.svg} aria-hidden="true">
-								{edges.map((e) => (
-									<g key={e.key} className={cx(s.e, e.kind && s[e.kind], e.on && s.on)}>
-										<path className={s.rb} d={e.d} pathLength={1} />
-										<path className={s.co} d={e.d} pathLength={1} />
-										<path className={s.gl} d={e.d} pathLength={1} />
-									</g>
-								))}
-							</svg>
-							<div className={s.cols}>
-								{cols.map((c) => (
-									<div key={c} className={cx(s.col, nodes.filter((n) => n.col === c).length > 2 && s.dense)}>
-										{shown
-											.filter((n) => n.col === c)
-											.map((n) => (
-												<div
-													key={n.id}
-													ref={(el) => {
-														if (el) els.current.set(n.id, el);
-														else els.current.delete(n.id);
-													}}
-													className={cx(s.node, n.phase !== 'wait' && s.show, n.phase === 'run' && s.run, n.id === 'score' && s.out)}
-													data-st={n.phase === 'done' ? (n.id === 'score' && n.score != null ? 'score' : n.st) : undefined}
-													data-sev={n.sev}
-													title={n.phase === 'done' && n.note ? `${n.title}: ${n.note}` : undefined}
-												>
-													<span className={s.nodeIc}>
-														<Icon name={n.icon} />
-													</span>
-													<span className={s.tx}>
-														<b>{n.title}</b>
-														{n.sub && <small>{n.sub}</small>}
-													</span>
-													{n.id === 'score' && (
-														<span className={s.score}>
-															<b>{n.phase === 'done' && n.score != null ? n.score : '··'}</b>
-															<small>/100</small>
-														</span>
-													)}
-													{c > 0 && <span className={s.st}>{statusLine(n)}</span>}
-												</div>
-											))}
-									</div>
-								))}
-							</div>
-						</div>
-					</div>
+					<Tree key={replays} {...picks} nodes={nodes} title={title} aside={<Detail branch={sel} leaf={leaf} />} />
 				</div>
 			</div>
+			{target && createPortal(<Workspace {...picks} nodes={nodes} a={a} title={title} onClose={() => setOpen(false)} />, target)}
 		</section>
 	);
 }

@@ -192,7 +192,7 @@ def test_local_tools_always_permitted(tmp):
 def _analyzed_fixture():
     from pathlib import Path
     from assessor.main import analyze_file
-    return analyze_file(Path(__file__).parent / "fixtures" / "spoofed_paypal.eml", load_config())
+    return analyze_file(Path(__file__).parents[1] / "fixtures" / "spoofed_paypal.eml", load_config())
 
 
 def test_analyze_content_artifact_id_beats_kind(tmp):

@@ -94,10 +94,6 @@ def _searxng_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bo
             for i in results[:limit]], True
 
 
-def _searxng(query: str, config: Config, limit: int) -> list[dict]:
-    return _searxng_raw(query, config, limit)[0]
-
-
 def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:
     from detectors.analyzers.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
@@ -116,10 +112,6 @@ def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict],
         if len(out) >= limit:
             break
     return out, True
-
-
-def _duckduckgo(query: str, config: Config, limit: int) -> list[dict]:
-    return _duckduckgo_raw(query, config, limit)[0]
 
 
 def _unwrap(href: str) -> Optional[str]:

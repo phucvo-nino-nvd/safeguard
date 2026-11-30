@@ -1,7 +1,6 @@
 """Tests for the AI-authorship ensemble analyzer.
 
-These run on the INSTALLED stack only: no transformers/torch (perplexity) and no
-reachable LLM backend (judge). Everything asserted here must hold from the pure
+These run on the INSTALLED stack only: no transformers/torch (perplexity). Everything asserted here must hold from the pure
 statistical stylometry signals alone.
 """
 
@@ -16,14 +15,13 @@ from core.config import Config
 from detectors.schema import Category, Severity
 from intake.schema import EmailArtifact
 from intake.parser import parse_file
-from detectors import judge as llm_judge
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 @pytest.fixture
 def config() -> Config:
-    # Defaults: perplexity + judge disabled -> statistical signals only.
+    # Defaults: perplexity disabled -> statistical signals only.
     return Config()
 
 
@@ -69,11 +67,10 @@ def test_ai_written_scores_above_benign(config: Config) -> None:
     ai = _authorship("ai_written_phish.eml", config)
     benign = _authorship("benign_transactional.eml", config)
 
-    # Only statistical signals should have run (no perplexity, no judge).
+    # Only statistical signals should have run (no perplexity).
     names = {s["name"] for s in ai["signals"]}
     assert names <= {"burstiness", "stylometry"}
     assert ai.get("perplexity") is None
-    assert ai.get("judge") is None
 
     # The star assertion.
     assert ai["p_ai"] > benign["p_ai"]
@@ -155,32 +152,6 @@ def test_html_only_body_is_analysable(config: Config) -> None:
     au = AiAuthorshipAnalyzer().analyze(art, config)[0].evidence["authorship"]
     assert au["stylometry"]["n_words"] > 20  # HTML was stripped and measured
     assert au["p_ai"] > 0.0
-
-
-# --------------------------------------------------------------------------- #
-# LLM judge degrades gracefully with no backend.
-# --------------------------------------------------------------------------- #
-def test_judge_unavailable_by_default(config: Config) -> None:
-    # Default backend is 'ollama' with a localhost URL; available() is a cheap
-    # probe (requests present) but judge() must return None with nothing listening.
-    out = llm_judge.judge("some text", config)
-    assert out is None or ("p_ai" in out)
-
-
-def test_judge_disabled_leaves_no_judge_signal(config: Config) -> None:
-    # With enable_judge False (default) the judge signal must be absent entirely.
-    au = _authorship("ai_written_phish.eml", config)
-    assert au["judge"] is None
-    assert all(s["name"] != "judge" for s in au["signals"])
-
-
-def test_judge_coerce_parses_messy_json() -> None:
-    parsed = llm_judge._coerce('Here is my verdict: {"p_ai": 1.4, "phishing_intent": "0.9", "reasoning": "x"}')
-    assert parsed is not None
-    assert parsed["p_ai"] == 1.0  # clamped
-    assert parsed["phishing_intent"] == 0.9
-    assert llm_judge._coerce("not json at all") is None
-    assert llm_judge._coerce('{"reasoning": "no p_ai here"}') is None
 
 
 def test_an_uncertain_guess_is_not_a_risk_signal(config: Config, monkeypatch) -> None:

@@ -301,7 +301,7 @@ export function Shell({ children }: { children: ReactNode }) {
 					</div>
 				</aside>
 				<button className={s.scrim} type="button" aria-label="Đóng thanh bên" tabIndex={-1} onClick={() => setNav(false)} />
-				<main className={s.main}>{children}</main>
+				<main className={s.main} data-main>{children}</main>
 				<CallShieldDrawer open={shieldOpen} onClose={() => setShieldOpen(false)} onRecordCta={handleRecordCta} />
 			</div>
 		</ShellContext.Provider>

@@ -1,7 +1,6 @@
 """Local-LLM chat client: multi-turn, vision, tool-calling, streaming.
 
-Supersedes the transport in :mod:`detectors.judge` for the assistant's needs (``judge.py`` is
-left untouched and keeps its single-shot ``/api/generate`` path). Talks to Ollama ``/api/chat``
+Talks to Ollama ``/api/chat``
 (which carries ``messages``, base64 ``images`` for vision, and ``tools`` for function-calling)
 and OpenAI-compatible ``/chat/completions``. Every failure is caught and surfaced as
 ``ChatResult(error=...)`` — the assistant never crashes on a model/network problem.

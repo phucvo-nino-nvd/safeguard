@@ -134,12 +134,6 @@ _INTEL_INIT_LOCK = threading.Lock()
 _INITIALIZED_INTEL_DBS: set[str] = set()
 
 
-def reset_intel_db_init_cache() -> None:
-    """Clear cached ThreatIntel DB schema-init paths."""
-    with _INTEL_INIT_LOCK:
-        _INITIALIZED_INTEL_DBS.clear()
-
-
 class ThreatIntelStore:
     """Local SQLite reputation store with offline-first bootstrap + optional live sync."""
 

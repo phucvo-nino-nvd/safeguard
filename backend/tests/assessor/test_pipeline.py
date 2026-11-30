@@ -8,7 +8,7 @@ from core.config import load_config
 from assessor.schema import AnalysisResult
 from assessor.main import analyze_file
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _scores():

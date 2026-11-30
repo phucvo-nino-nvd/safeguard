@@ -12,7 +12,6 @@ import numpy as np
 import assessor.main as assessor_main
 from core import settings_store as S
 from core.config import load_config
-from detectors import judge as detector_judge
 from detectors import vision_inspect
 from extractor import main as extractor_main
 from intake import audio as intake_audio
@@ -257,28 +256,8 @@ def test_build_memory_caps_truncates_and_drops_orphaned_tools(tmp_path):
     assert llm_client_mod._openai_tool_messages([{"role": "tool", "content": "orphan"}]) == []
 
 
-def test_judge_think_false_and_audio_vision_max_tokens(monkeypatch):
-    judge_payloads: list[dict] = []
-
-    def fake_judge_post(url, *, json=None, **kwargs):
-        judge_payloads.append(dict(json or {}))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"response": '{"p_ai": 0.2, "phishing_intent": 0.1, "reasoning": "ok"}'},
-        )
-
-    monkeypatch.setattr(detector_judge, "http_post", fake_judge_post)
-
+def test_audio_vision_max_tokens(monkeypatch):
     cfg = load_config()
-    cfg.llm_judge.backend = "ollama"
-    cfg.llm_judge.model = "qwen3.5:4b"
-    assert detector_judge.judge("Email content to check for AI style.", cfg) is not None
-    assert judge_payloads[-1].get("think") is False
-
-    cfg.llm_judge.model = "llama3.1"
-    assert detector_judge.judge("Email content to check for AI style.", cfg) is not None
-    assert "think" not in judge_payloads[-1]
-
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test-dummy")
 
     audio_payloads: list[dict] = []

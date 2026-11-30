@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Optional
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from core.schema import Model
 
@@ -60,13 +60,14 @@ class Finding(Model):
 class AuthorshipResult(Model):
     """Output of the AI-authorship detector. Probabilistic — a signal, never proof."""
 
+    model_config = ConfigDict(use_enum_values=True, extra="ignore", validate_default=True)
+
     p_ai: float = Field(..., ge=0.0, le=1.0, description="Estimated P(text written by an LLM)")
     confidence: float = Field(..., ge=0.0, le=1.0)
     label: str = Field(..., description="'human', 'ai', or 'uncertain'")
     perplexity: Optional[float] = None
     burstiness: Optional[float] = None
     stylometry: dict[str, Any] = Field(default_factory=dict)
-    judge: Optional[dict[str, Any]] = None
     signals: list[dict[str, Any]] = Field(default_factory=list)
     limitations: str = (
         "Probabilistic and evadable. Short texts, machine translation, and human-edited "

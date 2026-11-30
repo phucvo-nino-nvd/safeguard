@@ -21,7 +21,7 @@ from detectors.schema import Category, Severity
 from intake.schema import SourceType
 from intake.main import ingest_text, ingest_url
 
-FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
 def _smishing_artifact():

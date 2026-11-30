@@ -217,12 +217,6 @@ def cache_set(
             conn.close()
 
 
-def reset_db_init_cache() -> None:
-    """Clear cached DB schema-init paths (useful in tests reusing tmp paths)."""
-    with _CACHE_INIT_LOCK:
-        _INITIALIZED_CACHE_DBS.clear()
-
-
 def is_demo_settings_locked() -> bool:
     """Return True when global settings/feed-sync endpoints are locked down for shared public demos."""
     return os.environ.get("DEMO_LOCK_GLOBAL_SETTINGS", "").strip().lower() in ("1", "true", "yes", "on")

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGraph, type Input } from './graph.ts';
+import { buildGraph, buildTree, type Input } from './graph.ts';
 
 const inputs: Input[] = [
 	{ key: 'i0', kind: 'image', name: 'chat.jpg', phase: 'done', artifactId: 'a1', blocks: 27 },
@@ -131,4 +131,27 @@ test('Issue #8 checks (vietqr ok, market_price miss, product_vision, channel_tru
 	assert.ok(n.score.from.includes('ck-market_price'));
 	assert.ok(n.score.from.includes('ck-product_vision'));
 	assert.ok(n.score.from.includes('ck-channel_trust'));
+});
+
+test('tree branches are the backend stages; leaves are the services each stage called', () => {
+	const ev = [
+		{ evidence_id: 'a1', file: 'chat.jpg', score: null, facts: ['Giá 9tr', 'Cọc 2tr'], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: ['Đòi cọc trước'] }, { name: 'header_forensics', status: 'degraded' as const, found: [] }] },
+		{ evidence_id: 'a3', file: 'pasted text', score: null, facts: [], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: [] }, { name: 'web_live', status: 'error' as const, found: [] }] },
+	];
+	const tree = buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: { ...a, evidence: ev } });
+	const b = Object.fromEntries(tree.map((x) => [x.id, x]));
+	assert.deepEqual(tree.map((x) => x.id), ['intake', 'extract', 'detect', 'lookup', 'score']);
+	assert.deepEqual(b.intake.leaves.map((l) => l.sub), ['Datalab OCR', 'Phân tích link', 'Chữ dán vào', 'Datalab OCR']);
+	assert.deepEqual(b.extract.leaves.map((l) => [l.title, l.st]), [['chat.jpg', 'ok'], ['Chữ dán vào', 'nomatch']]);
+	assert.deepEqual(b.detect.leaves.map((l) => [l.id, l.st]), [['t-scam_patterns', 'hit'], ['t-web_live', 'err']]);
+	assert.equal(b.detect.leaves[0].sub, 'scam_patterns');
+	assert.deepEqual(b.lookup.leaves.map((l) => l.st), ['hit', 'off', 'nomatch', 'off', 'off']);
+	assert.deepEqual(b.lookup.leaves.slice(3).map((l) => l.title), ['Tra số tài khoản', 'Giá thị trường']);
+	assert.deepEqual(b.score.leaves.map((l) => l.icon), ['warning', 'scales']);
+	assert.equal(b.score.st, 'hit');
+});
+
+test('tree branches wait while scoring runs', () => {
+	const tree = buildTree({ inputs: inputs.slice(0, 1), extract: { phase: 'run' }, scoring: 'wait' });
+	assert.deepEqual(tree.map((x) => [x.id, x.phase, x.st]), [['intake', 'done', 'ok'], ['extract', 'run', undefined], ['detect', 'wait', undefined], ['lookup', 'wait', undefined], ['deep', 'wait', undefined], ['score', 'wait', undefined]]);
 });

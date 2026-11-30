@@ -9,7 +9,7 @@ import re
 import requests
 from pydantic import BaseModel, Field
 
-from common.runtime import TTLCache, detect_image_mime, http_post, prepare_vision_image
+from common.runtime import TTLCache, http_post, prepare_vision_image
 from core.config import Config
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
@@ -37,11 +37,6 @@ class ProductVisionReport(BaseModel):
     missing_angles: list[str] = Field(default_factory=list)
     authenticity_flags: list[str] = Field(default_factory=list)
     condition_summary: str = ""
-
-
-def _detect_mime(data: bytes) -> str:
-    """Detect PNG, JPEG, WEBP, or GIF MIME type from magic bytes."""
-    return detect_image_mime(data)
 
 
 def _prepare_image_bytes(data: bytes) -> tuple[bytes, str]:

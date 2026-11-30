@@ -95,16 +95,7 @@ class AttachmentConfig(BaseModel):
 class AiAuthorshipConfig(BaseModel):
     enable_perplexity: bool = False  # needs transformers+torch (heavy)
     perplexity_model: str = "gpt2"
-    enable_judge: bool = False  # needs a reachable LLM backend
     min_chars: int = 200
-
-
-class LlmJudgeConfig(BaseModel):
-    backend: str = Field("ollama", description="'ollama' or 'openai'")
-    model: str = "qwen3.5:4b"
-    base_url: str = "http://localhost:11434"
-    temperature: float = 0.0
-    timeout: float = 60.0
 
 
 class OcrConfig(BaseModel):
@@ -201,7 +192,6 @@ class Config(BaseModel):
     url: UrlAnalyzerConfig = Field(default_factory=UrlAnalyzerConfig)
     attachment: AttachmentConfig = Field(default_factory=AttachmentConfig)
     ai_authorship: AiAuthorshipConfig = Field(default_factory=AiAuthorshipConfig)
-    llm_judge: LlmJudgeConfig = Field(default_factory=LlmJudgeConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     web_live: WebLiveConfig = Field(default_factory=WebLiveConfig)
     platform_verify: PlatformVerifyConfig = Field(default_factory=PlatformVerifyConfig)
