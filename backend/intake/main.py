@@ -231,6 +231,10 @@ def evidence_text(art) -> str:
     return base
 
 
+def looks_like_product(artifact: EmailArtifact) -> bool:
+    return len((artifact.body_text or "").split()) < 12 and not artifact.phones
+
+
 def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailArtifact:
     """Build an artifact from already-extracted text (pasted content / tests). No OCR."""
     return _artifact_from_text(text, source_type, raw_size=len(text.encode("utf-8", "ignore")))

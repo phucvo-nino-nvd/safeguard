@@ -94,8 +94,8 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
             self.finding(
                 id="HEADER_RECEIVED_PATH",
                 severity=Severity.INFO,
-                title="Reconstructed delivery path",
-                description=f"Message traversed {len(hops)} hop(s), newest first.",
+                title="Đường đi của thư",
+                description=f"Thư đi qua {len(hops)} máy chủ, mới nhất trước.",
                 evidence={
                     "hop_count": len(hops),
                     "path_newest_first": path,
@@ -125,12 +125,11 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     severity=Severity.LOW,
                     title="Chặng chuyển thư không có thời gian",
                     description=(
-                        "One or more hops carry no parseable date, so inter-hop timing "
-                        "cannot be validated for those segments."
+                        "Có máy chủ trên đường đi không ghi thời gian, nên không kiểm tra được thời gian ở các đoạn đó."
                     ),
                     evidence={"hop_indices": missing_ts},
                     confidence=0.6,
-                    recommendation="Treat timing-based conclusions on these hops as unknown.",
+                    recommendation="Coi các kết luận dựa trên thời gian ở các đoạn này là chưa rõ.",
                     tags=["received", "timing"],
                 )
             )
@@ -148,13 +147,11 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.MEDIUM,
                         title="Thời gian chuyển thư bị ngược",
                         description=(
-                            f"Hop {h.index} is timestamped {abs(d):.0f}s *before* the older "
-                            "hop below it. A newer hop cannot precede an older one; a "
-                            "Received header was likely forged or reordered."
+                            f"Máy chủ thứ {h.index} có giờ *sớm hơn* máy chủ trước nó {abs(d):.0f} giây. Bước sau không thể xảy ra trước bước trước; một dòng Received có lẽ đã bị làm giả hoặc đảo thứ tự."
                         ),
                         evidence={"hop_index": h.index, "delay_seconds": d},
                         confidence=0.75,
-                        recommendation="Distrust hops at/above this point in the chain.",
+                        recommendation="Đừng tin các máy chủ từ điểm này trở lên trong chuỗi.",
                         tags=["received", "timing", "anomaly"],
                     )
                 )
@@ -165,8 +162,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.LOW,
                         title="Khoảng trễ lớn giữa các chặng chuyển thư",
                         description=(
-                            f"Hop {h.index} sat {d / 3600:.1f}h after the previous hop. "
-                            "Unusually long dwell can indicate a parked or spliced message."
+                            f"Máy chủ thứ {h.index} giữ thư {d / 3600:.1f} giờ sau máy chủ trước. Giữ lâu bất thường có thể là thư bị ghép nối hoặc làm giả."
                         ),
                         evidence={"hop_index": h.index, "delay_seconds": d},
                         confidence=0.5,
@@ -189,9 +185,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.MEDIUM,
                         title="Đường chuyển thư đi vòng qua mạng nội bộ",
                         description=(
-                            "A private/reserved IP appears between two public hops. Internet "
-                            "transit does not detour through private address space; a "
-                            "Received header was likely injected."
+                            "Có IP nội bộ nằm giữa hai máy chủ công khai. Thư đi trên internet không vòng qua mạng nội bộ; nhiều khả năng một dòng Received đã bị chèn vào."
                         ),
                         evidence={
                             "middle_hop_index": ip_hops[i].index,
@@ -200,7 +194,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             "next_ip": ip_hops[i + 1].from_ip,
                         },
                         confidence=0.7,
-                        recommendation="Manually audit the private-IP hop and its neighbours.",
+                        recommendation="Kiểm tra thủ công máy chủ có IP nội bộ và các máy chủ kề bên.",
                         tags=["received", "spoofing", "anomaly"],
                     )
                 )
@@ -214,8 +208,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     severity=Severity.LOW,
                     title="Nơi gửi là địa chỉ IP nội bộ",
                     description=(
-                        f"The oldest hop presents a private/reserved source IP "
-                        f"({oldest.from_ip}) where a public internet sender is expected."
+                        f"Máy chủ gửi đầu tiên có IP nội bộ ({oldest.from_ip}), trong khi lẽ ra phải là IP công khai trên internet."
                     ),
                     evidence={"hop_index": oldest.index, "from_ip": oldest.from_ip},
                     confidence=0.5,
@@ -240,15 +233,14 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     id="HEADER_SPF_FAIL",
                     severity=Severity.MEDIUM,
                     title="Email không qua kiểm tra SPF",
-                    description="The receiving MTA reported SPF=fail: the sending IP is not "
-                    "authorised for the envelope-from domain.",
+                    description="Máy chủ nhận báo SPF=fail: IP gửi thư không được phép gửi thay tên miền này.",
                     category=Category.AUTH,
                     evidence={
                         "declared_spf": auth.declared_spf,
                         "authentication_results": auth.authentication_results_raw,
                     },
                     confidence=0.8,
-                    recommendation="Do not trust the envelope sender; likely spoofed.",
+                    recommendation="Đừng tin địa chỉ người gửi; nhiều khả năng bị giả mạo.",
                     tags=["auth", "spf"],
                 )
             )
@@ -258,8 +250,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     id="HEADER_SPF_SOFTFAIL",
                     severity=Severity.LOW,
                     title="Email không chắc qua kiểm tra SPF",
-                    description="SPF=softfail: the domain's policy discourages but does not "
-                    "forbid this sending IP (~all).",
+                    description="SPF=softfail: tên miền không khuyến khích nhưng cũng không cấm IP này gửi thư (~all).",
                     category=Category.AUTH,
                     evidence={"declared_spf": auth.declared_spf},
                     confidence=0.6,
@@ -274,10 +265,9 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_DKIM_UNVERIFIED",
                     severity=sev,
-                    title=f"Declared DKIM {auth.declared_dkim}",
+                    title=f"Chữ ký DKIM: {auth.declared_dkim}",
                     description=(
-                        "No valid DKIM signature vouches for this message: it is either "
-                        "absent (none) or failed cryptographic verification (fail)."
+                        "Thư không có chữ ký DKIM hợp lệ: hoặc không có, hoặc có nhưng kiểm tra không khớp."
                     ),
                     category=Category.AUTH,
                     evidence={"declared_dkim": auth.declared_dkim},
@@ -293,14 +283,14 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="HEADER_DMARC_FAIL",
                     severity=sev,
-                    title="Declared DMARC fail",
+                    title="DMARC báo thất bại",
                     description=(
-                        "DMARC=fail: the From-domain's published policy was not satisfied, "
-                        "meaning neither an aligned SPF nor an aligned DKIM authenticated the "
-                        "visible sender."
+                        "DMARC=fail: thư không đạt chính sách của tên miền người gửi, "
+                        "nghĩa là cả SPF lẫn DKIM đều không xác thực được người gửi "
+                        "hiển thị."
                         + (
-                            " The From address impersonates a known brand, which makes this a "
-                            "textbook domain-spoof."
+                            " Địa chỉ người gửi còn mạo danh một thương hiệu quen thuộc, "
+                            "đúng kiểu giả mạo tên miền điển hình."
                             if brandy
                             else ""
                         )
@@ -313,7 +303,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         "authentication_results": auth.authentication_results_raw,
                     },
                     confidence=0.85 if brandy else 0.75,
-                    recommendation="Reject/quarantine; the visible sender is unauthenticated.",
+                    recommendation="Chặn hoặc cách ly; người gửi hiển thị chưa được xác thực.",
                     tags=["auth", "dmarc", "alignment"],
                 )
             )
@@ -334,18 +324,18 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
             self.finding(
                 id="HEADER_AUTH_REVALIDATION_SKIPPED",
                 severity=Severity.INFO,
-                title="Independent auth revalidation skipped",
+                title="Bỏ qua bước kiểm tra lại xác thực",
                 description=(
-                    "Falling back to the declared SPF/DKIM/DMARC verdicts. Independent "
-                    "revalidation was not possible ("
+                    "Dùng kết quả SPF/DKIM/DMARC ghi sẵn trong thư. Không tự kiểm tra lại "
+                    "được ("
                     + "; ".join(reasons)
-                    + "). Install scop3[headers] (pyspf, dkimpy, dnspython) and provide "
-                    "raw message bytes to recompute authentication independently."
+                    + "). Cài scop3[headers] (pyspf, dkimpy, dnspython) và cung cấp "
+                    "thư gốc để tự kiểm tra lại xác thực."
                 ),
                 category=Category.AUTH,
                 evidence={"missing_dependencies": missing, "raw_bytes_available": False},
                 confidence=1.0,
-                recommendation="pip install 'scop3[headers]' to enable revalidation.",
+                recommendation="Chạy pip install 'scop3[headers]' để bật kiểm tra lại.",
                 tags=["auth", "revalidation", "degraded"],
             )
         ]
@@ -367,9 +357,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     severity=Severity.MEDIUM,
                     title="Tên miền người gửi khác tên miền nhận thư trả về",
                     description=(
-                        f"Visible From is '{from_dom}' but bounces (Return-Path / envelope "
-                        f"sender) go to '{rp_dom}'. Legitimate senders normally align these; "
-                        "divergence is a common spoofing/relay tell."
+                        f"Người gửi hiển thị là '{from_dom}' nhưng thư trả về lại đi tới '{rp_dom}'. Người gửi thật thường để hai địa chỉ này khớp nhau; lệch nhau là dấu hiệu giả mạo hay gặp."
                     ),
                     evidence={
                         "from_domain": from_dom,
@@ -393,9 +381,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.MEDIUM,
                         title="Thư trả lời sẽ gửi tới tên miền khác người gửi",
                         description=(
-                            f"Replies would be routed to '{rt_dom}', not the sender's own "
-                            f"domain '{from_dom}'. This silently diverts responses and is a "
-                            "frequent BEC / phishing tactic."
+                            f"Thư trả lời sẽ đi tới '{rt_dom}', không phải tên miền của người gửi '{from_dom}'. Cách này lặng lẽ chuyển hướng thư trả lời, rất hay gặp trong lừa đảo qua email doanh nghiệp."
                         ),
                         evidence={
                             "from_domain": from_dom,
@@ -417,8 +403,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     severity=Severity.LOW,
                     title="Tên miền Sender khác người gửi",
                     description=(
-                        f"The Sender header ('{sender_dom}') differs from From ('{from_dom}'). "
-                        "Common for mailing lists, but worth noting on unexpected mail."
+                        f"Trường Sender ('{sender_dom}') khác với From ('{from_dom}'). Thường gặp ở thư từ nhóm thư, nhưng đáng lưu ý với thư bất ngờ."
                     ),
                     evidence={"from_domain": from_dom, "sender_domain": sender_dom},
                     confidence=0.4,
@@ -461,9 +446,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.HIGH,
                         title=f"Tên người gửi giả danh '{brand}'",
                         description=(
-                            f"The From display name '{artifact.from_name}' invokes the brand "
-                            f"'{brand}', but the sending domain '{from_dom}' does not belong "
-                            "to it. Classic display-name spoofing."
+                            f"Tên hiển thị '{artifact.from_name}' gợi tới thương hiệu '{brand}', nhưng tên miền gửi '{from_dom}' không thuộc thương hiệu đó. Đây là kiểu giả mạo tên hiển thị kinh điển."
                         ),
                         evidence={
                             "from_name": artifact.from_name,
@@ -471,7 +454,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             "brand": brand,
                         },
                         confidence=0.85,
-                        recommendation="Verify the sender out-of-band before acting.",
+                        recommendation="Xác minh người gửi qua kênh khác trước khi làm gì.",
                         tags=["header", "brand-spoof", "display-name"],
                     )
                 )
@@ -504,9 +487,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                         severity=Severity.HIGH,
                         title=f"Tên miền người gửi nhái '{brand}'",
                         description=(
-                            f"The sending domain '{from_dom}' contains a label '{tok}' that "
-                            f"matches the brand '{brand}' via {kind}. Likely a "
-                            "typosquat/lookalike impersonation domain."
+                            f"Tên miền gửi '{from_dom}' có phần '{tok}' giống thương hiệu '{brand}' (kiểu {kind}). Nhiều khả năng là tên miền nhái để mạo danh."
                         ),
                         evidence={
                             "from_domain": from_dom,
@@ -516,7 +497,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                             "homoglyph": homoglyph,
                         },
                         confidence=0.8,
-                        recommendation="Treat as impersonation of the brand.",
+                        recommendation="Coi đây là mạo danh thương hiệu.",
                         tags=["header", "brand-spoof", "typosquat", "lookalike"],
                     )
                 )

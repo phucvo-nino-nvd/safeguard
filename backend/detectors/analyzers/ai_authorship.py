@@ -111,14 +111,14 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
 
         note = ""
         if not cfg.enable_perplexity:
-            note += (" Perplexity signal skipped (set ai_authorship.enable_perplexity"
-                     " and install transformers+torch to enable).")
+            note += (" Bỏ qua chỉ số perplexity (bật ai_authorship.enable_perplexity"
+                     " và cài transformers+torch để dùng).")
         elif result.perplexity is None:
-            note += " Perplexity requested but transformers/torch unavailable — skipped."
+            note += " Đã bật perplexity nhưng thiếu transformers/torch nên bỏ qua."
         if not cfg.enable_judge:
-            note += " LLM-judge skipped (enable ai_authorship.enable_judge)."
+            note += " Bỏ qua AI chấm phụ (bật ai_authorship.enable_judge)."
         elif result.judge is None:
-            note += " LLM-judge enabled but no backend reachable — skipped."
+            note += " Đã bật AI chấm phụ nhưng không kết nối được model nên bỏ qua."
 
         title = {
             "ai": "Nội dung có vẻ do AI viết",
@@ -128,7 +128,7 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
 
         signals_clause = (
             (", perplexity" if result.perplexity is not None else "")
-            + (", and LLM-judge" if result.judge is not None else "")
+            + (" và AI chấm phụ" if result.judge is not None else "")
         )
 
         finding = self.finding(
@@ -136,18 +136,16 @@ class AiAuthorshipAnalyzer(BaseAnalyzer):
             severity=severity,
             title=title,
             description=(
-                f"Estimated P(AI-written) = {result.p_ai:.2f} "
-                f"(confidence {result.confidence:.2f}, label '{result.label}'). "
-                "Ensemble of statistical stylometry"
+                f"Ước tính khả năng do AI viết = {result.p_ai:.2f} "
+                f"(độ tin cậy {result.confidence:.2f}, nhãn '{result.label}'). "
+                "Kết hợp phân tích thống kê văn phong"
                 + signals_clause
                 + "." + note
             ),
             confidence=result.confidence,
             evidence={"authorship": result.model_dump()},
             recommendation=(
-                "Treat as a soft supporting signal only. Corroborate with header, "
-                "URL, and attachment findings before acting; do not accuse authorship "
-                "on this alone."
+                "Chỉ là tín hiệu phụ. Hãy đối chiếu thêm với các dấu hiệu về người gửi, link và tệp đính kèm; đừng chỉ dựa vào đây để kết luận."
             ),
             tags=["ai", "stylometry", "authorship", result.label],
         )

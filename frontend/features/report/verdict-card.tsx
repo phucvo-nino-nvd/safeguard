@@ -5,9 +5,10 @@ import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { FACTS, MISSING, NOT_CHECKED, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
-	evidenceImageUrl, staticReportUrl,
+	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
 	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type VerificationKit,
 } from '@/shared/api/client';
+import { DeepProbe } from './deep-probe';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
@@ -232,7 +233,22 @@ function VerificationKitCard({ kit }: { kit: VerificationKit }) {
 	);
 }
 
-export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
+export function VerdictCard({ caseId, a: initial, attachments }: { caseId: string; a: Assessment; attachments: Attachment[] }) {
+	const [a, setA] = useState(initial);
+	useEffect(() => setA(initial), [initial]);
+	const [checking, setChecking] = useState('');
+	const toast = useToast();
+	const checkProduct = async (artifactId: string) => {
+		setChecking(artifactId);
+		try {
+			await confirmProduct(caseId, artifactId);
+			setA(await assess(caseId));
+		} catch (e) {
+			toast(e instanceof Error ? e.message : String(e));
+		} finally {
+			setChecking('');
+		}
+	};
 	const [diagOpen, setDiagOpen] = useState(true);
 	useEffect(() => {
 		if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 480px)').matches) {
@@ -251,7 +267,7 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 			),
 	);
 	const unboxed = a.reasons.filter((r) => !r.where.length || r.where.some((w) => !w.quote || !boxed.has(`${w.evidence_id}|${r.finding_id}|${w.quote}`)));
-	const checks = a.checks ?? [];
+	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
 	const shared = checks.filter((c) => !c.evidence_ids?.length);
 	const filled = Math.round((Math.min(100, Math.max(0, a.score)) / 100) * CELLS);
 	const rows = attachments.map((att, i) => {
@@ -286,6 +302,12 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 						<b>Bằng chứng {i + 1}</b>
 						<small>{att.filename}</small>
 					</header>
+					{ev?.product_hint && (
+						<button type="button" className={s.prodHint} disabled={!!checking} onClick={() => void checkProduct(att.artifact_id)}>
+							<Icon name="image" />
+							{checking === att.artifact_id ? 'Đang tìm ảnh trùng và soi tình trạng…' : 'Có vẻ là ảnh sản phẩm · Tìm ảnh trùng và soi tình trạng'}
+						</button>
+					)}
 					{facts.length > 0 && (
 						<div className={s.grp} data-g="fact">
 							<Chips list={FACTS.filter(([k]) => facts.includes(k)).map(([k, name]) => ({ key: k, st: 'fact', name, state: 'đã rõ' }))} />
@@ -399,7 +421,6 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 					</div>
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
-				{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
 				<div className={s.diag}>
 					<button
 						type="button"
@@ -427,6 +448,8 @@ export function VerdictCard({ caseId, a, attachments }: { caseId: string; a: Ass
 						{rows}
 					</div>
 				)}
+				<DeepProbe caseId={caseId} a={a} onAssess={setA} />
+				{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
 				<p className={s.never}>
 					SafeGuard không có mức “an toàn”: điểm thấp hay thiếu dấu hiệu không có nghĩa là giao dịch an toàn. Không tự liên hệ người bán, không chuyển tiền hay
 					gửi mã OTP theo yêu cầu của họ.

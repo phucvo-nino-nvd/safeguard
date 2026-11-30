@@ -119,16 +119,16 @@ class UrlAnalyzer(BaseAnalyzer):
                                                  host=(parts.hostname or "").lower(), scheme=parts.scheme))
                 out.append(self.finding(
                     id="URL_EXPANDED", severity=Severity.INFO,
-                    title=f"Short link {link} leads to {urlsplit(landing).hostname}",
-                    description="Only the shortener was asked; the destination was not visited.",
+                    title=f"Link rút gọn {link} dẫn tới {urlsplit(landing).hostname}",
+                    description="Chỉ hỏi dịch vụ rút gọn link, không mở trang đích.",
                     evidence={"link": link, "landing": landing, "host": reg}, confidence=1.0,
                     tags=["url", "shortener", "expanded"],
                 ))
             else:
                 out.append(self.finding(
                     id="URL_EXPAND_FAILED", severity=Severity.INFO,
-                    title=f"Could not expand short link {link}",
-                    description=landing or "Network off.",
+                    title=f"Không mở được link rút gọn {link}",
+                    description=landing or "Đang tắt mạng.",
                     evidence={"link": link, "status": status, "error": landing}, confidence=1.0,
                     tags=["url", "shortener", "degraded"],
                 ))
@@ -165,12 +165,11 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title=f"Link không phải trang web ({scheme}:)",
                 description=(
-                    f"The link uses the '{scheme}:' scheme, which can smuggle inline "
-                    "payloads or script rather than navigate to a page."
+                    f"Link dùng giao thức '{scheme}:', có thể chứa sẵn mã chạy ngay thay vì mở một trang web."
                 ),
                 evidence={**base_ev, "scheme": scheme},
                 confidence=0.85,
-                recommendation="Do not open. Inspect the inline payload in a sandbox.",
+                recommendation="Đừng mở. Chỉ kiểm tra nội dung trong môi trường cách ly.",
                 tags=["url", "scheme", scheme],
             ))
             return out  # no host to reason about further
@@ -198,14 +197,12 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.HIGH,
                 title=f"Tên '{matched_brands[0]}' bị giấu trong tên miền phụ",
                 description=(
-                    f"'{matched_brands[0]}' appears as a subdomain label of the "
-                    f"unrelated registered domain '{reg}'. The browser only trusts "
-                    f"'{reg}'; the brand prefix is there to fool the human eye."
+                    f"'{matched_brands[0]}' được đặt làm tên miền phụ của tên miền không liên quan '{reg}'. Trình duyệt chỉ tin '{reg}'; tên thương hiệu đặt phía trước chỉ để đánh lừa mắt người."
                 ),
                 evidence={**base_ev, "host": host, "registered_domain": reg,
                           "subdomain_labels": subs, "brands_matched": matched_brands},
                 confidence=0.9,
-                recommendation=f"Treat as a spoof of {matched_brands[0]}. Do not enter credentials.",
+                recommendation=f"Coi đây là giả mạo {matched_brands[0]}. Đừng nhập thông tin đăng nhập.",
                 tags=["url", "brand-spoof", "credential-capture", matched_brands[0]],
             ))
 
@@ -216,13 +213,11 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title="Tên miền dùng ký tự lạ, có thể nhái chữ giống hệt",
                 description=(
-                    f"Host '{host}' is punycode-encoded (xn--). Internationalised "
-                    "domain names are frequently used to register visual lookalikes "
-                    "of brand domains."
+                    f"Địa chỉ '{host}' dùng mã punycode (xn--). Tên miền có ký tự đặc biệt hay được đăng ký để nhái tên miền thương hiệu cho giống mắt."
                 ),
                 evidence={**base_ev, "host": host, "ascii_skeleton": skel},
                 confidence=0.6,
-                recommendation="Decode the IDN and compare it against the brand it imitates.",
+                recommendation="Giải mã tên miền và so với thương hiệu mà nó đang nhái.",
                 tags=["url", "idn", "punycode", "homoglyph"],
             ))
 
@@ -235,14 +230,12 @@ class UrlAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Tên miền dùng chữ nhìn giống '{hit}'",
                     description=(
-                        f"Registered domain '{reg}' contains confusable characters; "
-                        f"its ASCII skeleton '{reg_skel}' matches the brand '{hit}'. "
-                        "This is a visual impersonation of the real domain."
+                        f"Tên miền '{reg}' có ký tự dễ nhầm; quy về chữ thường thì thành '{reg_skel}', trùng với thương hiệu '{hit}'. Đây là tên miền nhái cho giống mắt."
                     ),
                     evidence={**base_ev, "host": host, "registered_domain": reg,
                               "ascii_skeleton": reg_skel, "brand": hit},
                     confidence=0.85,
-                    recommendation=f"Treat as a spoof of {hit}. Block and report.",
+                    recommendation=f"Coi đây là giả mạo {hit}. Chặn và báo cáo.",
                     tags=["url", "homoglyph", "brand-spoof", hit],
                 ))
 
@@ -257,14 +250,12 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title=f"Link bị giấu sau dịch vụ rút gọn '{reg}'",
                 description=(
-                    f"The destination is masked by the URL shortener '{reg}'. The real "
-                    "landing page cannot be seen without following the redirect."
+                    f"Địa chỉ đích bị che bởi dịch vụ rút gọn link '{reg}'. Không mở thì không biết trang đích thật là gì."
                 ),
                 evidence={**base_ev, "host": host, "shortener": reg},
                 confidence=0.5,
                 recommendation=(
-                    "Enable safe redirect resolution (url.allow_network + "
-                    "url.resolve_redirects) to reveal the destination."
+                    "Bật tính năng mở link rút gọn an toàn (url.allow_network + url.resolve_redirects) để xem địa chỉ đích."
                 ),
                 tags=["url", "shortener", "wrapper"],
             ))
@@ -298,13 +289,12 @@ class UrlAnalyzer(BaseAnalyzer):
             severity=Severity.HIGH,
             title="Chữ hiển thị của link khác nơi link thật sự dẫn tới",
             description=(
-                f"The link text reads '{disp_host}' (domain '{disp_reg}') but the href "
-                f"actually goes to '{host}' (domain '{reg}'). The visible text is a decoy."
+                f"Chữ hiển thị của link là '{disp_host}' (tên miền '{disp_reg}') nhưng link thật lại đi tới '{host}' (tên miền '{reg}'). Chữ hiển thị chỉ là mồi nhử."
             ),
             evidence={**base_ev, "displayed_host": disp_host, "displayed_domain": disp_reg,
                       "href_host": host, "href_domain": reg},
             confidence=0.95,
-            recommendation="Do not click. The link does not go where it claims.",
+            recommendation="Đừng bấm. Link không đi tới nơi nó ghi.",
             tags=["url", "href-mismatch", "deception"],
         )]
 
@@ -329,14 +319,13 @@ class UrlAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Tên miền nhái '{brand}'",
                     description=(
-                        f"The domain label '{label}' is {dist} edit(s) from the brand "
-                        f"'{brand}' — close enough to be a deliberate misspelling."
+                        f"Tên miền '{label}' chỉ khác thương hiệu '{brand}' {dist} ký tự, đủ gần để là cố tình viết sai."
                     ),
                     evidence={**base_ev, "host": host, "registered_domain": reg,
                               "ascii_skeleton": reg_skel, "brand": brand,
                               "edit_distance": dist},
                     confidence=0.8,
-                    recommendation=f"Verify against the real {brand} domain before trusting.",
+                    recommendation=f"So với tên miền thật của {brand} trước khi tin.",
                     tags=["url", "typosquat", "lookalike", brand],
                 )]
         return []
@@ -357,12 +346,11 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title="Link trỏ thẳng tới địa chỉ IP",
                 description=(
-                    f"The host is a raw IP ({host}){' — a private/internal address' if priv else ''}. "
-                    "Legitimate brands use named domains, not bare IPs."
+                    f"Địa chỉ là IP trần ({host}){' (địa chỉ nội bộ)' if priv else ''}. Thương hiệu thật dùng tên miền, không dùng IP trần."
                 ),
                 evidence={**base_ev, "host": host, "is_private": priv},
                 confidence=0.6,
-                recommendation="Do not trust bare-IP links from external senders.",
+                recommendation="Đừng tin link IP trần từ người lạ.",
                 tags=["url", "ip-host", *(["private-ip"] if priv else [])],
             ))
 
@@ -375,13 +363,11 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.HIGH,
                 title="Link chèn chữ đánh lừa trước tên miền thật",
                 description=(
-                    f"The authority contains '{userinfo}@' before the real host '{host}'. "
-                    "Everything before the '@' is ignored by the browser and is used to "
-                    "make the URL look like a trusted domain."
+                    f"Phần trước địa chỉ thật '{host}' có chứa '{userinfo}@'. Trình duyệt bỏ qua mọi thứ trước dấu '@', nên phần đó chỉ để link trông giống tên miền uy tín."
                 ),
                 evidence={**base_ev, "host": host, "userinfo": userinfo},
                 confidence=0.85,
-                recommendation="Read the host to the RIGHT of the '@'. This is a disguise.",
+                recommendation="Đọc địa chỉ nằm BÊN PHẢI dấu '@'. Phần còn lại là ngụy trang.",
                 tags=["url", "userinfo", "deception"],
             ))
 
@@ -392,8 +378,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.LOW,
                 title="Tên miền có quá nhiều tầng",
                 description=(
-                    f"The host has {len(subs)} subdomain labels ({'.'.join(subs)}), a "
-                    "pattern used to bury a hostile registered domain or pad brand names."
+                    f"Địa chỉ có {len(subs)} tầng tên miền phụ ({'.'.join(subs)}), kiểu dùng để vùi tên miền thật hoặc nhồi tên thương hiệu vào."
                 ),
                 evidence={**base_ev, "host": host, "subdomain_labels": subs},
                 confidence=0.5,
@@ -409,8 +394,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.LOW,
                 title=f"Link dùng cổng lạ ({port})",
                 description=(
-                    f"The URL targets port {port} over {scheme or 'an unknown scheme'}, "
-                    "unusual for a public brand endpoint."
+                    f"Link dùng cổng {port} qua {scheme or 'giao thức không rõ'}, bất thường với trang của thương hiệu công khai."
                 ),
                 evidence={**base_ev, "host": host, "port": port, "scheme": scheme},
                 confidence=0.45,
@@ -424,8 +408,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title="Tên miền bị mã hóa ký tự",
                 description=(
-                    f"The host '{host}' contains percent-encoded bytes, a trick to "
-                    "obscure the true destination from casual inspection."
+                    f"Địa chỉ '{host}' chứa ký tự mã hóa phần trăm, một mẹo để che địa chỉ thật khỏi người nhìn lướt."
                 ),
                 evidence={**base_ev, "host": host},
                 confidence=0.6,
@@ -450,14 +433,12 @@ class UrlAnalyzer(BaseAnalyzer):
             severity=Severity.MEDIUM,
             title="Tên miền ghép từ các từ dụ đăng nhập",
             description=(
-                f"The registered domain '{reg}' is assembled from account/verification "
-                f"lure words ({', '.join(tokens)}). Legitimate services rarely register "
-                "such generic 'secure-account-verify' style domains."
+                f"Tên miền '{reg}' được ghép từ các từ mồi về tài khoản, xác minh ({', '.join(tokens)}). Dịch vụ thật hiếm khi đăng ký tên miền chung chung kiểu 'secure-account-verify'."
             ),
             evidence={**base_ev, "host": host, "registered_domain": reg,
                       "lure_tokens": tokens},
             confidence=0.5,
-            recommendation="Treat generic account-verification domains as untrusted.",
+            recommendation="Đừng tin các tên miền chung chung kiểu xác minh tài khoản.",
             tags=["url", "lure", "credential-capture"],
         )]
 
@@ -510,8 +491,8 @@ class UrlAnalyzer(BaseAnalyzer):
                 except Exception as exc:  # noqa: BLE001 — network is best-effort
                     out.append(self.finding(
                         id="URL_REDIRECT_ERROR", severity=Severity.INFO,
-                        title="Redirect resolution failed",
-                        description=f"HEAD request for the link failed: {type(exc).__name__}.",
+                        title="Không mở được chuỗi chuyển hướng",
+                        description=f"Hỏi địa chỉ của link thất bại: {type(exc).__name__}.",
                         evidence={"href": fanged, "error": type(exc).__name__},
                         confidence=1.0, tags=["url", "redirect", "network-error"],
                     ))
@@ -531,13 +512,11 @@ class UrlAnalyzer(BaseAnalyzer):
                     id="URL_REDIRECT_BLOCKED_INTERNAL", severity=Severity.HIGH,
                     title="Link chuyển hướng vào địa chỉ nội bộ, đã chặn",
                     description=(
-                        f"A hop in this link's redirect chain pointed at '{blocked[1]}', which "
-                        "resolves to a private/internal address. Scop3 refused to dial it. A "
-                        "link that redirects inward is a hallmark of an SSRF lure."
+                        f"Một bước chuyển hướng của link trỏ tới '{blocked[1]}', là địa chỉ nội bộ. Hệ thống đã từ chối kết nối. Link chuyển hướng vào mạng nội bộ là dấu hiệu của bẫy tấn công."
                     ),
                     evidence={"href": fanged, "blocked_host": blocked[1]},
                     confidence=0.8,
-                    recommendation="Do not resolve this link outside a locked-down sandbox.",
+                    recommendation="Chỉ mở link này trong môi trường cách ly.",
                     tags=["url", "redirect", "ssrf", "blocked"],
                 ))
             elif blocked and blocked[0] == "host":
@@ -545,8 +524,7 @@ class UrlAnalyzer(BaseAnalyzer):
                     id="URL_REDIRECT_BLOCKED_HOST", severity=Severity.MEDIUM,
                     title="Link chuyển hướng ra ngoài danh sách cho phép, đã dừng",
                     description=(
-                        f"The redirect chain tried to reach '{blocked[1]}', which is not on the "
-                        "configured host_allowlist, so resolution stopped there."
+                        f"Chuỗi chuyển hướng cố đi tới '{blocked[1]}', không nằm trong danh sách được phép, nên dừng ở đó."
                     ),
                     evidence={"href": fanged, "blocked_host": blocked[1]},
                     confidence=0.5, tags=["url", "redirect", "allowlist"],
@@ -556,7 +534,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="URL_REDIRECT_EXCESSIVE", severity=Severity.MEDIUM,
                     title="Link chuyển hướng quá nhiều lần",
-                    description=(f"The link kept redirecting past the cap of {ucfg.max_redirects} hops."),
+                    description=(f"Link chuyển hướng quá {ucfg.max_redirects} lần, vượt giới hạn."),
                     evidence={"href": fanged, "max_redirects": ucfg.max_redirects},
                     confidence=0.6, tags=["url", "redirect"],
                 ))
@@ -566,13 +544,12 @@ class UrlAnalyzer(BaseAnalyzer):
                     id="URL_REDIRECT_LANDING", severity=Severity.MEDIUM,
                     title="Link chuyển hướng sang tên miền khác",
                     description=(
-                        f"The link resolved (via HEAD, no page rendered) from '{host0}' to a "
-                        f"different landing host '{final_host}'."
+                        f"Link chuyển hướng (chỉ hỏi địa chỉ, không mở trang) từ '{host0}' sang một địa chỉ đích khác '{final_host}'."
                     ),
                     evidence={"href": fanged, "landing_host": final_host,
                               "landing_domain": registered_domain(final_host)},
                     confidence=0.7,
-                    recommendation="Score the landing host, not the wrapper.",
+                    recommendation="Đánh giá địa chỉ đích, không phải link bọc ngoài.",
                     tags=["url", "redirect", "landing"],
                 ))
         return out

@@ -45,6 +45,7 @@ const CHECK: Record<string, { icon: IconName; title: string }> = {
 	product_vision: { icon: 'image', title: 'Soi ảnh AI Vision' },
 	vietqr: { icon: 'scan', title: 'Giải mã VietQR' },
 	channel_trust: { icon: 'shield-check', title: 'Độ tin cậy kênh bán' },
+	deep_probe: { icon: 'globe', title: 'Điều tra sâu' },
 };
 const NONE = { st: 'nomatch' as const, note: 'không thấy · không có nghĩa là an toàn' };
 

@@ -93,7 +93,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             reason = f"intel DB error: {type(exc).__name__}"
             return [self.finding(
                 id="INTEL_SKIPPED", severity=Severity.INFO,
-                title="Threat-intel enrichment skipped",
+                title="Bỏ qua tra cứu bổ sung",
                 description=reason,
                 evidence={"enable": "run `scop3 feeds update` and keep data/scop3_intel.sqlite writable"},
                 confidence=1.0, tags=["intel", "degraded"],
@@ -117,16 +117,16 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         if not out:
             out.append(self.finding(
                 id="INTEL_NO_HITS", severity=Severity.INFO,
-                title="No reputation hits",
-                description="No extracted indicator matched the local threat-intel feeds.",
+                title="Không có trong danh sách cảnh báo",
+                description="Không thông tin nào trích được khớp với danh sách cảnh báo lưu trên máy.",
                 evidence={}, confidence=1.0, tags=["intel"],
                 defense_ref="D3-DNRA",
             ))
         if rec.seen:
             out.append(self.finding(
                 id="INTEL_LOOKUPS", severity=Severity.INFO,
-                title="Local threat-intel lookups",
-                description="Every indicator looked up in the local feeds and its reputation.",
+                title="Tra danh sách cảnh báo trên máy",
+                description="Mọi thông tin đã tra trong danh sách cảnh báo và kết quả của từng cái.",
                 evidence={"reputation": rec.seen}, confidence=1.0, tags=["intel"],
             ))
         return out
@@ -232,9 +232,9 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_DOMAIN", severity=Severity.HIGH,
                     title=f"Tên miền '{dom}' nằm trong danh sách lừa đảo",
-                    description=f"'{dom}' matches the local threat-intel data ({rep['detail']}).",
+                    description=f"'{dom}' khớp với danh sách cảnh báo ({rep['detail']}).",
                     evidence={"domain": dom, "sources": rep["sources"]},
-                    confidence=0.85, recommendation="Block and report. Treat any link as hostile.",
+                    confidence=0.85, recommendation="Chặn và báo cáo. Coi mọi link là nguy hiểm.",
                     tags=["intel", "reputation", "domain"], attack_technique="T1566.002",
                     defense_ref="D3-DNRA",
                 ))
@@ -249,7 +249,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_URL", severity=Severity.HIGH,
                     title="Link nằm trong danh sách cảnh báo",
-                    description=f"The link is flagged malicious ({rep.get('detail') or 'listed'}).",
+                    description=f"Link bị đánh dấu độc hại ({rep.get('detail') or 'có trong danh sách'}).",
                     evidence={"href": defang(u.href), "sources": rep["sources"]},
                     confidence=0.85, tags=["intel", "reputation", "url"],
                     attack_technique="T1566.002", defense_ref="D3-URLA",
@@ -283,8 +283,8 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             checks = {s: list(results[(href, s)]) for s in _LIVE}
             out.append(self.finding(
                 id="INTEL_LIVE", severity=Severity.INFO,
-                title=f"Online reputation for {defang(href)}",
-                description="Google Safe Browsing, URLhaus and VirusTotal lookups (the site itself is never visited).",
+                title=f"Tra cứu trực tuyến cho {defang(href)}",
+                description="Tra Google Safe Browsing, URLhaus và VirusTotal (không mở trang này).",
                 evidence={"href": defang(href), "domain": registered_domain(host) or host, "checks": checks},
                 confidence=1.0, tags=["intel", "online"], defense_ref="D3-URLA",
             ))
@@ -366,7 +366,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="INTEL_MALICIOUS_IP", severity=Severity.HIGH,
                     title=f"IP gửi {ip} có tiếng xấu",
-                    description=f"{ip} is flagged by threat intelligence ({rep['detail']}).",
+                    description=f"{ip} bị đánh dấu trong danh sách cảnh báo ({rep['detail']}).",
                     evidence={"ip": ip, "sources": rep["sources"]},
                     confidence=0.8, tags=["intel", "reputation", "ip"], defense_ref="D3-IPR",
                 ))

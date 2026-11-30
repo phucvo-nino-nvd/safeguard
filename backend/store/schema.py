@@ -16,6 +16,8 @@ SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS facts (  -- append-only: one row per extraction = one version
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
                 based_on TEXT NOT NULL, facts TEXT NOT NULL, model TEXT, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS explorations (
+                session_id TEXT PRIMARY KEY, based_on TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS api_cache (
                 namespace  TEXT NOT NULL,
                 cache_key  TEXT NOT NULL,

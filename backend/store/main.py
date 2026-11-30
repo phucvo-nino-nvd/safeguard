@@ -49,7 +49,7 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-RESULT_VERSION = 7
+RESULT_VERSION = 8
 
 class SessionStore:
     def __init__(self, config: Config):
@@ -131,6 +131,7 @@ class SessionStore:
         conn.execute("DELETE FROM messages WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
+        conn.execute("DELETE FROM explorations WHERE session_id=?", (sid,))
         cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
         conn.commit()
         self._drop_unused(refs)
@@ -294,6 +295,16 @@ class SessionStore:
         rows = self.connect().execute(
             "SELECT facts,created FROM facts WHERE session_id=? ORDER BY id", (sid,)).fetchall()
         return [{"version": i, "created": r[1], "facts": json.loads(r[0])} for i, r in enumerate(rows, 1)]
+
+    def set_exploration(self, sid: str, based_on: str, nodes: list[dict]) -> None:
+        conn = self.connect()
+        conn.execute("INSERT OR REPLACE INTO explorations(session_id,based_on,data,created) VALUES(?,?,?,?)",
+                     (sid, based_on, json.dumps(nodes, ensure_ascii=False), _now()))
+        conn.commit()
+
+    def get_exploration(self, sid: str) -> Optional[dict]:
+        r = self.connect().execute("SELECT based_on,data,created FROM explorations WHERE session_id=?", (sid,)).fetchone()
+        return {"based_on": r[0], "nodes": json.loads(r[1]), "created": r[2]} if r else None
 
     # -- memory --------------------------------------------------------------
     def build_memory(self, sid: str) -> list[dict]:

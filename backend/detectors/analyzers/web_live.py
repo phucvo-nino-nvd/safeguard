@@ -228,10 +228,9 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if not (cfg.allow_network or config.assistant.allow_network):
             return [self._skip(
                 id="WEB_LIVE_SKIPPED",
-                title="Live web analysis skipped (network off)",
+                title="Bỏ qua kiểm tra trực tuyến (đang tắt mạng)",
                 description=(
-                    "All web_live egress is disabled. Enable web_live.allow_network for "
-                    "DNS/RDAP/crt.sh/TLS/page checks (each still individually gated)."
+                    "Mọi kết nối của bước kiểm tra trực tuyến đang tắt. Bật web_live.allow_network để kiểm tra DNS, tuổi tên miền (RDAP, crt.sh), chứng chỉ TLS và nội dung trang."
                 ),
                 evidence={"enable": "web_live.allow_network=true"},
             )]
@@ -280,11 +279,10 @@ class WebLiveAnalyzer(BaseAnalyzer):
             id="WEB_REDIRECT_DECODED", severity=Severity.MEDIUM,
             title="Link giấu một địa chỉ đích khác bên trong",
             description=(
-                "A query parameter encodes a different destination (base64/url-encoded). "
-                "The visible link masks where the click actually lands."
+                "Trong link có tham số chứa một địa chỉ đích khác (mã hóa base64 hoặc URL). Link nhìn thấy đang che nơi bạn thật sự sẽ tới khi bấm."
             ),
             evidence={"href": defang(href), "decoded": [defang(d) for d in decoded]},
-            confidence=0.7, recommendation="Treat the decoded destination as the real target.",
+            confidence=0.7, recommendation="Coi địa chỉ đã giải mã là đích thật.",
             tags=["web", "redirect", "obfuscation"],
             attack_technique="T1566.002", defense_ref="D3-URLA",
         )]
@@ -298,8 +296,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         except Exception:  # noqa: BLE001 — dnspython is optional
             return [self._skip(
                 id="WEB_DNS_SKIPPED",
-                title="DNS checks skipped (dnspython absent)",
-                description="Install dnspython to resolve A/AAAA/MX/NS/TXT for destinations.",
+                title="Bỏ qua kiểm tra DNS (chưa cài dnspython)",
+                description="Cài dnspython để tra bản ghi A, AAAA, MX, NS, TXT của địa chỉ đích.",
                 evidence={"domain": domain},
             )]
         records: dict[str, list[str]] = {}
@@ -312,15 +310,15 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if not any(records.values()):
             return [self.finding(
                 id="WEB_DNS_NXDOMAIN", severity=Severity.INFO,
-                title=f"No DNS records resolved for {domain}",
-                description="The destination domain returned no A/AAAA/MX/NS/TXT records.",
+                title=f"Không tìm thấy bản ghi DNS nào cho {domain}",
+                description="Tên miền đích không có bản ghi A, AAAA, MX, NS hay TXT nào.",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "dns"], defense_ref="D3-DNRA",
             )]
         return [self.finding(
             id="WEB_DNS_RESOLVED", severity=Severity.INFO,
-            title=f"DNS records for {domain}",
-            description="Resolved live DNS records for the destination (context, not a verdict).",
+            title=f"Bản ghi DNS của {domain}",
+            description="Các bản ghi DNS hiện tại của địa chỉ đích (để tham khảo, không phải kết luận).",
             evidence={"domain": domain, "records": records}, confidence=1.0,
             tags=["web", "dns"], defense_ref="D3-DNRA",
         )]
@@ -346,8 +344,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if resp.status_code != 200:
             return [self.finding(
                 id="WEB_RDAP_NODATA", severity=Severity.INFO,
-                title=f"RDAP returned no data for {domain}",
-                description=f"RDAP responded HTTP {resp.status_code}; domain age unknown (not clean).",
+                title=f"RDAP không có dữ liệu cho {domain}",
+                description=f"RDAP trả về HTTP {resp.status_code}; chưa rõ tuổi tên miền (không có nghĩa là sạch).",
                 evidence={"domain": domain, "status": resp.status_code}, confidence=0.6,
                 tags=["web", "rdap"], defense_ref="D3-DNRA",
             )]
@@ -359,8 +357,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if reg is None:
             return [self.finding(
                 id="WEB_RDAP_NODATE", severity=Severity.INFO,
-                title=f"RDAP registration date missing for {domain}",
-                description="RDAP had no registration event; age unknown (not treated as clean).",
+                title=f"RDAP không có ngày đăng ký của {domain}",
+                description="RDAP không ghi ngày đăng ký; chưa rõ tuổi tên miền (không coi là sạch).",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "rdap"], defense_ref="D3-DNRA",
             )]
@@ -370,18 +368,17 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_DOMAIN_YOUNG", severity=Severity.HIGH,
                 title=f"Tên miền '{domain}' mới đăng ký {age_days} ngày",
                 description=(
-                    f"'{domain}' was registered on {reg.date().isoformat()} ({age_days}d ago). "
-                    "Freshly registered domains are a hallmark of phishing infrastructure."
+                    f"'{domain}' mới đăng ký ngày {reg.date().isoformat()} ({age_days} ngày trước). Tên miền mới đăng ký là đặc trưng của trang lừa đảo."
                 ),
                 evidence={"domain": domain, "registered": reg.isoformat(), "age_days": age_days},
-                confidence=0.85, recommendation="Treat links to this domain as hostile.",
+                confidence=0.85, recommendation="Coi mọi link tới tên miền này là nguy hiểm.",
                 tags=["web", "rdap", "domain-age"],
                 attack_technique="T1566.002", defense_ref="D3-DNRA",
             )]
         return [self.finding(
             id="WEB_DOMAIN_AGE", severity=Severity.INFO,
-            title=f"Destination domain '{domain}' age: {age_days} days",
-            description=f"'{domain}' registered {reg.date().isoformat()} ({age_days}d ago).",
+            title=f"Tuổi tên miền đích '{domain}': {age_days} ngày",
+            description=f"'{domain}' đăng ký ngày {reg.date().isoformat()} ({age_days} ngày trước).",
             evidence={"domain": domain, "registered": reg.isoformat(), "age_days": age_days},
             confidence=1.0, tags=["web", "rdap", "domain-age"], defense_ref="D3-DNRA",
         )]
@@ -408,8 +405,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if not isinstance(entries, list) or not entries:
             return [self.finding(
                 id="WEB_CT_NONE", severity=Severity.INFO,
-                title=f"No Certificate Transparency records for {domain}",
-                description="crt.sh returned no CT entries (context; absence is not innocence).",
+                title=f"Không có lịch sử chứng chỉ nào cho {domain}",
+                description="crt.sh không có bản ghi chứng chỉ nào (chỉ để tham khảo; không thấy không có nghĩa là an toàn).",
                 evidence={"domain": domain}, confidence=0.6,
                 tags=["web", "ct"], defense_ref="D3-DNRA",
             )]
@@ -433,8 +430,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_CT_RECENT", severity=Severity.MEDIUM,
                 title=f"Chứng chỉ bảo mật của {domain} vừa mới cấp",
                 description=(
-                    f"A certificate for '{domain}' was issued on {newest.date().isoformat()} — "
-                    "fresh certificates often accompany just-stood-up phishing pages."
+                    f"Chứng chỉ của '{domain}' mới cấp ngày {newest.date().isoformat()}. Chứng chỉ mới thường đi kèm trang lừa đảo vừa dựng."
                 ),
                 evidence={
                     "domain": domain, "newest_cert": newest.isoformat(),
@@ -445,8 +441,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
             )]
         return out + [self.finding(
             id="WEB_CT_HISTORY", severity=Severity.INFO,
-            title=f"Certificate Transparency history for {domain}",
-            description=f"crt.sh lists {len(entries)} CT entries and {len(subdomains)} subdomains.",
+            title=f"Lịch sử chứng chỉ của {domain}",
+            description=f"crt.sh có {len(entries)} bản ghi chứng chỉ và {len(subdomains)} tên miền phụ.",
             evidence={"domain": domain, "subdomains": sorted(subdomains)[:20]},
             confidence=1.0, tags=["web", "ct"], defense_ref="D3-DNRA",
         )]
@@ -459,16 +455,15 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_DOMAIN_YOUNG", severity=Severity.MEDIUM,
                 title=f"Tên miền '{domain}' mới có chứng chỉ bảo mật đầu tiên {age_days} ngày trước",
                 description=(
-                    f"No registration date (RDAP has none for this TLD); the first certificate for '{domain}' "
-                    f"was issued {first.date().isoformat()}. The domain may be older, but a site this new is a risk sign."
+                    f"Không có ngày đăng ký (RDAP không có dữ liệu cho đuôi tên miền này); chứng chỉ đầu tiên của '{domain}' cấp ngày {first.date().isoformat()}. Tên miền có thể cũ hơn, nhưng trang mới như vậy là dấu hiệu rủi ro."
                 ),
                 evidence=evidence, confidence=0.6, tags=["web", "ct", "domain-age"],
                 attack_technique="T1566.002", defense_ref="D3-DNRA",
             )
         return self.finding(
             id="WEB_DOMAIN_AGE", severity=Severity.INFO,
-            title=f"Domain '{domain}' has had certificates for {age_days} days",
-            description=f"First certificate {first.date().isoformat()} ({age_days}d ago): the domain is at least that old.",
+            title=f"Tên miền '{domain}' đã có chứng chỉ bảo mật được {age_days} ngày",
+            description=f"Chứng chỉ đầu tiên cấp ngày {first.date().isoformat()} ({age_days} ngày trước): tên miền ít nhất đã tồn tại chừng đó.",
             evidence=evidence, confidence=1.0, tags=["web", "ct", "domain-age"], defense_ref="D3-DNRA",
         )
 
@@ -481,8 +476,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if resolved is None:
             return [self.finding(
                 id="WEB_TLS_SKIPPED", severity=Severity.INFO,
-                title=f"TLS check skipped for {host}",
-                description="Host did not resolve to a public address (or resolution failed).",
+                title=f"Bỏ qua kiểm tra chứng chỉ của {host}",
+                description="Địa chỉ không trỏ tới IP công khai (hoặc tra cứu thất bại).",
                 evidence={"host": host}, confidence=0.6, tags=["web", "tls"],
             )]
         ctx = ssl.create_default_context()
@@ -506,7 +501,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if recent:
             desc += f" Certificate issued {not_before.date().isoformat()} — very recent."
         return [self.finding(
-            id=fid, severity=sev, title=f"TLS certificate for {host}", description=desc,
+            id=fid, severity=sev, title=f"Chứng chỉ bảo mật của {host}", description=desc,
             evidence={
                 "host": host, "issuer": issuer,
                 "not_before": not_before.isoformat() if not_before else None,
@@ -525,8 +520,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if err is not None:
             return [self.finding(
                 id="WEB_FETCH_FAILED", severity=Severity.INFO,
-                title=f"Static page fetch failed for {host}",
-                description=f"Could not safely retrieve the page: {err}. Not treated as clean.",
+                title=f"Không tải được trang {host}",
+                description=f"Không tải trang một cách an toàn được: {err}. Không coi là sạch.",
                 evidence={"href": defang(href), "error": err}, confidence=0.6,
                 tags=["web", "fetch", "degraded"], defense_ref="D3-URLA",
             )]
@@ -537,11 +532,10 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_CREDENTIAL_FORM", severity=Severity.HIGH,
                 title=f"Trang {page_host} có ô đòi nhập mật khẩu",
                 description=(
-                    "The page hosts a login/password form. On a link arriving via message, "
-                    "this is a classic credential-phishing landing page."
+                    "Trang có form đăng nhập hoặc nhập mật khẩu. Với link được gửi qua tin nhắn, đây là kiểu trang lừa lấy tài khoản kinh điển."
                 ),
                 evidence={"href": defang(final_url)}, confidence=0.8,
-                recommendation="Do not enter credentials. Report the URL.",
+                recommendation="Đừng nhập thông tin đăng nhập. Báo cáo link này.",
                 tags=["web", "fetch", "credential-form"],
                 attack_technique="T1566.002", defense_ref="D3-URLA",
             ))
@@ -551,8 +545,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     id="WEB_EXTERNAL_FORM_ACTION", severity=Severity.HIGH,
                     title=f"Biểu mẫu trên {page_host} gửi dữ liệu sang tên miền khác",
                     description=(
-                        f"A form posts to '{_host_of(action)}', a different registrable domain "
-                        "than the page — data typed here leaves for a third party."
+                        f"Form gửi dữ liệu tới '{_host_of(action)}', khác tên miền với trang. Thông tin bạn nhập ở đây sẽ bị gửi cho bên thứ ba."
                     ),
                     evidence={"page": defang(final_url), "action": defang(action)},
                     confidence=0.8, tags=["web", "fetch", "form-action"],
@@ -564,8 +557,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_OBFUSCATED_JS", severity=Severity.MEDIUM,
                 title=f"Trang {page_host} có mã JavaScript bị làm rối",
                 description=(
-                    "The page contains packed/base64/hex-encoded JavaScript. Obfuscation is "
-                    "commonly used to hide credential exfiltration or redirect logic."
+                    "Trang chứa JavaScript bị mã hóa, làm rối (packed, base64, hex). Làm rối code thường để giấu việc gửi trộm thông tin đăng nhập hoặc chuyển hướng."
                 ),
                 evidence={"href": defang(final_url)}, confidence=0.6,
                 tags=["web", "fetch", "obfuscation"],
@@ -574,14 +566,18 @@ class WebLiveAnalyzer(BaseAnalyzer):
         if not out:
             out.append(self.finding(
                 id="WEB_FETCH_OK", severity=Severity.INFO,
-                title=f"Static page fetched for {page_host}",
-                description="Page retrieved safely (no JS executed); no credential form detected.",
+                title=f"Đã tải trang {page_host}",
+                description="Tải trang an toàn (không chạy JavaScript); không thấy form đăng nhập.",
                 evidence={"href": defang(final_url), "bytes": len(html)}, confidence=1.0,
                 tags=["web", "fetch"], defense_ref="D3-URLA",
             ))
         return out
 
     def _safe_fetch(self, href: str, cfg) -> tuple[str, str, Optional[str]]:
+        final, body, err = self._safe_fetch_bytes(href, cfg)
+        return final, body.decode("utf-8", "replace"), err
+
+    def _safe_fetch_bytes(self, href: str, cfg) -> tuple[str, bytes, Optional[str]]:
         """Fetch bytes with a manual, per-hop SSRF-guarded redirect chain and a size cap.
 
         Returns ``(final_url, html_text, error)``. Never executes JS and never submits a form.
@@ -590,28 +586,28 @@ class WebLiveAnalyzer(BaseAnalyzer):
         for _hop in range(cfg.max_redirects + 1):
             host = _host_of(current)
             if not host:
-                return current, "", "unparseable URL"
+                return current, b"", "unparseable URL"
             if self._safe_resolve(host) is None:
-                return current, "", f"host {host} did not resolve to a public address"
+                return current, b"", f"host {host} did not resolve to a public address"
             try:
                 resp = http_get(
                     current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
                     headers={"User-Agent": cfg.user_agent},
                 )
             except Exception as exc:  # noqa: BLE001
-                return current, "", f"{type(exc).__name__}"
+                return current, b"", f"{type(exc).__name__}"
             # Re-validate the ACTUAL peer IP we connected to (stream=True hasn't read the body
             # yet). requests re-resolves the hostname itself, so the pre-fetch _safe_resolve check
             # is TOCTOU/DNS-rebind-bypassable; checking the live socket peer closes that window.
             peer = _peer_ip(resp)
             if peer and is_private_ip(peer):
                 resp.close()
-                return current, "", f"connection resolved to a private address ({peer})"
+                return current, b"", f"connection resolved to a private address ({peer})"
             if resp.is_redirect or resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("Location")
                 resp.close()
                 if not location:
-                    return current, "", "redirect without Location"
+                    return current, b"", "redirect without Location"
                 current = requests.compat.urljoin(current, location)
                 continue
             # Terminal response: read at most max_fetch_bytes, then stop.
@@ -626,12 +622,11 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     if total >= cfg.max_fetch_bytes:
                         break
             except Exception as exc:  # noqa: BLE001
-                return current, "", f"read error: {type(exc).__name__}"
+                return current, b"", f"read error: {type(exc).__name__}"
             finally:
                 resp.close()
-            body = b"".join(chunks)[: cfg.max_fetch_bytes]
-            return current, body.decode("utf-8", "replace"), None
-        return current, "", "too many redirects"
+            return current, b"".join(chunks)[: cfg.max_fetch_bytes], None
+        return current, b"", "too many redirects"
 
     def _safe_resolve(self, host: str) -> Optional[list[str]]:
         """Resolve a host to public IPs, or None if it is private/internal or unresolvable.
@@ -663,8 +658,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         reason = exc if isinstance(exc, str) else type(exc).__name__
         return self.finding(
             id="WEB_FETCH_FAILED", severity=Severity.INFO,
-            title=f"{probe} probe failed for {target}",
-            description=f"{probe} did not respond ({reason}); result unknown, not clean.",
+            title=f"Kiểm tra {probe} cho {target} thất bại",
+            description=f"{probe} không phản hồi ({reason}); chưa rõ kết quả, không có nghĩa là sạch.",
             evidence={"target": target, "probe": probe, "error": str(reason)},
             confidence=0.6, tags=["web", "degraded", probe.lower()], defense_ref="D3-DNRA",
         )
@@ -672,8 +667,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
     def _ssrf_blocked(self, host: str, ip: str) -> Finding:
         return self.finding(
             id="WEB_FETCH_FAILED", severity=Severity.INFO,
-            title=f"Refused to connect to internal address for {host}",
-            description=f"{host} resolved to private/internal {ip}; connection refused (SSRF guard).",
+            title=f"Từ chối kết nối tới địa chỉ nội bộ của {host}",
+            description=f"{host} trỏ tới địa chỉ nội bộ {ip}; đã từ chối kết nối để chống tấn công.",
             evidence={"host": host, "ip": ip}, confidence=1.0,
             tags=["web", "ssrf", "degraded"], defense_ref="D3-URLA",
         )
@@ -755,16 +750,22 @@ _BREAK = re.compile(r"</?(?:p|div|br|li|h[1-6]|tr|section|article|header|footer)
 
 
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_IMAGE_SRC = re.compile(r"!\[[^\]]*\]\(\s*(https?://[^)\s]+)")
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _MD_TARGET = re.compile(r"\]\(\s*(https?://[^)\s]+)")
 _HREF = re.compile(r"""<(?:a|form|iframe)\b[^>]*?\b(?:href|action|src)\s*=\s*["']([^"']+)""", re.I)
+_IMG_SRC = re.compile(r"""<img\b[^>]*?\b(?:data-src|src)\s*=\s*["']([^"']+)""", re.I)
+_SKIP_IMAGE = re.compile(r"logo|icon|sprite|avatar|emoji|pixel|placeholder|blank|loading|\.svg|\.gif", re.I)
 _COMMON_SITES = frozenset({
     "facebook.com", "fb.com", "fb.me", "messenger.com", "instagram.com", "youtube.com", "youtu.be",
     "tiktok.com", "twitter.com", "x.com", "linkedin.com", "pinterest.com", "zalo.me", "google.com",
     "apple.com", "gstatic.com", "googleapis.com", "googletagmanager.com", "cloudflare.com",
-    "w3.org", "schema.org", "jsdelivr.net",
+    "w3.org", "schema.org", "jsdelivr.net", "recaptcha.net", "googleusercontent.com", "ggpht.com",
+    "goo.gl", "google.com.vn", "doubleclick.net", "googlesyndication.com", "gravatar.com", "wp.com",
 })
 _MAX_PAGE_LINKS = 5
+_MAX_PAGE_IMAGES = 3
+_JINA_MAX_BYTES = 200_000
 
 
 def page_links(page_url: str, targets) -> list[str]:
@@ -780,31 +781,28 @@ def page_links(page_url: str, targets) -> list[str]:
     return list(found.values())[:_MAX_PAGE_LINKS]
 
 
-def _with_links(text: str, page_url: str, targets, limit: int) -> Optional[str]:
-    links = page_links(page_url, targets)
-    body = text[:limit]
-    if links:
-        body += "\n\nLiên kết ra ngoài trong trang:\n" + "\n".join(links)
-    return body or None
+def page_images(page_url: str, sources) -> list[str]:
+    found: list[str] = []
+    for raw in sources:
+        url = requests.compat.urljoin(page_url, _html.unescape(raw.strip()))
+        if url.startswith(("http://", "https://")) and not _SKIP_IMAGE.search(url) and url not in found:
+            found.append(url)
+    return found[:_MAX_PAGE_IMAGES]
 
 
 def _keep(line: str) -> bool:
     return len(line) >= 12 or len(line.split()) >= 2
 
 
-_JINA_MAX_BYTES = 200_000
-
-
-def reader_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
+def _jina_raw(href: str, config: Config) -> Optional[str]:
     host = _host_of(href)
     if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
         return None
-    cache_key = f"{limit}:{href}"
-    cached = cache_get(config, "jina_reader", cache_key)
+    cached = cache_get(config, "jina_raw", href)
     if isinstance(cached, str) and cached:
         return cached
     key = os.environ.get("JINA_API_KEY")
-    headers = {"X-Retain-Images": "none", **({"Authorization": f"Bearer {key}"} if key else {})}
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     resp = None
     try:
         resp = http_get(f"https://r.jina.ai/{href}", timeout=30, stream=True, headers=headers)
@@ -828,26 +826,51 @@ def reader_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
     finally:
         if resp is not None and hasattr(resp, "close"):
             resp.close()
+    if raw:
+        cache_set(config, "jina_raw", href, raw, ttl_seconds=1800.0)
+    return raw or None
+
+
+def _md_parts(raw: str) -> tuple[str, list[str], list[str]]:
     md = raw.split("Markdown Content:", 1)
     title = next((x[6:].strip() for x in md[0].splitlines() if x.startswith("Title:")), "")
+    images = _MD_IMAGE_SRC.findall(md[-1])
     no_images = _MD_IMAGE.sub("", md[-1])
     body = _MD_LINK.sub(r"\1", no_images)
     lines = [" ".join(x.strip(" #*>-|").split()) for x in [title, *body.splitlines()]]
-    text = "\n".join(dict.fromkeys(x for x in lines if x and _keep(x)))
-    out = _with_links(text, href, _MD_TARGET.findall(no_images), limit)
-    if out:
-        cache_set(config, "jina_reader", cache_key, out, ttl_seconds=1800.0)
-    return out
+    return "\n".join(dict.fromkeys(x for x in lines if x and _keep(x))), _MD_TARGET.findall(no_images), images
 
 
-def page_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
+def _html_parts(html: str) -> tuple[str, list[str], list[str]]:
+    return _static_text(html, len(html)) or "", _HREF.findall(html), _IMG_SRC.findall(html)
+
+
+def read_page(href: str, config: Config) -> Optional[dict]:
     if not (config.web_live.allow_network or config.assistant.allow_network):
         return None
     final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
-    static = None if err or not html else _static_text(html, limit)
-    if static and len(static) >= 200:
-        return _with_links(static, final, _HREF.findall(html), limit)
-    return reader_text(href, config, limit) or static
+    text, links, images = _html_parts(html) if html and not err else ("", [], [])
+    if len(text) < 200 and (raw := _jina_raw(href, config)):
+        md_text, md_links, md_images = _md_parts(raw)
+        text, links, images = max(text, md_text, key=len), links + md_links, images + md_images
+    if not text:
+        return None
+    return {"url": final, "text": text, "links": page_links(final, links), "images": page_images(final, images)}
+
+
+def page_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
+    page = read_page(href, config)
+    if not page:
+        return None
+    body = page["text"][:limit]
+    if page["links"]:
+        body += "\n\nLiên kết ra ngoài trong trang:\n" + "\n".join(page["links"])
+    return body
+
+
+def reader_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:
+    raw = _jina_raw(href, config)
+    return _md_parts(raw)[0][:limit] or None if raw else None
 
 
 def _static_text(html: str, limit: int) -> Optional[str]:

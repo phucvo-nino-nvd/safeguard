@@ -161,9 +161,8 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         if dataset is None:
             return [self.finding(
                 id="BRAND_DATASET_MISSING", severity=Severity.INFO,
-                title="Official-domains dataset unavailable",
-                description="Could not load the official-domains dataset, so brand-impersonation and "
-                            "typosquat checks were skipped.",
+                title="Thiếu danh sách tên miền chính thức",
+                description="Không tải được danh sách tên miền chính thức, nên bỏ qua bước kiểm tra mạo danh thương hiệu và tên miền nhái.",
                 evidence={"expected_path": str(self._resolve_path(config))},
                 confidence=1.0, tags=["brand", "degraded"], defense_ref="D3-HD",
             )]
@@ -183,9 +182,8 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         if not out:
             out.append(self.finding(
                 id="BRAND_NO_MATCH", severity=Severity.INFO,
-                title="No tracked-brand impersonation detected",
-                description="No URL or sender domain evoked a tracked brand or matched a typosquat "
-                            "permutation of an official domain.",
+                title="Không thấy mạo danh thương hiệu nào",
+                description="Không link hay tên miền người gửi nào gợi tới thương hiệu được theo dõi, cũng không giống tên miền chính thức nào.",
                 evidence={"brands_tracked": len(brand_domains)},
                 confidence=1.0, tags=["brand"], defense_ref="D3-HD",
             ))
@@ -291,9 +289,8 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
             owner = next((b for b, ds in brand_domains.items() if reg in ds), None)
             return [self.finding(
                 id="BRAND_VERIFIED_OFFICIAL", severity=Severity.INFO,
-                title=f"Official domain confirmed: {reg}",
-                description=f"'{reg}' is a registrable domain officially owned by "
-                            f"'{owner or 'a tracked brand'}'. Informational only; it never lowers risk.",
+                title=f"Đúng tên miền chính thức: {reg}",
+                description=f"'{reg}' là tên miền chính thức của '{owner or 'một thương hiệu được theo dõi'}'. Chỉ để tham khảo, không làm giảm mức rủi ro.",
                 evidence={"host": host, "registrable_domain": reg, "brand": owner,
                           "url": defang(host)},
                 confidence=1.0, tags=["brand", "verified"], defense_ref="D3-HD",
@@ -308,9 +305,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 id="BRAND_IMPERSONATION", severity=Severity.HIGH,
                 title=f"Giả danh '{brand}': link mang tên thương hiệu nhưng không phải tên miền chính thức",
                 description=(
-                    f"The host '{host}' evokes the brand '{brand}' ({why}), yet its registrable "
-                    f"domain '{reg}' is not among {brand}'s official domains. The browser trusts "
-                    f"'{reg}', not the brand — this is how look-alike links steal credentials."
+                    f"Địa chỉ '{host}' gợi tới thương hiệu '{brand}' ({why}), nhưng tên miền thật '{reg}' không nằm trong danh sách tên miền chính thức của {brand}. Trình duyệt tin '{reg}', không phải thương hiệu; đây là cách link nhái lấy cắp tài khoản."
                 ),
                 evidence={
                     "host": host,
@@ -321,8 +316,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                     "url": defang(host),
                 },
                 confidence=0.9,
-                recommendation="Do not enter credentials. Reach the brand via its known official "
-                               "domain, typed by hand — never via this link.",
+                recommendation="Đừng nhập thông tin đăng nhập. Tự gõ tên miền chính thức của thương hiệu, đừng đi qua link này.",
                 tags=["brand", "impersonation", "lookalike"],
                 attack_technique="T1656", defense_ref="D3-HD",
             ))
@@ -337,10 +331,10 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                     id="BRAND_TYPOSQUAT", severity=Severity.HIGH,
                     title=f"Tên miền nhái tên miền chính thức '{target}'",
                     description=(
-                        f"'{reg}' is a near-miss permutation of '{brand}'s official domain "
-                        f"'{target}' (character edit / homoglyph / TLD swap). Registering a "
-                        f"look-alike of a real domain is a classic credential-harvesting setup."
-                        + (f" {live_note}" if live_note else "")
+                        f"'{reg}' chỉ khác chút ít so với tên miền chính thức '{target}' của {brand} "
+                        f"(sửa ký tự, dùng ký tự giống mắt hoặc đổi đuôi tên miền). Đăng ký "
+                        f"tên miền nhái tên miền thật là cách lừa lấy tài khoản kinh điển."
+                        + (f" Kiểm tra trực tuyến: {live_note}." if live_note else "")
                     ),
                     evidence={
                         "registrable_domain": reg,
@@ -350,8 +344,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                         **({"live": live_note} if live_note else {}),
                     },
                     confidence=0.88,
-                    recommendation="Treat as hostile. Verify by typing the brand's known domain "
-                                   "by hand.",
+                    recommendation="Coi là nguy hiểm. Tự gõ tên miền chính thức của thương hiệu để kiểm tra.",
                     tags=["brand", "typosquat", "lookalike"],
                     attack_technique="T1656", defense_ref="D3-HD",
                 ))
@@ -421,13 +414,13 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         try:  # DNS resolution is an optional dependency in this environment.
             import dns.resolver  # type: ignore
         except Exception:  # noqa: BLE001 — base install stays offline
-            return "live check skipped (dnspython not installed)"
+            return "bỏ qua kiểm tra trực tuyến (chưa cài dnspython)"
         try:
             answers = dns.resolver.resolve(domain, "A", lifetime=config.web_live.request_timeout)
             ips = [r.to_text() for r in answers]
             # SSRF guard: never treat an internal/private resolution as a live external host.
             if any(is_private_ip(ip) for ip in ips):
-                return "live check skipped (resolved to a private/internal address)"
-            return "confirmed registered (has an A record)"
+                return "bỏ qua kiểm tra trực tuyến (trỏ tới địa chỉ nội bộ)"
+            return "xác nhận đã được đăng ký (có bản ghi A)"
         except Exception:  # noqa: BLE001 — NXDOMAIN / timeout / any resolver error
-            return "not currently resolvable (may be parked or unregistered)"
+            return "hiện không truy cập được (có thể đang để trống hoặc chưa đăng ký)"

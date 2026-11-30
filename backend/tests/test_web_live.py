@@ -66,7 +66,7 @@ def test_skips_with_exactly_one_finding_when_network_off():
 def test_skip_mentions_all_gated_capabilities():
     art = _smishing_artifact()
     f = WebLiveAnalyzer().analyze(art, _offline())[0]
-    for word in ("DNS", "RDAP", "crt.sh", "TLS", "page"):
+    for word in ("DNS", "RDAP", "crt.sh", "TLS", "trang"):
         assert word in f.description
 
 

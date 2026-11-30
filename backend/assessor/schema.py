@@ -98,6 +98,7 @@ class EvidenceSummary(Model):
     score: Optional[float] = Field(None, description="That evidence alone, 0-100; None = could not analyse")
     tools: list[ToolRun] = Field(default_factory=list, description="Analyzers that ran on this evidence")
     facts: list[str] = Field(default_factory=list, description="Key facts quoted from this evidence: product, asking_price, payment_method, seller_identity")
+    product_hint: bool = Field(False, description="Image looks like a product photo but was not checked as one yet")
 
 
 class Check(Model):

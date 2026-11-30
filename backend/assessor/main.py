@@ -38,6 +38,7 @@ from common.threat_feeds import ThreatIntelStore
 from core.config import Config
 from core.logging import get_logger
 from assessor.copilot import build_verification_kit
+from assessor.explore import based_on, exploration_checks, exploration_finding, explore_case
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, TransferGate, Verdict)
@@ -465,6 +466,16 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
         out[("", "same_area")] = Check(target="Các địa chỉ trên", kind="address", check="same_area",
                   status="hit" if len(areas) > 1 else "ok", detail=" / ".join(areas.values()))
     return list(out.values())
+
+
+def _product_hint(store: SessionStore, session_id: str, att: dict) -> bool:
+    from intake.main import looks_like_product
+
+    raw = store.get_artifact_json(session_id, att["artifact_id"]) if att.get("kind") == "image" else None
+    if not raw:
+        return False
+    artifact = EmailArtifact.model_validate_json(raw)
+    return not artifact.product_photo and looks_like_product(artifact)
 
 
 def _facts_from(facts: Optional[TransactionFacts], eid: str) -> list[str]:
@@ -938,6 +949,11 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         pool.shutdown(wait=False, cancel_futures=True)
     tagged += [(f, None) for f in bank_findings]
     tagged += [(f, None) for f in price_findings]
+    explored = store.get_exploration(session_id)
+    probe_nodes = explored["nodes"] if explored and explored["based_on"] == based_on(store, session_id) else []
+    linked = exploration_finding(probe_nodes)
+    if linked:
+        tagged.append((linked, None))
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
     if any(f.id == "IMAGE_VISUAL_MISMATCH" for f in findings):
@@ -960,6 +976,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         + bank_checks
         + price_checks
         + _channel_checks(facts, findings)
+        + exploration_checks(probe_nodes)
     )
 
     evidence_ids = {a["artifact_id"] for a in atts if a.get("text")}
@@ -1000,7 +1017,8 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         reasons=_reasons(findings, per_evidence, engine),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
                                   score=res.score if res else None, tools=_tools(res),
-                                  facts=_facts_from(facts, a["artifact_id"])) for a, res in per_evidence],
+                                  facts=_facts_from(facts, a["artifact_id"]),
+                                  product_hint=_product_hint(store, session_id, a)) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match", "ok", "miss")}],
         checks=checks, transfer_gate=transfer_gate, verification_kit=verification_kit,
@@ -1026,6 +1044,60 @@ def assess(session_id: str) -> CaseAssessment:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
         return assess_case(store, session_id, settings_store.effective())
+    finally:
+        store.close()
+
+
+@router.post("/cases/{session_id}/explore")
+def explore(session_id: str) -> JSONResponse:
+    store = open_session_store()
+    try:
+        if store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="unknown session")
+        nodes = explore_case(store, session_id, settings_store.effective())
+        return JSONResponse({"nodes": nodes})
+    finally:
+        store.close()
+
+
+@router.post("/cases/{session_id}/evidence/{artifact_id}/product")
+def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
+    from detectors.live_intel import reverse_image
+    from detectors.vision_inspect import inspect_product_image
+
+    cfg = settings_store.effective()
+    if not cfg.assistant.allow_network:
+        raise HTTPException(status_code=409, detail="Cần bật kết nối mạng để tìm ảnh trùng và soi tình trạng máy.")
+    store = open_session_store()
+    try:
+        att = next((a for a in store.get_attachments(session_id)
+                    if a["artifact_id"] == artifact_id and a.get("bytes_ref")), None)
+        saved = store.get_artifact_json(session_id, artifact_id) if att else None
+        if not att or not saved:
+            raise HTTPException(status_code=404, detail="không tìm thấy ảnh")
+        raw = Path(att["bytes_ref"]).read_bytes()
+        artifact = EmailArtifact.model_validate_json(saved)
+        sha = artifact.image_sha256 or att.get("sha256") or ""
+        status, detail, pages = reverse_image(raw, sha)
+        artifact.product_photo = True
+        artifact.image_web = {"status": status, "detail": detail, "pages": pages}
+        artifact.product_vision = inspect_product_image(raw, sha, cfg)
+        store.set_evidence(session_id, artifact_id, att.get("text") or "", artifact.model_dump_json())
+        result = analyze_artifact(artifact, cfg)
+        remember(artifact, result)
+        store.set_result_json(session_id, artifact_id, result.model_dump_json())
+        return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
+    finally:
+        store.close()
+
+
+@router.get("/cases/{session_id}/explore")
+def get_explore(session_id: str) -> JSONResponse:
+    store = open_session_store()
+    try:
+        explored = store.get_exploration(session_id)
+        fresh = bool(explored) and explored["based_on"] == based_on(store, session_id)
+        return JSONResponse({"nodes": explored["nodes"] if fresh else [], "fresh": fresh})
     finally:
         store.close()
 

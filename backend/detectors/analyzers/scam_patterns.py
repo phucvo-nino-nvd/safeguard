@@ -329,8 +329,8 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             reason = "no text body to evaluate for scam patterns"
             return qr or [self.finding(
                 id="SCAM_PATTERNS_SKIPPED", severity=Severity.INFO,
-                title="Scam-pattern analysis skipped",
-                description=f"Scam-pattern scoring was skipped: {reason}.",
+                title="Bỏ qua phân tích kịch bản lừa đảo",
+                description=f"Bỏ qua chấm điểm kịch bản lừa đảo: {reason}.",
                 evidence={"reason": reason}, confidence=1.0,
                 tags=["degraded", "scam"], defense_ref="D3-MA",
             )]
@@ -368,12 +368,9 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_PARCEL_SMISHING",
                 severity=sev,
-                title="Parcel-delivery smishing script (courier fee / held package)",
+                title="Kịch bản giả shipper (đòi phí giao hàng, giữ bưu kiện)",
                 description=(
-                    "The message mimics a courier (Viettel Post/GHTK/GHN/J&T/Shopee…) claiming a held "
-                    "or undeliverable parcel that needs a small fee or a redelivery reschedule "
-                    "through a link — a dominant SMS/Zalo fraud in Vietnam. Real couriers "
-                    "do not collect customs fees via a texted link."
+                    "Tin nhắn giả làm đơn vị giao hàng (Viettel Post, GHTK, GHN, J&T, Shopee…) báo bưu kiện bị giữ hoặc giao không được, cần đóng phí nhỏ hoặc hẹn giao lại qua một link. Đây là chiêu lừa qua SMS, Zalo rất phổ biến ở Việt Nam. Đơn vị giao hàng thật không thu phí qua link gửi bằng tin nhắn."
                 ),
                 evidence={
                     "matched_phrases": parcel, "brands": parcel_brand,
@@ -381,8 +378,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                     "urgency": urgency, "money_terms": money, **link_ev,
                 },
                 confidence=0.85,
-                recommendation="Do not pay or open the link. Track the parcel only from the "
-                               "courier's official app/site typed by hand.",
+                recommendation="Đừng trả tiền hay mở link. Chỉ tra cứu đơn hàng trên app hoặc trang chính thức của đơn vị giao hàng, tự gõ địa chỉ.",
                 tags=["scam", "smishing", "parcel", "vi"],
             ))
 
@@ -413,7 +409,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_BANK_OTP",
                 severity=sev,
-                title="Bank / OTP / transfer fraud script",
+                title="Kịch bản lừa qua ngân hàng, OTP, chuyển khoản",
                 description=(
                     "The message impersonates a bank, e-wallet or authority (Vietcombank, "
                     "Techcombank, MoMo, công an…) and pushes the recipient to share an OTP, 'confirm "
@@ -426,8 +422,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                     "urgency": urgency, "money_terms": money, **link_ev,
                 },
                 confidence=0.85,
-                recommendation="Never share an OTP or confirm data via a link. Contact the "
-                               "bank through its official app or the number on your card.",
+                recommendation="Không bao giờ đưa mã OTP hay xác nhận thông tin qua link. Liên hệ ngân hàng qua app chính thức hoặc số in trên thẻ.",
                 tags=["scam", "bank", "otp", "vi"],
             ))
 
@@ -453,10 +448,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 severity=sev,
                 title="Family-in-distress / new-number scam ('người thân vay tiền')",
                 description=(
-                    "The message poses as a close relative writing from a new/unknown number "
-                    "(broken phone / hacked Zalo or Facebook) and urgently asks to borrow money — "
-                    "typically a bank transfer — often with a plea for secrecy. A top "
-                    "Zalo/Messenger/SMS fraud in Vietnam."
+                    "Tin nhắn giả làm người thân nhắn từ số mới hoặc số lạ (hỏng máy, bị hack Zalo hay Facebook) và gấp gáp hỏi vay tiền, thường là chuyển khoản, hay kèm lời dặn giữ bí mật. Đây là chiêu lừa hàng đầu qua Zalo, Messenger, SMS ở Việt Nam."
                 ),
                 evidence={
                     "kinship_claim": kinship, "new_number_opener": new_number,
@@ -465,8 +457,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                     "sender_phones": artifact.phones[:5],
                 },
                 confidence=0.85 if has_money else 0.6,
-                recommendation="Call the relative on their known number before sending "
-                               "anything. Verify with a question only they could answer.",
+                recommendation="Gọi cho người thân bằng số bạn đã biết trước khi gửi tiền. Hỏi một câu chỉ người đó mới trả lời được.",
                 tags=["scam", "family-in-distress", "vi"],
             ))
 
@@ -482,19 +473,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_INVESTMENT_CRYPTO",
                 severity=sev,
-                title="Investment / crypto 'guaranteed returns' lure",
+                title="Mồi nhử đầu tư, tiền ảo 'cam kết lợi nhuận'",
                 description=(
-                    "The message promises guaranteed or unrealistic returns from crypto or "
-                    "trading. Guaranteed profit does not exist; this is the entry hook of "
-                    "pig-butchering and fake-broker fraud."
+                    "Tin nhắn hứa lợi nhuận cam kết hoặc phi thực tế từ tiền ảo hay giao dịch. Không có lợi nhuận nào được đảm bảo; đây là mồi đầu tiên của chiêu 'nuôi heo' và sàn môi giới giả."
                 ),
                 evidence={
                     "matched_phrases": invest, "signals": self._signal_names(signals),
                     "money_terms": money, "urgency": urgency, **link_ev,
                 },
                 confidence=0.7,
-                recommendation="Ignore unsolicited investment offers; verify any 'broker' "
-                               "against the CNMV register before engaging.",
+                recommendation="Bỏ qua lời mời đầu tư không mong đợi; kiểm tra 'sàn' hay 'công ty môi giới' trong danh sách được cấp phép của Ủy ban Chứng khoán Nhà nước trước khi tham gia.",
                 tags=["scam", "investment", "crypto"],
             ))
 
@@ -510,18 +498,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_PRIZE_LOTTERY",
                 severity=sev,
-                title="Prize / lottery / gift-card lure",
+                title="Mồi nhử trúng thưởng, xổ số, thẻ quà tặng",
                 description=(
-                    "The message claims the recipient won a prize, lottery, or gift card they "
-                    "never entered — an advance-fee / data-harvesting hook."
+                    "Tin nhắn báo bạn trúng giải, xổ số hoặc thẻ quà tặng mà bạn chưa từng tham gia, để đòi phí trước hoặc lấy thông tin cá nhân."
                 ),
                 evidence={
                     "matched_phrases": prize, "signals": self._signal_names(signals),
                     "urgency": urgency, **link_ev,
                 },
                 confidence=0.65,
-                recommendation="You cannot win a lottery you never entered. Do not click or "
-                               "provide any personal or payment details.",
+                recommendation="Không thể trúng giải mà mình chưa từng tham gia. Đừng bấm link hay cung cấp thông tin cá nhân, thông tin thanh toán.",
                 tags=["scam", "prize", "lottery"],
             ))
 
@@ -537,19 +523,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_TECH_SUPPORT",
                 severity=sev,
-                title="Fake tech-support / 'your device is infected' scare",
+                title="Giả hỗ trợ kỹ thuật, dọa 'thiết bị bị nhiễm virus'",
                 description=(
-                    "The message claims the recipient's device is infected/compromised and "
-                    "urges calling a number or clicking a link for 'support' — a classic "
-                    "tech-support scam to seize remote access or payment."
+                    "Tin nhắn báo thiết bị của bạn bị nhiễm virus hoặc bị xâm nhập, rồi giục gọi số điện thoại hay bấm link để được 'hỗ trợ'. Đây là chiêu giả hỗ trợ kỹ thuật để chiếm quyền điều khiển máy hoặc lấy tiền."
                 ),
                 evidence={
                     "matched_phrases": tech, "signals": self._signal_names(signals),
                     "callback_phones": artifact.phones[:5], **link_ev,
                 },
                 confidence=0.65,
-                recommendation="Legitimate vendors do not cold-contact you about infections. "
-                               "Do not call the number or grant remote access.",
+                recommendation="Hãng thật không tự liên hệ báo máy bạn nhiễm virus. Đừng gọi số đó hay cho người lạ điều khiển máy từ xa.",
                 tags=["scam", "tech-support"],
             ))
 
@@ -562,19 +545,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_ROMANCE",
                 severity=sev,
-                title="Romance-scam script (affection + eventual money ask)",
+                title="Kịch bản lừa tình (tán tỉnh rồi hỏi tiền)",
                 description=(
-                    "The message pairs romantic/affectionate language with a never-met "
-                    "premise (deployed soldier, stuck abroad, widow) leading toward a money "
-                    "request — the romance-scam pattern."
+                    "Tin nhắn dùng lời yêu thương với người chưa từng gặp (lính ở nước ngoài, kẹt ở nước ngoài, góa bụa…) rồi dẫn dần tới hỏi tiền, đúng kịch bản lừa tình."
                 ),
                 evidence={
                     "matched_phrases": romance, "signals": self._signal_names(signals),
                     "money_terms": money,
                 },
                 confidence=0.6,
-                recommendation="Never send money to someone you have not met in person. Reverse-"
-                               "image-search their photos.",
+                recommendation="Không bao giờ gửi tiền cho người chưa gặp mặt. Tìm ảnh của họ bằng Google Hình ảnh để xem có bị lấy ảnh người khác không.",
                 tags=["scam", "romance"],
             ))
 
@@ -590,19 +570,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_FAKE_JOB",
                 severity=sev,
-                title="Fake job offer (money-mule / easy-money recruitment)",
+                title="Tuyển dụng giả (việc nhẹ lương cao, cho mượn tài khoản)",
                 description=(
-                    "The message advertises implausible easy earnings, work-from-home with no "
-                    "experience, or a 'payment agent' role — recruitment for money-muling or "
-                    "an advance-fee job scam."
+                    "Tin nhắn quảng cáo thu nhập dễ dàng khó tin, làm tại nhà không cần kinh nghiệm, hoặc vai trò 'nhận và chuyển tiền hộ'. Đây là tuyển người chuyển tiền bẩn hoặc lừa thu phí trước."
                 ),
                 evidence={
                     "matched_phrases": job, "signals": self._signal_names(signals),
                     "contact_handles": artifact.handles[:5], **link_ev,
                 },
                 confidence=0.6,
-                recommendation="Do not accept roles that route money through your account. "
-                               "Verify the employer independently.",
+                recommendation="Đừng nhận việc cho tiền đi qua tài khoản của bạn. Tự xác minh nhà tuyển dụng qua kênh khác.",
                 tags=["scam", "fake-job", "money-mule"],
             ))
 
@@ -615,19 +592,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_FAKE_RENTAL",
                 severity=sev,
-                title="Fake rental (deposit-before-viewing) scam",
+                title="Lừa cho thuê nhà (đòi cọc trước khi xem)",
                 description=(
-                    "The listing/message asks for a deposit or 'fianza' before viewing, with "
-                    "the owner conveniently abroad and unable to show the property — the fake-"
-                    "rental advance-fee pattern."
+                    "Tin đăng hoặc tin nhắn đòi đặt cọc trước khi xem nhà, với lý do chủ nhà đang ở xa hoặc ở nước ngoài nên không dẫn xem được. Đây là kiểu lừa cho thuê nhà giả để lấy cọc."
                 ),
                 evidence={
                     "matched_phrases": rental, "signals": self._signal_names(signals),
                     "money_terms": money,
                 },
                 confidence=0.6,
-                recommendation="Never pay a deposit before viewing in person. Off-platform "
-                               "payment requests are a red flag.",
+                recommendation="Không bao giờ đặt cọc trước khi tận mắt xem nhà. Đòi chuyển tiền ngoài nền tảng là dấu hiệu đáng ngờ.",
                 tags=["scam", "fake-rental"],
             ))
 
@@ -791,12 +765,10 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             severity=Severity.MEDIUM,
             title="Mã QR trong ảnh dẫn ra một link (có thể là lừa qua QR)",
             description=(
-                "The screenshot contains a QR code that resolves to a link. QR codes hide the "
-                "destination from the human eye and increasingly route victims to credential or "
-                "payment pages ('quishing'). Score the destination host below."
+                "Ảnh có mã QR dẫn tới một link. Mã QR che mất địa chỉ đích khỏi mắt người, và ngày càng hay dẫn nạn nhân tới trang lấy tài khoản hoặc trang thanh toán giả. Xem đánh giá địa chỉ đích ở bên dưới."
             ),
             evidence={"qr_urls": [defang(u.href) for u in qr_urls]},
             confidence=0.6,
-            recommendation="Do not scan the QR. Read the destination host before trusting it.",
+            recommendation="Đừng quét mã QR. Đọc kỹ địa chỉ đích trước khi tin.",
             tags=["scam", "qr", "quishing"],
         )]

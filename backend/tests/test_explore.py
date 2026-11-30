@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import json
+
+from assessor import explore as E
+from core.config import Config
+
+
+class FakeStore:
+    def __init__(self, urls):
+        self.urls, self.saved = urls, None
+
+    def get_attachments(self, sid):
+        return [{"artifact_id": "ev1"}]
+
+    def get_artifact_json(self, sid, aid):
+        return json.dumps({"urls": [{"href": u} for u in self.urls]})
+
+    def set_exploration(self, sid, based_on, nodes):
+        self.saved = (based_on, nodes)
+
+
+def _fake_probe(tree):
+    def probe(node, config):
+        kids = tree.get(node["value"], [])
+        status = "hit" if "casino" in node["value"] else "ok"
+        review = {"category": "gambling", "risk": "high", "complaints": 0} if status == "hit" else None
+        return {"status": status, "score": 0.0, "signs": [], "review": review}, kids
+    return probe
+
+
+def test_explore_follows_links_and_images_two_levels_deep_without_repeats(monkeypatch):
+    tree = {
+        "https://shop.vn/p": [("url", "https://pay.xyz"), ("image", "https://shop.vn/a.jpg"), ("url", "https://shop.vn/p")],
+        "https://pay.xyz": [("url", "https://casino.bet")],
+        "https://casino.bet": [("url", "https://deeper.example")],
+    }
+    monkeypatch.setattr(E, "_probe", _fake_probe(tree))
+    store = FakeStore(["https://shop.vn/p"])
+    nodes = E.explore_case(store, "s", Config())
+    assert [(n["value"], n["depth"]) for n in nodes] == [
+        ("https://shop.vn/p", 0), ("https://pay.xyz", 1), ("https://shop.vn/a.jpg", 1), ("https://casino.bet", 2)]
+    assert nodes[3]["parent"] == "https://pay.xyz" and nodes[3]["root"] == "ev1"
+    assert store.saved[0] == "ev1"
+    finding = E.exploration_finding(nodes)
+    assert finding.severity == "high" and "casino.bet" in finding.description
+    checks = E.exploration_checks(nodes)
+    assert [c.status for c in checks] == ["ok", "ok", "ok", "hit"] and checks[3].evidence_ids == ["ev1"]
+
+
+def test_explore_stops_at_the_probe_budget(monkeypatch):
+    tree = {"https://a.vn": [("url", f"https://s{i}.vn") for i in range(40)]}
+    monkeypatch.setattr(E, "_probe", _fake_probe(tree))
+    nodes = E.explore_case(FakeStore(["https://a.vn"]), "s", Config())
+    assert len(nodes) == E.MAX_PROBES

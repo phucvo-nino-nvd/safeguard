@@ -139,8 +139,8 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_NONE",
                     severity=Severity.INFO,
-                    title="No attachments to analyze",
-                    description="The message carries no non-inline attachments.",
+                    title="Không có tệp đính kèm để phân tích",
+                    description="Thư không có tệp đính kèm nào.",
                     evidence={"attachment_count": 0},
                     tags=["attachment", "info"],
                 )
@@ -181,10 +181,9 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id="ATTACH_INVENTORY",
                 severity=Severity.INFO,
-                title=f"Attachment inventoried: {name}",
+                title=f"Đã kiểm kê tệp đính kèm: {name}",
                 description=(
-                    f"{name} — declared '{att.content_type}', "
-                    f"detected magic '{magic_type or 'unknown'}', {att.size} bytes."
+                    f"{name}: khai báo là '{att.content_type}', nhận diện thực tế là '{magic_type or 'không rõ'}', {att.size} byte."
                 ),
                 evidence=base_evidence,
                 tags=["attachment", "inventory"],
@@ -198,10 +197,10 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     id="ATTACH_EMPTY_OR_TRUNCATED",
                     severity=Severity.LOW,
                     title=f"Tệp đính kèm rỗng hoặc bị cắt: {name}",
-                    description="Attachment has zero bytes (truncated or stripped); cannot inspect content.",
+                    description="Tệp đính kèm rỗng (bị cắt hoặc bị gỡ); không kiểm tra được nội dung.",
                     evidence=base_evidence,
                     confidence=0.6,
-                    recommendation="Obtain the original message; a stripped body may hide the real payload.",
+                    recommendation="Lấy thư gốc; nội dung bị gỡ có thể đang giấu mã độc thật.",
                     tags=["attachment", "truncated"],
                 )
             )
@@ -211,13 +210,12 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_OVERSIZED",
                     severity=Severity.INFO,
-                    title=f"Attachment exceeds scan limit: {name}",
+                    title=f"Tệp đính kèm vượt giới hạn quét: {name}",
                     description=(
-                        f"{att.size} bytes exceeds max_scan_bytes ({max_bytes}); "
-                        "skipping deep content parsing."
+                        f"{att.size} byte vượt giới hạn max_scan_bytes ({max_bytes}); bỏ qua phân tích sâu."
                     ),
                     evidence={**base_evidence, "max_scan_bytes": max_bytes},
-                    recommendation="Raise attachment.max_scan_bytes to inspect large files.",
+                    recommendation="Tăng attachment.max_scan_bytes để kiểm tra tệp lớn.",
                     tags=["attachment", "oversized"],
                 )
             )
@@ -255,13 +253,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Tệp giả đuôi kép: {name}",
                     description=(
-                        f"Filename ends in an executable extension '.{final}' behind a "
-                        f"document-looking one ('.{exts[-2]}'). Classic disguise to trick "
-                        "users who see only the first extension."
+                        f"Tên tệp kết thúc bằng đuôi chạy được '.{final}' giấu sau đuôi tài liệu '.{exts[-2]}'. Đây là mẹo quen thuộc để lừa người chỉ nhìn thấy đuôi đầu tiên."
                     ),
                     evidence={**base, "extension_chain": exts},
                     confidence=0.95,
-                    recommendation="Do not open. Treat as executable; block at the gateway.",
+                    recommendation="Đừng mở. Coi đây là tệp chạy được và chặn lại.",
                     tags=["attachment", "double-extension", "masquerade"],
                 )
             )
@@ -271,10 +267,10 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     id="ATTACH_EXECUTABLE_EXTENSION",
                     severity=Severity.HIGH,
                     title=f"Tệp đính kèm là chương trình chạy được: {name}",
-                    description=f"Attachment carries a directly-executable extension '.{final}'.",
+                    description=f"Tệp đính kèm có đuôi chạy được trực tiếp '.{final}'.",
                     evidence={**base, "extension_chain": exts},
                     confidence=0.85,
-                    recommendation="Executables are almost never legitimate email attachments.",
+                    recommendation="Tệp chạy được gần như không bao giờ là tệp đính kèm hợp lệ.",
                     tags=["attachment", "executable"],
                 )
             )
@@ -295,13 +291,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 severity=Severity.HIGH,
                 title=f"Loại tệp khai báo không khớp nội dung thật: {att.filename}",
                 description=(
-                    f"Extension '.{final}' implies {sorted(expected)}, but the leading bytes "
-                    f"identify a '{magic_type}' file. The label is likely forged to bypass "
-                    "filters or fool the recipient."
+                    f"Đuôi '.{final}' lẽ ra là {sorted(expected)}, nhưng nội dung thực tế lại là tệp '{magic_type}'. Đuôi tệp nhiều khả năng bị làm giả để qua mặt bộ lọc hoặc người nhận."
                 ),
                 evidence={**base, "expected_magic": sorted(expected), "actual_magic": magic_type},
                 confidence=0.9,
-                recommendation="Trust the magic bytes, not the extension. Quarantine.",
+                recommendation="Tin vào nội dung thực tế, không tin đuôi tệp. Cách ly tệp này.",
                 tags=["attachment", "type-mismatch", "masquerade"],
             )
         ]
@@ -321,7 +315,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     id="ATTACH_ZIP_UNREADABLE",
                     severity=Severity.LOW,
                     title=f"Không đọc được tệp ZIP: {name}",
-                    description=f"Bytes start like a ZIP but the archive could not be listed: {exc}.",
+                    description=f"Tệp trông như ZIP nhưng không đọc được danh sách bên trong: {exc}.",
                     evidence={**base, "error": str(exc)},
                     confidence=0.5,
                     tags=["attachment", "archive"],
@@ -370,15 +364,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Macro tự chạy và có lệnh thực thi: {name}",
                     description=(
-                        f"vbaProject.bin contains autoexec trigger(s) {autoexec} together with "
-                        f"execution keyword(s) {suspicious}. An autoexec procedure (e.g. AutoOpen / "
-                        "Document_Open) runs the moment the document opens, and the paired keyword "
-                        "gives it a way to launch code — the classic macro-dropper pattern. Detected "
-                        "by scanning bytes; nothing was executed."
+                        f"vbaProject.bin có lệnh tự chạy {autoexec} cùng từ khóa thực thi {suspicious}. Lệnh tự chạy (như AutoOpen, Document_Open) chạy ngay khi mở tài liệu, kèm từ khóa thực thi là có thể khởi chạy mã độc: kiểu macro thả mã độc kinh điển. Phát hiện bằng quét byte, không chạy gì cả."
                     ),
                     evidence=ev,
                     confidence=0.9,
-                    recommendation="Do not enable content. Detonate only in an isolated sandbox.",
+                    recommendation="Đừng bấm 'Enable content'. Chỉ mở trong môi trường cách ly.",
                     tags=["attachment", "macro", "autoexec", "vba"],
                 )
             )
@@ -389,12 +379,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Macro tự chạy khi mở tệp: {name}",
                     description=(
-                        f"vbaProject.bin contains autoexec trigger(s) {autoexec} that run automatically "
-                        "on document open. Detected via static byte scan; nothing was executed."
+                        f"vbaProject.bin có lệnh tự chạy {autoexec}, chạy ngay khi mở tài liệu. Phát hiện bằng quét byte, không chạy gì cả."
                     ),
                     evidence=ev,
                     confidence=0.8,
-                    recommendation="Treat macro-enabled documents from email as hostile by default.",
+                    recommendation="Mặc định coi tài liệu có macro gửi qua thư là nguy hiểm.",
                     tags=["attachment", "macro", "autoexec", "vba"],
                 )
             )
@@ -405,12 +394,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.MEDIUM,
                     title=f"Tệp Office có macro: {name}",
                     description=(
-                        "The OOXML document embeds a VBA project (vbaProject.bin). No autoexec "
-                        "trigger was seen in a static scan, but macros are a common payload host."
+                        "Tài liệu Office có nhúng macro VBA (vbaProject.bin). Không thấy lệnh tự chạy, nhưng macro thường được dùng để chứa mã độc."
                     ),
                     evidence=ev,
                     confidence=0.75,
-                    recommendation="Verify the sender; do not enable macros unless certain.",
+                    recommendation="Xác minh người gửi; đừng bật macro nếu chưa chắc chắn.",
                     tags=["attachment", "macro", "vba"],
                 )
             )
@@ -451,14 +439,13 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id="ATTACH_MACRO_AUTOEXEC" if triggers else "ATTACH_MACRO_PRESENT",
                 severity=sev,
-                title=f"VBA macro analyzed statically (olevba): {base.get('filename')}",
+                title=f"Đã phân tích macro VBA (không chạy): {base.get('filename')}",
                 description=(
-                    f"olevba extracted autoexec triggers {triggers or 'none'} and suspicious "
-                    f"keywords {keywords or 'none'} without executing the code."
+                    f"Tìm thấy lệnh tự chạy {triggers or 'không có'} và từ khóa đáng ngờ {keywords or 'không có'} mà không cần chạy code."
                 ),
                 evidence=ev,
                 confidence=0.9,
-                recommendation="Do not enable content. Sandbox-detonate to confirm behavior.",
+                recommendation="Đừng bấm 'Enable content'. Chỉ mở trong môi trường cách ly để kiểm tra.",
                 tags=["attachment", "macro", "vba", "olevba"],
             )
         ]
@@ -475,13 +462,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.MEDIUM,
                     title=f"Tệp nén có mật khẩu: {name}",
                     description=(
-                        "Archive is encrypted, so its contents cannot be inspected statically. "
-                        "Password-protected archives are frequently used to smuggle malware past "
-                        "scanners (the password is supplied in the email body)."
+                        "Tệp nén có mật khẩu nên không kiểm tra được bên trong. Tệp nén đặt mật khẩu hay được dùng để lén đưa mã độc qua bộ quét (mật khẩu thường ghi ngay trong thư)."
                     ),
                     evidence={**base, "entry_count": len(names)},
                     confidence=0.7,
-                    recommendation="Cannot inspect. Treat with suspicion; the password in-body is a tell.",
+                    recommendation="Không kiểm tra được. Hãy cảnh giác; mật khẩu ghi trong thư là dấu hiệu đáng ngờ.",
                     tags=["attachment", "archive", "encrypted"],
                 )
             )
@@ -499,12 +484,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.HIGH,
                     title=f"Tệp nén chứa chương trình hoặc tệp giả dạng: {name}",
                     description=(
-                        f"Zip entries with executable or double extensions: {bad_entries[:10]}. "
-                        "Archiving an executable is a common way to bypass attachment filters."
+                        f"Trong tệp nén có tệp chạy được hoặc tệp hai đuôi: {bad_entries[:10]}. Nén tệp chạy được là cách phổ biến để qua mặt bộ lọc."
                     ),
                     evidence={**base, "executable_entries": bad_entries[:20], "entry_count": len(names)},
                     confidence=0.85,
-                    recommendation="Block. Do not extract or run.",
+                    recommendation="Chặn. Đừng giải nén hay chạy.",
                     tags=["attachment", "archive", "executable"],
                 )
             )
@@ -515,8 +499,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
                     severity=Severity.LOW,
                     title=f"Tệp nén lồng trong {name}",
                     description=(
-                        f"Archive contains further archive(s): {nested[:10]}. Nesting is used to "
-                        "frustrate scanners and hide payloads."
+                        f"Tệp nén chứa tệp nén khác bên trong: {nested[:10]}. Lồng nhiều lớp là để gây khó cho bộ quét và giấu mã độc."
                     ),
                     evidence={**base, "nested_archives": nested[:20]},
                     confidence=0.6,
@@ -552,11 +535,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id=fid,
                 severity=sev,
-                title=f"Legacy Office macro indicators: {att.filename}",
+                title=f"Có dấu hiệu macro Office đời cũ: {att.filename}",
                 description=desc,
                 evidence=ev,
                 confidence=0.7,
-                recommendation="Do not enable macros. Verify the sender out-of-band.",
+                recommendation="Đừng bật macro. Xác minh người gửi qua kênh khác.",
                 tags=["attachment", "macro", "ole", "legacy"],
             )
         ]
@@ -575,16 +558,14 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id="ATTACH_PDF_ACTIVE_CONTENT",
                 severity=Severity.HIGH if high else Severity.MEDIUM,
-                title=f"PDF with active/embedded content: {att.filename}",
+                title=f"PDF có nội dung tự chạy hoặc tệp nhúng: {att.filename}",
                 description=(
-                    f"Static byte scan found dangerous PDF token(s) {found}. /OpenAction and /AA "
-                    "auto-run on open; /JavaScript, /JS and /Launch execute code or programs; "
-                    "/EmbeddedFile can carry a payload. No PDF was rendered."
+                    f"Quét byte thấy các mã nguy hiểm trong PDF: {found}. /OpenAction và /AA tự chạy khi mở; /JavaScript, /JS và /Launch chạy code hoặc chương trình; /EmbeddedFile có thể chứa mã độc. Hệ thống không mở tệp PDF."
                 ),
                 evidence={**base, "pdf_tokens": found,
                           "analysis": "raw byte scan (pdfid not required)"},
                 confidence=0.75 if high else 0.6,
-                recommendation="Open only in a sandboxed viewer with JavaScript disabled.",
+                recommendation="Chỉ mở bằng trình xem cách ly, đã tắt JavaScript.",
                 tags=["attachment", "pdf", "active-content"],
             )
         ]
@@ -601,10 +582,9 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_VT_SKIPPED",
                     severity=Severity.INFO,
-                    title="VirusTotal lookup skipped (no API key)",
+                    title="Bỏ qua tra VirusTotal (chưa có API key)",
                     description=(
-                        "attachment.enable_virustotal is on but no API key is set in the "
-                        "'VIRUSTOTAL_API_KEY' environment variable."
+                        "Đã bật attachment.enable_virustotal nhưng chưa đặt key trong biến môi trường 'VIRUSTOTAL_API_KEY'."
                     ),
                     evidence={"sha256": att.sha256},
                     tags=["attachment", "virustotal", "skipped"],
@@ -623,8 +603,8 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_VT_ERROR",
                     severity=Severity.INFO,
-                    title="VirusTotal lookup failed",
-                    description=f"Hash lookup errored: {exc}.",
+                    title="Tra VirusTotal thất bại",
+                    description=f"Tra cứu bị lỗi: {exc}.",
                     evidence={"sha256": att.sha256, "error": str(exc)},
                     tags=["attachment", "virustotal", "error"],
                 )
@@ -634,8 +614,8 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_VT_UNKNOWN",
                     severity=Severity.INFO,
-                    title="Hash unknown to VirusTotal",
-                    description="No prior submission of this file hash was found.",
+                    title="VirusTotal chưa biết tệp này",
+                    description="Chưa ai từng gửi tệp này lên VirusTotal.",
                     evidence={"sha256": att.sha256},
                     tags=["attachment", "virustotal"],
                 )
@@ -650,11 +630,11 @@ class AttachmentAnalyzer(BaseAnalyzer):
                 self.finding(
                     id="ATTACH_VT_MALICIOUS",
                     severity=Severity.CRITICAL if malicious >= 5 else Severity.HIGH,
-                    title=f"VirusTotal: {malicious} engines flag this file",
-                    description=f"{malicious} AV engines classify this hash as malicious.",
+                    title=f"VirusTotal: {malicious} phần mềm diệt virus báo tệp này",
+                    description=f"{malicious} phần mềm diệt virus xếp tệp này là độc hại.",
                     evidence={**base, "vt_malicious": malicious, "vt_stats": stats},
                     confidence=0.95,
-                    recommendation="Confirmed-bad hash. Block and hunt for other recipients.",
+                    recommendation="Đã xác nhận là tệp độc. Chặn lại và kiểm tra những người khác có nhận được không.",
                     tags=["attachment", "virustotal", "malicious"],
                 )
             ]
@@ -662,8 +642,8 @@ class AttachmentAnalyzer(BaseAnalyzer):
             self.finding(
                 id="ATTACH_VT_CLEAN",
                 severity=Severity.INFO,
-                title="VirusTotal: no engines flag this file",
-                description="Hash is known to VirusTotal and currently flagged by 0 engines.",
+                title="VirusTotal: không phần mềm diệt virus nào báo tệp này",
+                description="VirusTotal đã biết tệp này và hiện không phần mềm nào báo độc hại.",
                 evidence={"sha256": att.sha256, "vt_malicious": 0},
                 tags=["attachment", "virustotal"],
             )
@@ -683,19 +663,17 @@ class AttachmentAnalyzer(BaseAnalyzer):
             return self.finding(
                 id="ATTACH_CAPABILITIES",
                 severity=Severity.INFO,
-                title="Attachment analysis running with full toolset",
-                description="python-magic and oletools are installed; using enhanced static analysis.",
+                title="Phân tích tệp đính kèm với đầy đủ công cụ",
+                description="Đã cài python-magic và oletools; đang dùng phân tích nâng cao.",
                 evidence={"optional_tools": "all present"},
                 tags=["attachment", "capability"],
             )
         return self.finding(
             id="ATTACH_DEGRADED",
             severity=Severity.INFO,
-            title="Attachment analysis degraded (optional tools missing)",
+            title="Phân tích tệp đính kèm bị hạn chế (thiếu công cụ phụ)",
             description=(
-                f"Running static byte-scan fallbacks; not installed: {', '.join(missing)}. "
-                "Install for richer type detection and structured VBA extraction "
-                "(pip install python-magic oletools)."
+                f"Đang dùng cách quét byte đơn giản; chưa cài: {', '.join(missing)}. Cài thêm để nhận diện loại tệp và đọc macro chính xác hơn (pip install python-magic oletools)."
             ),
             evidence={"missing_tools": missing},
             tags=["attachment", "capability", "degraded"],

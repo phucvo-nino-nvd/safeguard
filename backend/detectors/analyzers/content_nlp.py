@@ -243,17 +243,14 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_CREDENTIAL_REQUEST",
                 severity=sev,
-                title="Message asks the recipient to hand over credentials / OTP",
+                title="Tin nhắn đòi cung cấp mật khẩu hoặc mã OTP",
                 description=(
-                    "The body requests a password, identity confirmation, or a one-time "
-                    "code. Legitimate providers do not ask you to supply these in an email; "
-                    "this is the defining objective of most credential-phishing."
+                    "Nội dung đòi mật khẩu, xác minh danh tính hoặc mã dùng một lần. Đơn vị thật không bao giờ đòi những thứ này qua tin nhắn hay email; đây chính là mục tiêu của phần lớn các vụ lừa lấy tài khoản."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["credential"],
                           "co_occurring_cues": coercion_fams},
                 confidence=0.9,
-                recommendation="Do not enter credentials from an emailed link; navigate to "
-                               "the provider directly and verify out of band.",
+                recommendation="Đừng nhập thông tin đăng nhập từ link được gửi tới; tự vào trang hoặc app chính thức để kiểm tra.",
                 tags=["social-engineering", "credential-harvest", f"lang:{lang}"],
             ))
 
@@ -264,17 +261,14 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_AUTHORITY_IMPERSONATION",
                 severity=sev,
-                title="Body invokes a trusted authority to pressure the recipient",
+                title="Mạo danh cơ quan, đơn vị uy tín để gây áp lực",
                 description=(
-                    "The message poses as a security/IT function or asserts an account "
-                    "restriction to borrow authority. Combined with urgency or a credential "
-                    "ask, this is a classic pretext structure."
+                    "Tin nhắn tự nhận là bộ phận bảo mật, kỹ thuật, hoặc báo tài khoản bị hạn chế để mượn uy tín. Đi kèm thúc giục hoặc đòi thông tin đăng nhập thì đây là kịch bản lừa quen thuộc."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["authority"],
                           "co_occurring_cues": coercion_fams},
                 confidence=0.75,
-                recommendation="Confirm any account restriction through the provider's real "
-                               "site or app, not via the email.",
+                recommendation="Kiểm tra tình trạng tài khoản qua trang web hoặc app chính thức, không qua tin nhắn này.",
                 tags=["social-engineering", "impersonation", f"lang:{lang}"],
             ))
 
@@ -284,17 +278,14 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_URGENCY",
                 severity=sev,
-                title="Manufactured time pressure in the message body",
+                title="Tạo áp lực thời gian giả",
                 description=(
-                    "The body uses deadline/urgency language to rush the recipient past "
-                    "normal scrutiny. Urgency alone is weak signal, but it corroborates "
-                    "other pretext cues present in this message."
+                    "Nội dung dùng hạn chót và lời thúc giục để bạn hành động vội, bỏ qua bước kiểm tra. Riêng thúc giục thì chưa nói lên nhiều, nhưng nó củng cố các dấu hiệu lừa khác trong tin nhắn."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["urgency"],
                           "co_occurring_cues": coercion_fams},
                 confidence=0.6,
-                recommendation="Treat artificial deadlines as a red flag; slow down and "
-                               "verify independently.",
+                recommendation="Coi hạn chót giả là dấu hiệu đáng ngờ; chậm lại và tự kiểm tra.",
                 tags=["social-engineering", "urgency", f"lang:{lang}"],
             ))
 
@@ -304,16 +295,14 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_THREAT",
                 severity=sev,
-                title="Fear / consequence framing in the message body",
+                title="Đe dọa hậu quả để ép làm theo",
                 description=(
-                    "The body threatens account suspension, loss of access, or legal "
-                    "action to coerce compliance — a hallmark of coercive phishing."
+                    "Nội dung đe dọa khóa tài khoản, mất quyền truy cập hoặc kiện tụng để ép bạn làm theo, một đặc trưng của lừa đảo bằng đe dọa."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["threat"],
                           "co_occurring_cues": coercion_fams},
                 confidence=0.65,
-                recommendation="Do not act on emailed threats; verify account status via "
-                               "the provider directly.",
+                recommendation="Đừng làm theo lời đe dọa trong tin nhắn; tự kiểm tra tài khoản qua kênh chính thức.",
                 tags=["social-engineering", "fear", f"lang:{lang}"],
             ))
 
@@ -324,17 +313,14 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_FINANCIAL_LURE",
                 severity=sev,
-                title="Financial bait in the message body",
+                title="Mồi nhử bằng tiền trong nội dung",
                 description=(
-                    "The body dangles a payment, invoice, refund, prize, or transfer as "
-                    "bait. Legitimate financial mail exists, so this is scored low on its "
-                    "own and escalated when paired with pretext or an impersonal greeting."
+                    "Nội dung nhắc tới thanh toán, hóa đơn, hoàn tiền, giải thưởng hoặc chuyển khoản để làm mồi. Tin nhắn về tiền thật vẫn có, nên riêng dấu hiệu này chỉ tính nhẹ, và tăng lên khi đi kèm kịch bản lừa hoặc lời chào chung chung."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["financial"],
                           "co_occurring_cues": coercion_fams},
                 confidence=0.55,
-                recommendation="Verify any invoice/refund through your account with the "
-                               "provider, not through emailed links.",
+                recommendation="Kiểm tra hóa đơn hoặc khoản hoàn tiền trong tài khoản chính thức của bạn, không qua link được gửi tới.",
                 tags=["social-engineering", "financial-lure", f"lang:{lang}"],
             ))
 
@@ -345,18 +331,15 @@ class ContentNlpAnalyzer(BaseAnalyzer):
             findings.append(self.finding(
                 id="CONTENT_GENERIC_GREETING",
                 severity=sev,
-                title="Impersonal greeting inconsistent with a real account relationship",
+                title="Lời chào chung chung, không giống người thật sự quen biết",
                 description=(
-                    "A generic greeting ('Dear Customer') hides that the sender does not "
-                    "know the recipient. Weak alone, but a strong amplifier when the body "
-                    "also carries urgency, threats, or a credential/financial ask."
+                    "Lời chào chung chung ('Kính gửi quý khách') cho thấy người gửi không biết bạn là ai. Riêng nó thì yếu, nhưng là dấu hiệu mạnh khi tin nhắn còn thúc giục, đe dọa hoặc đòi thông tin, đòi tiền."
                 ),
                 evidence={**base_evidence, "matched_phrases": families["greeting"],
                           "co_occurring_cues": coercion_fams,
                           "financial_cue": has_financial},
                 confidence=0.5,
-                recommendation="Be wary of urgent, impersonal mail claiming to be from a "
-                               "provider you have an account with.",
+                recommendation="Cảnh giác với tin nhắn gấp gáp, chung chung tự nhận là từ đơn vị bạn có tài khoản.",
                 tags=["social-engineering", "generic-greeting", f"lang:{lang}"],
             ))
 
@@ -368,14 +351,11 @@ class ContentNlpAnalyzer(BaseAnalyzer):
                 severity=Severity.MEDIUM,
                 title="Có chữ bị ẩn trong nội dung email",
                 description=(
-                    "The HTML contains text styled to be invisible to humans "
-                    "(white-on-white, display:none, opacity:0, or font-size:0). This is a "
-                    "deliberate evasion technique — content aimed at filters, not readers."
+                    "Email có chữ bị giấu khỏi mắt người đọc (chữ trắng trên nền trắng, display:none, opacity:0 hoặc cỡ chữ 0). Đây là mẹo cố ý để qua mặt bộ lọc, không dành cho người đọc."
                 ),
                 evidence={**base_evidence, "hidden_style_hits": hidden},
                 confidence=0.7,
-                recommendation="Inspect the raw HTML source; hidden content often carries "
-                               "keyword-stuffing or filter-evasion payloads.",
+                recommendation="Xem mã HTML gốc; phần bị giấu thường là từ khóa nhồi nhét để lách bộ lọc.",
                 tags=["evasion", "hidden-text", f"lang:{lang}"],
             ))
 

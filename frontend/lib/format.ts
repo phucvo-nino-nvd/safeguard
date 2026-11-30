@@ -156,6 +156,7 @@ const CHECK_NAME: Record<Check['check'], string> = {
 	channel_trust: 'Độ tin cậy kênh bán',
 	market_price: 'Giá thị trường',
 	product_vision: 'Soi ảnh AI Vision',
+	deep_probe: 'Điều tra sâu',
 };
 
 export const formatVnd = (n?: number | null) => (n != null && Number.isFinite(n) ? `${Math.round(n).toLocaleString('vi-VN')} đ` : '');
@@ -174,6 +175,8 @@ export const checkChip = (c: Check) => {
 							? c.status === 'hit' ? c.detail || 'độ tin cậy thấp' : c.detail || 'đã kiểm tra'
 						: c.check === 'market_price'
 							? c.status === 'miss' ? 'chưa đủ dữ liệu' : c.detail || (c.status === 'hit' ? 'rẻ bất thường' : 'hợp lý')
+						: c.check === 'deep_probe'
+							? c.detail || (c.status === 'hit' ? 'có dấu hiệu rủi ro' : 'đã đọc')
 						: c.check === 'product_vision'
 							? c.detail || (c.status === 'hit' ? 'có dấu hiệu bất thường' : 'đã soi ảnh')
 					: c.check === 'geocode'

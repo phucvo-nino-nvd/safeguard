@@ -172,10 +172,9 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
         findings.append(Finding(
             id="OCR_LOW_CONFIDENCE", analyzer="ocr_ingest", category=Category.OTHER,
             severity=Severity.INFO,
-            title="Low OCR quality — result may be unreliable",
+            title="Chữ trong ảnh đọc không rõ, kết quả có thể chưa chính xác",
             description=(
-                f"Mean OCR confidence was {conf:.2f}; the extracted text may contain errors and "
-                "downstream signals have been de-weighted. Verify the original manually."
+                f"Độ tin cậy trung bình khi đọc chữ là {conf:.2f}; chữ trích ra có thể sai và các dấu hiệu liên quan đã được giảm trọng số. Hãy tự xem lại ảnh gốc."
             ),
             evidence={"ocr_confidence": round(conf, 3), "ocr_engine": artifact.ocr_engine,
                       "damping": round(damp, 3)},
