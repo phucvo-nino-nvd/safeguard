@@ -22,7 +22,7 @@ import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from assessor.main import assess_case, hydrate_unread_urls
+from assessor.main import cached_case, hydrate_unread_urls
 from assessor.schema import CaseAssessment
 from common.runtime import http_get, is_demo_settings_locked
 
@@ -297,7 +297,7 @@ class Assistant:
             except ValueError as exc:
                 log.debug("extraction failed: %s", exc)
                 yield {"type": "status", "stage": "extract_failed", "detail": str(exc)}
-        return assess_case(self.store, session_id, config)
+        return cached_case(self.store, session_id, config)
 
     def _case_context(self, a: CaseAssessment, attachments: list[dict]) -> dict:
         """System message carrying the code verdict. Quotes are seller/OCR text: fenced, untrusted."""

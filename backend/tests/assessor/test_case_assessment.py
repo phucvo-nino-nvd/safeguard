@@ -397,6 +397,20 @@ def test_warming_assesses_every_case_and_survives_a_broken_one(monkeypatch):
         def list_sessions(self): return [{"id": "a"}, {"id": "b"}]
         def close(self): seen.append("closed")
     monkeypatch.setattr(api.store, "open_session_store", lambda: St())
-    monkeypatch.setattr(api, "assess_case", lambda st, sid, cfg: seen.append(sid) if sid == "b" else 1 / 0)
+    monkeypatch.setattr(api, "case_json", lambda st, sid, cfg: seen.append(sid) if sid == "b" else 1 / 0)
     api.warm_cases()
     assert seen == ["b", "closed"]
+
+
+def test_saved_verdict_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    runs = []
+    real = am.assess_case
+    monkeypatch.setattr(am, "assess_case", lambda *a: runs.append(1) or real(*a))
+    first = am.case_json(st, sid, cfg)
+    assert am.case_json(st, sid, cfg) == first and len(runs) == 1
+    st.add_attachment(sid, "e2", "f2.txt", "text", text="Chuyển cọc trước 50% nhé")
+    am.case_json(st, sid, cfg)
+    cfg.assistant.allow_network = not cfg.assistant.allow_network
+    am.case_json(st, sid, cfg)
+    assert len(runs) == 3

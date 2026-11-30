@@ -219,9 +219,9 @@ export function buildTree({ inputs, extract, scoring, a, failed }: Run): Branch[
 		{ id: 'intake', icon: 'image', title: 'Tiếp nhận', phase: phaseOf(inputs), leaves: inputs.map((x) => inputLeaf(x, done)) },
 		{
 			id: 'extract', icon: 'brackets-curly', title: 'Trích dữ kiện', phase: extract.phase,
-			leaves: (done?.evidence ?? []).map((e) => {
+			leaves: (done?.evidence ?? []).map((e, i) => {
 				const facts = e.facts ?? [];
-				return { id: `x-${e.evidence_id}`, icon: 'brackets-curly' as const, logo: 'agent' as const, title: e.file === 'pasted text' ? 'Chữ dán vào' : (e.file ?? e.evidence_id), sub: `LLM · ${facts.length} dữ kiện`, st: facts.length ? ('ok' as const) : ('nomatch' as const), note: facts.join(' · ') || NONE.note };
+				return { id: `x${i}-${e.evidence_id}`, icon: 'brackets-curly' as const, logo: 'agent' as const, title: e.file === 'pasted text' ? 'Chữ dán vào' : (e.file ?? e.evidence_id), sub: `LLM · ${facts.length} dữ kiện`, st: facts.length ? ('ok' as const) : ('nomatch' as const), note: facts.join(' · ') || NONE.note };
 			}),
 		},
 		{ id: 'detect', icon: 'shield-check', title: 'Bộ phát hiện', phase: scoring, leaves: done ? toolLeaves(done, inputs.some((x) => x.kind === 'eml')) : [] },

@@ -11,8 +11,8 @@ import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, deleteEvidence, extract, getCase, staticReportUrl, streamChat,
-	type Assessment, type Attachment, type CaseSummary, type ChatEvent,
+	addEvidence, assess, deleteEvidence, extract, getCase, loadCase, peekCase, staticReportUrl, streamChat,
+	type Assessment, type Attachment, type CaseDetail, type CaseSummary, type ChatEvent,
 } from '@/shared/api/client';
 import { takeHandoff } from './handoff';
 import { Markdown } from './markdown';
@@ -127,17 +127,10 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	useEffect(() => {
 		let live = true;
-		const ctl = new AbortController();
-		setItems(null);
-		setFailed('');
-		(async () => {
-			const [detail, assessed] = await Promise.all([
-				getCase(caseId, ctl.signal),
-				assess(caseId, ctl.signal).catch(() => null),
-			]);
-			if (!live || ctl.signal.aborted) return;
+		const handoff = takeHandoff(caseId);
+		const hit = handoff ? undefined : peekCase(caseId);
+		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
 			sessionRef.current = detail.session;
-			const handoff = takeHandoff(caseId);
 			if (handoff?.seeded) {
 				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
 				const ask = handoff.text && statusRef.current?.available ? handoff.text : '';
@@ -169,12 +162,20 @@ export function Thread({ caseId }: { caseId: string }) {
 			setAttachments(detail.attachments);
 			setItems(list);
 			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
-		})().catch((e) => {
-			if (live && !ctl.signal.aborted && !isAbort(e)) setFailed(errorText(e));
-		});
+		};
+		setFailed('');
+		if (hit) show(hit);
+		else setItems(null);
+		loadCase(caseId, 5000).then(
+			(fresh) => {
+				if (live && (!hit || (peekCase(caseId) === fresh && JSON.stringify(hit) !== JSON.stringify(fresh)))) show(fresh);
+			},
+			(e) => {
+				if (live && !hit && !isAbort(e)) setFailed(errorText(e));
+			},
+		);
 		return () => {
 			live = false;
-			ctl.abort();
 		};
 	}, [caseId, loadKey]);
 

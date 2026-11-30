@@ -8,6 +8,7 @@ The DB (``data/scop3_sessions.sqlite``) is auto-gitignored.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -126,6 +127,7 @@ class SessionStore:
         conn.execute("DELETE FROM attachments WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM facts WHERE session_id=?", (sid,))
         conn.execute("DELETE FROM explorations WHERE session_id=?", (sid,))
+        conn.execute("DELETE FROM assessments WHERE session_id=?", (sid,))
         cur = conn.execute("DELETE FROM sessions WHERE id=?", (sid,))
         conn.commit()
         self._drop_unused(refs)
@@ -299,6 +301,25 @@ class SessionStore:
     def get_exploration(self, sid: str) -> Optional[dict]:
         r = self.connect().execute("SELECT based_on,data,created FROM explorations WHERE session_id=?", (sid,)).fetchone()
         return {"based_on": r[0], "nodes": json.loads(r[1]), "created": r[2]} if r else None
+
+    def inputs_stamp(self, sid: str, salt: str) -> str:
+        conn = self.connect()
+        h = hashlib.sha256(salt.encode())
+        for sql in ("SELECT id,text,artifact,result,result_v FROM attachments WHERE session_id=? ORDER BY rowid",
+                    "SELECT COUNT(*),MAX(id) FROM facts WHERE session_id=?",
+                    "SELECT based_on,data FROM explorations WHERE session_id=?"):
+            for row in conn.execute(sql, (sid,)):
+                h.update(repr(row).encode())
+        return h.hexdigest()
+
+    def get_assessment(self, sid: str) -> Optional[tuple[str, str]]:
+        r = self.connect().execute("SELECT stamp,data FROM assessments WHERE session_id=?", (sid,)).fetchone()
+        return (r[0], r[1]) if r else None
+
+    def set_assessment(self, sid: str, stamp: str, data: str) -> None:
+        conn = self.connect()
+        conn.execute("INSERT OR REPLACE INTO assessments(session_id,stamp,data) VALUES(?,?,?)", (sid, stamp, data))
+        conn.commit()
 
     # -- memory --------------------------------------------------------------
     def build_memory(self, sid: str) -> list[dict]:

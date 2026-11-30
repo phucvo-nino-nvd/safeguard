@@ -299,7 +299,6 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 	const unboxed = a.reasons.filter((r) => !r.where.length || r.where.some((w) => !w.quote || !boxed.has(`${w.evidence_id}|${r.finding_id}|${w.quote}`)));
 	const listed = [...a.reasons].sort((x, y) => RANK.indexOf(x.severity) - RANK.indexOf(y.severity));
 	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
-	const shared = checks.filter((c) => !c.evidence_ids?.length);
 	const rows = attachments.map((att, i) => {
 		const own = marks[att.artifact_id] ?? [];
 		const mine = checks.filter((c) => c.evidence_ids?.includes(att.artifact_id));
@@ -361,7 +360,6 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 	});
 	const noFacts = a.missing.includes('facts_not_extracted');
 	const have = FACTS.filter(([k]) => !noFacts && !a.missing.includes(k)).length;
-	const hits = checks.filter((c) => c.status === 'hit').length;
 	const miss = (
 		<div className={s.miss}>
 			<section className={s.mod}>
@@ -385,15 +383,6 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 					)}
 				</div>
 			</section>
-			{checks.length > 0 && (
-				<section className={s.mod}>
-					<header>
-						<b>Tra cứu</b>
-						<small className={hits ? 's-critical' : undefined}>{hits ? `${hits} cảnh báo` : `${checks.length} lượt, không có cảnh báo`}</small>
-					</header>
-					<Targets checks={shared} />
-				</section>
-			)}
 			{a.not_checked.length > 0 && (
 				<section className={s.mod}>
 					<header>

@@ -104,21 +104,46 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 const id = encodeURIComponent;
 
+type Loaded = [CaseDetail, Assessment | null];
+const cases = new Map<string, { at: number; p: Promise<Loaded>; v?: Loaded }>();
+export const peekCase = (caseId: string) => cases.get(caseId)?.v;
+const forget = <T>(caseId: string, p: Promise<T>) => {
+	cases.delete(caseId);
+	return p.finally(() => cases.delete(caseId));
+};
+
+export function loadCase(caseId: string, maxAge = 0): Promise<Loaded> {
+	const hit = cases.get(caseId);
+	if (hit && Date.now() - hit.at <= maxAge) return hit.p;
+	const p: Promise<Loaded> = Promise.all([getCase(caseId), assess(caseId).catch(() => null)]);
+	const entry = { at: Date.now(), p, v: hit?.v };
+	p.then(
+		(v) => void (entry.v = v),
+		() => void (entry.at = 0),
+	);
+	cases.delete(caseId);
+	cases.set(caseId, entry);
+	if (cases.size > 30) cases.delete(cases.keys().next().value!);
+	return p;
+}
+
+export const prefetchCase = (caseId: string) => void loadCase(caseId, 30_000).catch(() => null);
+
 export const getStatus = (signal?: AbortSignal) => request<AssistantStatus>('/assistant/status', undefined, signal);
 export const listCases = (signal?: AbortSignal) => request<{ sessions: CaseSummary[] }>('/assistant/sessions', undefined, signal).then((r) => r.sessions);
 export const getCase = (caseId: string, signal?: AbortSignal) => request<CaseDetail>(`/assistant/session/${id(caseId)}`, undefined, signal);
-export const deleteCase = (caseId: string) => request<unknown>(`/assistant/session/${id(caseId)}`, { method: 'DELETE' });
-export const renameCase = (caseId: string, title: string) => request<CaseSummary>(`/assistant/session/${id(caseId)}`, json('PATCH', { title }));
+export const deleteCase = (caseId: string) => forget(caseId, request<unknown>(`/assistant/session/${id(caseId)}`, { method: 'DELETE' }));
+export const renameCase = (caseId: string, title: string) => forget(caseId, request<CaseSummary>(`/assistant/session/${id(caseId)}`, json('PATCH', { title })));
 export const deleteEvidence = (caseId: string, attachmentId: string) =>
-	request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' });
-export const explore = (caseId: string) => request<{ nodes: Probe[] }>(`/cases/${id(caseId)}/explore`, { method: 'POST' });
+	forget(caseId, request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' }));
+export const explore = (caseId: string) => forget(caseId, request<{ nodes: Probe[] }>(`/cases/${id(caseId)}/explore`, { method: 'POST' }));
 export const getExplore = (caseId: string) => request<{ nodes: Probe[]; fresh: boolean }>(`/cases/${id(caseId)}/explore`);
 export const confirmProduct = (caseId: string, artifactId: string) =>
-	request<unknown>(`/cases/${id(caseId)}/evidence/${id(artifactId)}/product`, { method: 'POST' });
+	forget(caseId, request<unknown>(`/cases/${id(caseId)}/evidence/${id(artifactId)}/product`, { method: 'POST' }));
 export const assess = (caseId: string, signal?: AbortSignal) => request<Assessment>(`/assess/${id(caseId)}`, undefined, signal);
 export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BASE}/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}/image`;
 export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
-export const extract = (caseId: string, signal?: AbortSignal) => request<unknown>('/extract', json('POST', { session_id: caseId }), signal);
+export const extract = (caseId: string, signal?: AbortSignal) => forget(caseId, request<unknown>('/extract', json('POST', { session_id: caseId }), signal));
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
 export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
@@ -131,14 +156,17 @@ export function createCase(title: string, signal?: AbortSignal) {
 
 export type Added = { artifact_id: string; kind: string; verdict: string; score: number };
 export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal) =>
-	request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal);
+	forget(caseId, request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal));
 
 export type SeededCase = { id: string; title: string; preset: string; attachments: number };
 export const seedDemoCase = (preset: string, signal?: AbortSignal) =>
 	request<SeededCase>(`/demo/seed/${id(preset)}`, { method: 'POST' }, signal);
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
-export async function streamChat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {
+export const streamChat = (caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) =>
+	forget(caseId, chat(caseId, message, onEvent, signal, editTurn));
+
+async function chat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {
 	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message, edit_turn: editTurn }), signal });
 	if (!res.ok || !res.body) {
 		const detail = (await res.json().catch(() => null))?.detail;

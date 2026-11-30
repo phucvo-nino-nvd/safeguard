@@ -18,6 +18,8 @@ SESSIONS_DDL = """
                 based_on TEXT NOT NULL, facts TEXT NOT NULL, model TEXT, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS explorations (
                 session_id TEXT PRIMARY KEY, based_on TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS assessments (
+                session_id TEXT PRIMARY KEY, stamp TEXT NOT NULL, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS api_cache (
                 namespace  TEXT NOT NULL,
                 cache_key  TEXT NOT NULL,

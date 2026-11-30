@@ -155,3 +155,9 @@ test('tree branches wait while scoring runs', () => {
 	const tree = buildTree({ inputs: inputs.slice(0, 1), extract: { phase: 'run' }, scoring: 'wait' });
 	assert.deepEqual(tree.map((x) => [x.id, x.phase, x.st]), [['intake', 'done', 'ok'], ['extract', 'run', undefined], ['detect', 'wait', undefined], ['lookup', 'wait', undefined], ['deep', 'wait', undefined], ['score', 'wait', undefined]]);
 });
+
+test('the same photo sent twice still gives every leaf its own id', () => {
+	const ev = { evidence_id: 'same', file: 'image.png', score: null, facts: [] };
+	const tree = buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: { ...a, evidence: [ev, ev, ev] } });
+	for (const b of tree) assert.equal(new Set(b.leaves.map((l) => l.id)).size, b.leaves.length, b.id);
+});

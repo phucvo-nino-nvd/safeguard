@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from common.threat_feeds import ThreatIntelStore
 from core.config import Config
@@ -61,6 +61,7 @@ router = APIRouter(tags=["assessor"])
 # eval/benchmark.py and reader here must agree, regardless of CWD).
 MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
 _LIVE_LOOKUP_TIMEOUT = 8.0
+_BOOT = str(time.time())
 
 # ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
 # NOT_CHECKED / TOOL_ERROR statuses when they are.
@@ -1025,6 +1026,20 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     )
 
 
+def case_json(store: SessionStore, session_id: str, config: Config) -> str:
+    salt = f"{_BOOT}:{config.model_dump_json()}"
+    saved = store.get_assessment(session_id)
+    if saved and saved[0] == store.inputs_stamp(session_id, salt):
+        return saved[1]
+    data = assess_case(store, session_id, config).model_dump_json()
+    store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
+    return data
+
+
+def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
+    return CaseAssessment.model_validate_json(case_json(store, session_id, config))
+
+
 # --------------------------------------------------------------------------- #
 # Endpoints
 # --------------------------------------------------------------------------- #
@@ -1038,12 +1053,12 @@ def result(artifact_id: str) -> JSONResponse:
 
 
 @router.get("/assess/{session_id}", response_model=CaseAssessment)
-def assess(session_id: str) -> CaseAssessment:
+def assess(session_id: str) -> Response:
     store = open_session_store()
     try:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
-        return assess_case(store, session_id, settings_store.effective())
+        return Response(case_json(store, session_id, settings_store.effective()), media_type="application/json")
     finally:
         store.close()
 
@@ -1113,7 +1128,7 @@ def assess_report(session_id: str) -> HTMLResponse:
         versions = store.get_facts(session_id)
         facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
         vietqrs = _case_vietqrs(store, session_id, atts)
-        assessment = assess_case(store, session_id, settings_store.effective())
+        assessment = cached_case(store, session_id, settings_store.effective())
         html = render_report(assessment, atts, facts=facts, vietqrs=vietqrs)
     finally:
         store.close()

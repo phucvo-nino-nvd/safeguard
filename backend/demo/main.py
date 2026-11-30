@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, HTTPException
 
-from assessor.main import analyze_artifact, assess_case
+from assessor.main import analyze_artifact, cached_case
 from core import settings_store
 from core.config import Config
 from detectors.live_intel import reverse_image
@@ -247,7 +247,7 @@ def seed_demo_preset(preset: str, run_extract: bool = False) -> dict:
                         break
                     except ValueError:
                         continue
-            assessment = assess_case(store, sid, cfg)
+            assessment = cached_case(store, sid, cfg)
             verdict = assessment.verdict.value if hasattr(assessment.verdict, "value") else str(assessment.verdict)
             return {
                 "id": sid,

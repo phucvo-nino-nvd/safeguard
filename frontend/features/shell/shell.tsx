@@ -7,7 +7,7 @@ import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { CallShieldDrawer } from '@/features/call-shield/call-shield';
 import { cx, errorText } from '@/lib/format';
-import { deleteCase, getStatus, listCases, renameCase, type AssistantStatus, type CaseSummary } from '@/shared/api/client';
+import { deleteCase, getStatus, listCases, prefetchCase, renameCase, type AssistantStatus, type CaseSummary } from '@/shared/api/client';
 import s from './shell.module.css';
 
 type ShellState = {
@@ -217,7 +217,15 @@ export function Shell({ children }: { children: ReactNode }) {
 												</form>
 											) : (
 												<>
-													<Link className={s.case} href={`/case/${c.id}`} aria-current={path === `/case/${c.id}` ? 'page' : undefined} title={c.title}>
+													<Link
+														className={s.case}
+														href={`/case/${c.id}`}
+														aria-current={path === `/case/${c.id}` ? 'page' : undefined}
+														title={c.title}
+														onMouseEnter={() => prefetchCase(c.id)}
+														onFocus={() => prefetchCase(c.id)}
+														onTouchStart={() => prefetchCase(c.id)}
+													>
 														<span>{c.title || 'Vụ chưa đặt tên'}</span>
 													</Link>
 													<button

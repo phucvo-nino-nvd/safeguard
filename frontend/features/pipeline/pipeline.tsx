@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon';
-import { Logo } from './logo';
+import { Logo, StageArt, isStage } from './logo';
 import { cx } from '@/lib/format';
 import type { Assessment } from '@/shared/api/client';
 import type { Branch, FlowNode, Leaf, Status } from './graph';
@@ -41,7 +41,8 @@ function twig(x1: number, y1: number, b: Box) {
 	return { d: `M${x1},${y1} C${x1 + w * 0.45},${y1 + h * 0.05} ${x2 - w * 0.55},${y2 - h * 0.25} ${x2},${y2}`, end: [x2, y2] as [number, number], tilt: Math.min(1, Math.abs(h) / (RADIUS * 0.7)) };
 }
 
-const Glyph = ({ l }: { l: { icon: Leaf['icon']; logo?: Leaf['logo'] } }) => (l.logo ? <Logo k={l.logo} /> : <Icon name={l.icon} />);
+const Glyph = ({ l }: { l: { id?: string; icon: Leaf['icon']; logo?: Leaf['logo'] } }) =>
+	l.logo ? <Logo k={l.logo} /> : l.id && isStage(l.id) ? <StageArt id={l.id} /> : <Icon name={l.icon} />;
 
 function Bars({ st }: { st: Status }) {
 	return (
@@ -232,7 +233,7 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, nodes, title, zoom = 1, wide = 
 							>
 								<span className={s.bTop}>
 									<span className={cx(s.bIc, s.glass)}>
-										<Icon name={b.icon} />
+										<Glyph l={b} />
 									</span>
 									<b>{count(b)}</b>
 								</span>
@@ -324,7 +325,7 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 			<div className={s.stats}>
 				{stats.map((b) => (
 					<button key={b.id} type="button" className={cx(s.stat, b.id === sel?.id && s.sel)} data-st={b.st} onClick={() => onPick(b.id)}>
-						<Icon name={b.icon} />
+						<Glyph l={b} />
 						<b>{count(b)}</b>
 						<small>{b.title}</small>
 					</button>

@@ -17,7 +17,7 @@ import threading
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from assessor.main import assess_case, router as assessor_router
+from assessor.main import case_json, router as assessor_router
 from common.main import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
 from core import settings_store
@@ -58,7 +58,7 @@ def warm_cases() -> None:
     try:
         for s in st.list_sessions():
             try:
-                assess_case(st, s["id"], settings_store.effective())
+                case_json(st, s["id"], settings_store.effective())
             except Exception as exc:  # noqa: BLE001
                 log.warning("warming %s failed: %s", s["id"], exc)
     finally:
