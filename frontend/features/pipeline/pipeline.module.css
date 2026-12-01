@@ -6,7 +6,6 @@
 .sum > :global(.ic) { width: 15px; height: 15px; color: #d4d7dd; }
 .sum.bad > :global(.ic) { color: #f5a524; }
 .sum b { font-weight: 500; color: var(--fg); }
-.reply { display: flex; flex-direction: column; gap: 12px; color: var(--fg); }
 .sumMore { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
 .sumMore :global(.ic) { width: 13px; height: 13px; }
 .sum:hover .sumMore { color: var(--fg); }
@@ -153,7 +152,7 @@
 .tally i { width: 7px; height: 7px; border-radius: 50%; background: var(--pc); }
 .tally b { margin-left: auto; color: #fff; font-weight: 500; font-variant-numeric: tabular-nums; }
 
-.ws { position: absolute; inset: 0; z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr) 392px; grid-template-rows: auto minmax(0, 1fr); border-radius: inherit; overflow: hidden;
+.ws { position: absolute; inset: 0; z-index: 30; display: grid; grid-template-columns: minmax(0, 1fr) var(--pane, 392px); grid-template-rows: auto minmax(0, 1fr); border-radius: inherit; overflow: hidden;
 	background: radial-gradient(55% 60% at 30% 55%, #0b2b30, transparent 72%), radial-gradient(50% 40% at 85% 0%, #06262c, transparent 70%), #010506;
 	animation: wsOpen .7s cubic-bezier(.2, .75, .2, 1) both; }
 .wsBar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 14px 18px; }
@@ -163,6 +162,9 @@
 .wsBar > .tool { background: #0b1d20; box-shadow: inset 0 0 0 1px #ffffff17; }
 .tool:hover { background: #ffffff12; color: #fff; }
 .tool :global(.ic) { width: 18px; height: 18px; }
+.grip { position: absolute; z-index: 2; top: 78px; bottom: 14px; right: calc(var(--pane, 392px) - 7px); width: 14px; cursor: col-resize; touch-action: none; }
+.grip::after { content: ''; position: absolute; left: 6px; top: 20%; bottom: 20%; width: 2px; border-radius: 2px; background: #71ced2; opacity: 0; transition: opacity .15s; }
+.grip:hover::after, .grip:active::after { opacity: .8; }
 .wsCanvas { min-width: 0; min-height: 0; overflow: hidden; }
 .wsPane { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin: 0 14px 14px 0; padding: 16px 16px 150px; border-radius: 18px; scrollbar-width: thin;
 	background: linear-gradient(180deg, #0d2a2f, #071a1e 40%, #061316); box-shadow: inset 0 0 0 1px #ffffff17, -20px 0 60px -30px #000; animation: paneIn .6s .2s cubic-bezier(.2, .75, .2, 1) both; }
@@ -206,6 +208,7 @@
 	.tree { grid-template-columns: minmax(0, 1fr); }
 	.ws { position: fixed; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto max-content max-content; overflow-y: auto; border-radius: 0; }
 	.wsCanvas { overflow: visible; }
+	.grip { display: none; }
 	.wsPane { margin: 0 12px 12px; padding-bottom: 16px; overflow: visible; }
 }
 @media (max-width: 560px) {

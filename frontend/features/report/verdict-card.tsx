@@ -266,12 +266,11 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 				{a.transfer_gate && <TransferGateBanner caseId={caseId} gate={a.transfer_gate} />}
 				{!folded && listed.length > 0 && (
 					<div className={s.reasons}>
-						{(all ? listed : listed.slice(0, SHOWN)).map((r, i) => {
+						{(all ? listed : listed.slice(0, SHOWN)).map((r) => {
 							const n = attachments.findIndex((att) => r.where.some((w) => w.evidence_id === att.artifact_id));
 							return (
-								<div key={r.finding_id} className={s.reason} data-sev={r.severity} data-top={i === 0 || undefined}>
+								<div key={r.finding_id} className={s.reason} data-sev={r.severity}>
 									<header>
-										<i aria-hidden="true" />
 										<b>{r.title}</b>
 										{n >= 0 && (
 											<a

@@ -9,7 +9,7 @@ export type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
 export type Input = { key: string; kind: InputKind; name: string; phase: Phase; artifactId?: string; error?: string; blocks?: number };
 export type Step = { phase: Phase; st?: Status; note?: string };
 export type AssistTool = { name: string; label: string; phase: Phase };
-export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string; tools?: AssistTool[]; live?: string; steps?: string[]; answer?: string; assessing?: string };
+export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string; tools?: AssistTool[]; assessing?: string };
 
 export const INPUT_ICON: Record<InputKind, IconName> = { image: 'image', audio: 'microphone', url: 'link', text: 'chat-text', eml: 'envelope' };
 const CHECK: Record<string, { icon: IconName; title: string }> = {
@@ -142,6 +142,7 @@ export function buildTree({ inputs, extract, scoring, a, failed, tools = [], ass
 			id: 'score', icon: 'gauge', title: 'Chấm điểm', phase: stage('score'),
 			leaves: (done?.reasons ?? []).map((r, i) => ({
 				id: `r${i}`, icon: r.finding_id.startsWith('TXN_SE_') ? 'shield-warning' : r.finding_id.startsWith('TXN_') ? 'scales' : 'warning',
+				logo: r.finding_id.startsWith('TXN_') ? undefined : 'feed',
 				title: r.title, sub: SEV[r.severity], st: 'hit', note: r.explanation, quote: r.where.find((w) => w.quote)?.quote ?? undefined,
 			})),
 		},

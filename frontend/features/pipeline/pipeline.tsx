@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon';
 import { Logo, StageArt, Art, isStage } from './logo';
-import { Reply, Typing } from '@/features/thread/markdown';
+import { Typing } from '@/features/thread/markdown';
 import { cx } from '@/lib/format';
 import { beam } from '@/features/report/verdict-card';
 import { buildTree, scoreOf, type Branch, type Leaf, type Run, type Score, type Status } from './graph';
@@ -336,13 +336,7 @@ function Pane({ run, tree, sel, leaf, onPick, score }: Pick) {
 					<StageArt id="analysis" />
 					Phân tích
 				</small>
-				{run.live || run.answer ? (
-					<div className={s.reply}>
-						<Reply tools={run.steps} text={run.answer} status={run.answer ? undefined : run.live} />
-					</div>
-				) : (
-					<p>{leaf?.note || run.a?.summary || 'Đang phân tích…'}</p>
-				)}
+				<p>{leaf?.note || run.a?.summary || 'Đang phân tích…'}</p>
 			</section>
 		</>
 	);
@@ -376,11 +370,21 @@ function Workspace(props: Pick & { onClose: () => void }) {
 			<div className={s.wsCanvas}>
 				<Tree {...props} zoom={zoom} wide />
 			</div>
+			<div className={s.grip} role="separator" aria-orientation="vertical" aria-label="Kéo để đổi bề rộng khung" onPointerDown={resize} />
 			<aside className={s.wsPane}>
 				<Pane {...props} />
 			</aside>
 		</div>
 	);
+}
+
+function resize(e: React.PointerEvent<HTMLDivElement>) {
+	e.preventDefault();
+	const el = e.currentTarget;
+	const right = el.parentElement!.getBoundingClientRect().right;
+	el.setPointerCapture(e.pointerId);
+	el.onpointermove = (ev) => document.documentElement.style.setProperty('--pane', `${Math.round(Math.min(Math.max(right - ev.clientX, 320), innerWidth * 0.6))}px`);
+	el.onpointerup = () => (el.onpointermove = null);
 }
 
 function ElapsedTimer({ running, seconds }: { running: boolean; seconds: number | null }) {

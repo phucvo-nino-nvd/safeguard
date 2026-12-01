@@ -111,7 +111,7 @@
 	:global(html[data-flow='open']) .app { grid-template-columns: 0 minmax(0, 1fr); }
 	:global(html[data-flow='open']) .side { visibility: hidden; }
 	:global(html[data-flow='open']) .main { margin-left: 8px; }
-	:global(html[data-flow='open']) .dock { position: absolute; z-index: 31; right: 26px; bottom: 26px; width: 366px; padding: 0; background: none; animation: dockIn .5s .45s cubic-bezier(.2, .75, .2, 1) both; }
+	:global(html[data-flow='open']) .dock { position: absolute; z-index: 31; right: 26px; bottom: 26px; width: calc(var(--pane, 392px) - 26px); padding: 0; background: none; animation: dockIn .5s .45s cubic-bezier(.2, .75, .2, 1) both; }
 	:global(html[data-flow='open']) .foot { display: none; }
 }
 @keyframes dockIn { from { opacity: 0; transform: translateY(16px); } }

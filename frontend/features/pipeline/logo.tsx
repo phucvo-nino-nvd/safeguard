@@ -227,9 +227,6 @@ const STAGE: Record<string, (u: string) => ReactNode> = {
 	flag: (u) => (
 		<g fill="none"><path fill={`url(#${u}0)`} d="M4.5 21.25V15.5H3.007L3 21.25l.007.102A.75.75 0 0 0 3.75 22l.102-.007a.75.75 0 0 0 .648-.743" /><path fill={`url(#${u}1)`} d="M3.75 2.998a.75.75 0 0 0-.75.75V16a.5.5 0 0 0 .5.5h16.754a.75.75 0 0 0 .6-1.2L16.69 9.75l4.164-5.552a.75.75 0 0 0-.6-1.2z" /><defs><linearGradient id={`${u}0`} x1="4.5" x2="4.069" y1="24.089" y2="15.729" gradientUnits="userSpaceOnUse"><stop stopColor="#889096" /><stop offset="1" stopColor="#63686e" /></linearGradient><linearGradient id={`${u}1`} x1="-.939" x2="6.516" y1="-.86" y2="17.385" gradientUnits="userSpaceOnUse"><stop stopColor="#f97dbd" /><stop offset="1" stopColor="#d7257d" /></linearGradient></defs></g>
 	),
-	warning: (u) => (
-		<g fill="none"><path fill={`url(#${u}0)`} d="M10.03 3.659c.856-1.548 3.081-1.548 3.937 0l7.746 14.001c.83 1.5-.255 3.34-1.969 3.34H4.254c-1.715 0-2.8-1.84-1.97-3.34z" /><path fill={`url(#${u}1)`} d="M12.997 17A.999.999 0 1 0 11 17a.999.999 0 0 0 1.997 0m-.259-7.852a.75.75 0 0 0-1.493.103l.004 4.501l.007.102a.75.75 0 0 0 1.493-.103l-.004-4.502z" /><defs><linearGradient id={`${u}0`} x1="5.125" x2="16.719" y1="-.393" y2="23.477" gradientUnits="userSpaceOnUse"><stop stopColor="#ffcd0f" /><stop offset="1" stopColor="#fe8401" /></linearGradient><linearGradient id={`${u}1`} x1="9.336" x2="13.752" y1="8.5" y2="18.405" gradientUnits="userSpaceOnUse"><stop stopColor="#4a4a4a" /><stop offset="1" stopColor="#212121" /></linearGradient></defs></g>
-	),
 	shield: (u) => (
 		<g fill="none"><path fill={`url(#${u}0)`} d="M3 5.75A.75.75 0 0 1 3.75 5c2.663 0 5.258-.943 7.8-2.85a.75.75 0 0 1 .9 0C14.992 4.057 17.587 5 20.25 5a.75.75 0 0 1 .75.75V11c0 5.001-2.958 8.676-8.725 10.948a.75.75 0 0 1-.55 0C5.958 19.676 3 16 3 11z" /><defs><radialGradient id={`${u}0`} cx="0" cy="0" r="1" gradientTransform="rotate(54.497 6.945 -8.578)scale(47.5993 42.0478)" gradientUnits="userSpaceOnUse"><stop offset=".338" stopColor="#0fafff" /><stop offset=".529" stopColor="#367af2" /><stop offset=".682" stopColor="#5750e2" /><stop offset=".861" stopColor="#cc23d1" /></radialGradient></defs></g>
 	),
@@ -249,7 +246,7 @@ export function StageArt({ id }: { id: string }) {
 const ICON_ART: Partial<Record<IconName, string>> = {
 	image: 'image', microphone: 'mic', link: 'link', 'link-break': 'link', envelope: 'mail', 'chat-text': 'chat',
 	'list-magnifying-glass': 'list', globe: 'globe', scan: 'scan', 'shield-check': 'shieldok', 'shield-warning': 'urgent',
-	scales: 'flag', warning: 'warning', gauge: 'gauge', 'gauge-fill': 'gauge', 'brackets-curly': 'extract',
+	scales: 'flag', gauge: 'gauge', 'gauge-fill': 'gauge', 'brackets-curly': 'extract',
 };
 
 export function Art({ icon }: { icon: IconName }) {

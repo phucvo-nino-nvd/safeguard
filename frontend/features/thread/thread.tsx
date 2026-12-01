@@ -309,11 +309,8 @@ export function Thread({ caseId }: { caseId: string }) {
 				});
 			});
 		};
-		const say = (text: string) => {
-			patchBot(bid, () => ({ status: text }));
-			touch((r) => void (r.live = text));
-		};
-		touch((r) => Object.assign(r, { steps: [], answer: '', live: STAGE.thinking, assessing: undefined, tools: [] }));
+		const say = (text: string) => patchBot(bid, () => ({ status: text }));
+		touch((r) => Object.assign(r, { assessing: undefined, tools: [] }));
 		add({ kind: 'bot', id: bid, text: '', ask: message, turn, status: STAGE.thinking, tools: [], done: false });
 		const ownCtl = externalSignal ? null : new AbortController();
 		const signal = externalSignal ?? ownCtl!.signal;
@@ -330,15 +327,13 @@ export function Thread({ caseId }: { caseId: string }) {
 				args[ev.name] = ev.arguments ?? {};
 				const label = toolLabel(ev.name, args[ev.name]);
 				patchBot(bid, () => ({ status: `${label}…` }));
-				return touch((r) => Object.assign(r, { tools: [...(r.tools ?? []), { name: ev.name, label, phase: 'run' }], live: `${label}…` }));
+				return touch((r) => Object.assign(r, { tools: [...(r.tools ?? []), { name: ev.name, label, phase: 'run' }] }));
 			}
 			if (ev.type === 'tool_result') {
 				const label = toolLabel(ev.name, args[ev.name], ev.result ?? null);
 				touch((r) => {
 					const live = r.tools?.findLast((x) => x.name === ev.name && x.phase === 'run');
 					if (live) Object.assign(live, { label, phase: 'done' });
-					r.steps = [...(r.steps ?? []), label];
-					r.live = STAGE.thinking;
 				});
 				return patchBot(bid, (b) => ({ tools: [...b.tools, label], status: STAGE.thinking }));
 			}
@@ -359,11 +354,9 @@ export function Thread({ caseId }: { caseId: string }) {
 			}
 			if (ev.type === 'token') {
 				if (!ev.text) return;
-				touch((r) => Object.assign(r, { live: STAGE.answering, answer: (r.answer ?? '') + ev.text }));
 				return patchBot(bid, (b) => ({ text: b.text + ev.text, status: undefined }));
 			}
 			if (ev.type === 'done') {
-				if (ev.content) touch((r) => void (r.answer = ev.content));
 				return patchBot(bid, (b) => ({ text: ev.content || b.text, status: undefined }));
 			}
 			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
@@ -381,7 +374,6 @@ export function Thread({ caseId }: { caseId: string }) {
 				touch((r) => {
 					if (r.extract.phase !== 'done') r.extract = { phase: 'done', st: 'off', note: 'đã dừng' };
 					r.scoring = 'done';
-					r.live = undefined;
 					r.assessing = undefined;
 					for (const x of r.tools ?? []) x.phase = 'done';
 				}, false);
@@ -521,7 +513,8 @@ export function Thread({ caseId }: { caseId: string }) {
 	const verdict = items?.findLast((it): it is CheckItem => it.kind === 'check' && it.shown && !!it.run.a)?.run.a;
 	const v = verdict ? VERDICT[verdict.verdict] : undefined;
 
-	const lastBot = items?.findLast((x) => x.kind === 'bot')?.id;
+	const bot = items?.findLast((x): x is BotItem => x.kind === 'bot');
+	const lastBot = bot?.id;
 	const offline = !status?.available;
 
 	return (
@@ -663,6 +656,11 @@ export function Thread({ caseId }: { caseId: string }) {
 				</div>
 			</Stage>
 			<Dock>
+				{bot && (
+					<div className={s.flowReply}>
+						<Reply tools={bot.tools} text={bot.text} status={bot.status} />
+					</div>
+				)}
 				<Composer
 					head={verdict && <Kpis a={verdict} />}
 					busy={busy}
