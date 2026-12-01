@@ -181,6 +181,7 @@ def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
 def test_datalab_blocks_flatten_strip_html_and_rescale():
     doc = {"children": [{"block_type": "Page", "bbox": [0, 0, 500, 1000], "children": [
         {"block_type": "PageHeader", "html": "", "bbox": [0, 0, 500, 40]},
+        {"block_type": "Picture", "html": '<p class="img-text">Three smiling women</p>', "bbox": [0, 40, 500, 90]},
         {"block_type": "Text", "html": "<p>Cọc trước <b>500k</b> &amp; ship</p>", "bbox": [300, 100, 480, 140]},
         {"block_type": "ListGroup", "bbox": [20, 200, 200, 300], "children": [
             {"block_type": "ListItem", "html": "<li>stk 0123</li>", "bbox": [20, 200, 200, 240]}]},

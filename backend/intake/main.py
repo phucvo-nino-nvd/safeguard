@@ -673,6 +673,8 @@ def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> lis
         sy = size[1] / (py1 - py0) if size[1] and py1 > py0 else 1.0
 
         def walk(block: dict) -> None:
+            if block.get("block_type") in ("Picture", "Figure"):
+                return
             kids = block.get("children") or []
             if kids:
                 for k in kids:
