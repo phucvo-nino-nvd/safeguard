@@ -10,7 +10,7 @@ import { INPUT_ICON, hostOf, inputKind, type InputKind, type Run } from '@/featu
 import { Pipeline } from '@/features/pipeline/pipeline';
 import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
-import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
+import { URLISH, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
@@ -523,7 +523,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		);
 
 	const verdict = items?.findLast((it): it is CheckItem => it.kind === 'check' && it.shown && !!it.run.a)?.run.a;
-	const v = verdict ? VERDICT[verdict.verdict] : undefined;
 
 	const bot = items?.findLast((x): x is BotItem => x.kind === 'bot');
 	const lastBot = bot?.id;
@@ -531,7 +530,7 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	return (
 		<>
-			<Header pill={v && <span className={`pill s-${v.sev}`}>{v.label}</span>} exportHref={verdict ? staticReportUrl(caseId) : undefined} />
+			<Header exportHref={verdict ? staticReportUrl(caseId) : undefined} />
 			<Stage ref={stage}>
 				<div className={s.thread} aria-live="polite">
 					{items === null && (

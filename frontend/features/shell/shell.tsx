@@ -301,7 +301,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	);
 }
 
-export function Header({ pill, exportHref }: { pill?: ReactNode; exportHref?: string }) {
+export function Header({ exportHref }: { exportHref?: string }) {
 	const { toggleNav, openCallShield } = useShell();
 	return (
 		<header className={s.head}>
@@ -309,7 +309,6 @@ export function Header({ pill, exportHref }: { pill?: ReactNode; exportHref?: st
 				<Icon name="list" />
 			</button>
 			<span className={s.title}>SafeGuard</span>
-			{pill}
 			<span className={s.gap} />
 			<button className={s.shieldBtn} type="button" onClick={openCallShield} title="Mở ngay lá chắn 0ms khi đang bị gọi thúc chuyển cọc">
 				<Icon name="phone-call" />
