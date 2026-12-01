@@ -26,7 +26,6 @@ const appearance = {
 		fontSize: '15px',
 	},
 	elements: {
-		rootBox: { width: '100%', maxWidth: '420px' },
 		cardBox: { width: '100%', border: '1px solid #ffffff14', borderRadius: '18px', boxShadow: 'inset 0 1px 0 #ffffff17, 0 24px 48px -24px #000' },
 		card: { background: 'linear-gradient(180deg, #ffffff0f, #ffffff05 60%, #ffffff03), #0a1617', boxShadow: 'none' },
 		footer: { background: '#081314' },

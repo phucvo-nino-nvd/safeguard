@@ -3,7 +3,7 @@
 .app.collapsed .side { visibility: hidden; }
 .side { display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: radial-gradient(140% 45% at 0% 0%, color-mix(in srgb, var(--lit) 12%, transparent), transparent 65%); }
 .sideTop { display: flex; align-items: center; justify-content: space-between; height: 56px; padding: 0 10px 0 14px; flex: none; }
-.brand { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; }
+.brand { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 6px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--fg); text-decoration: none; }
 .brand:hover { background: #ffffff0f; }
 .brand img { width: 22px; height: 22px; border-radius: 6px; }
 .ib { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; cursor: pointer; background: none; border: 0; color: var(--muted); transition: background .15s; }
@@ -45,7 +45,7 @@
 .rename button[type='button'] { color: var(--muted); }
 .sideFoot { padding: 4px 12px 12px; flex: none; }
 .user { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 10px; }
-.user > span:last-child { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.user > span:last-child { flex: 1; display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .user b { font-weight: 400; font-size: 14px; }
 .user small { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .av { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; flex: none; color: #fff; font-size: 12px; font-weight: 600;

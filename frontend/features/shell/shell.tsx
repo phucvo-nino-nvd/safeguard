@@ -138,6 +138,7 @@ export function Shell({ children }: { children: ReactNode }) {
 					<div className={s.sideTop}>
 						<Link className={s.brand} href="/" aria-label="SafeGuard, vụ mới">
 							<img src="/favicon.svg" alt="" />
+							SafeGuard
 						</Link>
 						<button className={s.ib} type="button" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên" onClick={toggleNav}>
 							<Icon name="sidebar-simple" />
