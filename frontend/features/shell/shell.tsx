@@ -308,7 +308,6 @@ export function Header({ exportHref }: { exportHref?: string }) {
 			<button className={cx(s.ib, s.menu)} type="button" aria-label="Mở thanh bên" onClick={toggleNav}>
 				<Icon name="list" />
 			</button>
-			<span className={s.title}>SafeGuard</span>
 			<span className={s.gap} />
 			<button className={s.shieldBtn} type="button" onClick={openCallShield} title="Mở ngay lá chắn 0ms khi đang bị gọi thúc chuyển cọc">
 				<Icon name="phone-call" />

@@ -63,7 +63,6 @@
 	-webkit-mask: linear-gradient(#000 45%, #0008 70%, transparent); mask: linear-gradient(#000 45%, #0008 70%, transparent); }
 .menu { display: none; }
 .app.collapsed .menu { display: grid; }
-.title { padding: 0 6px; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gap { flex: 1; }
 .share { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 999px; font-size: 14px; text-decoration: none; white-space: nowrap;
 	background: var(--knob); border: 1px solid var(--gbd); box-shadow: var(--gtop), 0 6px 14px -6px #000; }
@@ -101,7 +100,6 @@
 @media (max-width: 480px) {
 	.app { height: 100dvh; }
 	.head { gap: 4px; padding: 0 8px; }
-	.title { display: none; }
 	.shieldBtn { font-size: 12px; padding: 0 9px; }
 }
 @media (prefers-reduced-motion: reduce) { .side { transition: none; } }
