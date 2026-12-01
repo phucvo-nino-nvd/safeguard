@@ -15,3 +15,8 @@ test('<br> inside a table cell is a line break, not literal text', () => {
 	assert.ok(t.t === 'table');
 	assert.deepEqual(t.rows[0][0], [{ t: 'text', v: 'x ' }, { t: 'br', v: '' }, { t: 'text', v: ' y' }, { t: 'br', v: '' }, { t: 'text', v: 'z' }]);
 });
+
+test('a heading the model wrapped in bold is still a heading', () => {
+	assert.deepEqual(parse('**### Sau khi có bằng chứng**'), [{ t: 'h', level: 3, text: [{ t: 'text', v: 'Sau khi có bằng chứng' }] }]);
+	assert.deepEqual(parse('### **Kết luận**'), [{ t: 'h', level: 3, text: [{ t: 'b', v: 'Kết luận' }] }]);
+});

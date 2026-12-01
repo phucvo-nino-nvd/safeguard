@@ -10,7 +10,7 @@ export type Block =
 
 const INLINE = /\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*(\S(?:.*?\S)?)\*|\[([^\]]+)\]\(([^)\s]+)\)|(<br\s*\/?>)/gi;
 const FENCE = /^\s*```/;
-const H = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const H = /^\s{0,3}(\*\*)?(#{1,6})\s+(.*?)\s*#*\s*\1\s*$/;
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const UL = /^(\s*)[-*+]\s+(.*)$/;
 const OL = /^(\s*)(\d+)[.)]\s+(.*)$/;
@@ -66,7 +66,7 @@ export function parse(src: string): Block[] {
 		}
 		const h = H.exec(l);
 		if (h) {
-			out.push({ t: 'h', level: h[1].length, text: inline(h[2]) });
+			out.push({ t: 'h', level: h[2].length, text: inline(h[3]) });
 			i++;
 			continue;
 		}
