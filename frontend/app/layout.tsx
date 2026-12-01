@@ -34,14 +34,12 @@ const appearance = {
 		formButtonPrimary: { fontWeight: 600, boxShadow: '0 6px 18px -8px #6fdbe1aa' },
 		socialButtonsBlockButton: { border: '1px solid #ffffff1f', background: '#ffffff06' },
 		socialButtonsProviderIcon__github: { filter: 'invert(1)' },
-		dividerText: { fontFamily: 'var(--mono)', fontSize: '11px', letterSpacing: '.12em', textTransform: 'uppercase' },
-		formFieldLabel: { fontFamily: 'var(--mono)', fontSize: '11px', letterSpacing: '.1em', textTransform: 'uppercase', color: '#a7b5b8' },
 	},
 };
 
 const localization = {
 	...viVN,
-	signIn: { ...viVN.signIn, start: { ...viVN.signIn?.start, title: 'Đăng nhập SafeGuard', subtitle: 'Các vụ bạn kiểm tra chỉ mình bạn thấy' } },
+	signIn: { ...viVN.signIn, start: { ...viVN.signIn?.start, title: 'Đăng nhập SafeGuard', subtitle: 'Đăng nhập để xem lại những gì bạn đã kiểm tra' } },
 	signUp: { ...viVN.signUp, start: { ...viVN.signUp?.start, title: 'Tạo tài khoản', subtitle: 'Lưu riêng các vụ bạn kiểm tra' } },
 };
 

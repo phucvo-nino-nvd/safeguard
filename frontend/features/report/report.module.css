@@ -72,7 +72,7 @@
 .evView { min-width: 0; }
 .grp { display: flex; flex-direction: column; gap: 8px; }
 .raw { display: block; max-width: 100%; max-height: 720px; margin: 0 auto; border-radius: 22px; }
-.rawText { margin: 0; padding: 12px 14px; max-height: 240px; overflow: auto; border-radius: 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); background: var(--glass); border: 1px solid var(--bd); }
+.rawText { position: relative; margin: 0; padding: 12px 14px; max-height: 240px; overflow: auto; border-radius: 12px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); background: var(--glass); border: 1px solid var(--bd); }
 .mod { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--glass); border: 1px solid var(--bd); box-shadow: var(--gtop); }
 .mod header { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
 .mod header b { flex: none; font-weight: 600; color: var(--fg); }

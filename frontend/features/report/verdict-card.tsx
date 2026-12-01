@@ -12,7 +12,7 @@ import {
 } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
-import { Transcript } from './transcript';
+import { Marked, Transcript } from './transcript';
 import s from './report.module.css';
 
 const probing = new Set<string>();
@@ -172,7 +172,13 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 	};
 	const [all, setAll] = useState(false);
 	const [folded, setFolded] = useState(false);
-	const jump = (id: string) => document.getElementById(`ev-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	const jump = (id: string, finding?: string) => {
+		const row = document.getElementById(`ev-${id}`);
+		row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		const box = row?.querySelector<HTMLElement>(`.${s.rawText}`);
+		const hit = box && ((finding && box.querySelector<HTMLElement>(`mark[data-f="${CSS.escape(finding)}"]`)) || box.querySelector<HTMLElement>('mark'));
+		if (box && hit) box.scrollTo({ top: hit.offsetTop - 48, behavior: 'smooth' });
+	};
 	const v = VERDICT[a.verdict] ?? { label: a.verdict, sev: 'info' };
 	const marks = marksByEvidence(a.reasons);
 	const boxed = new Set(
@@ -209,7 +215,7 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 					<Transcript text={att.text} marks={own} />
 				</div>
 			) : (
-				<p className={s.rawText}>{att.text || att.filename}</p>
+				<p className={s.rawText}>{att.text ? <Marked text={att.text} marks={own} /> : att.filename}</p>
 			);
 		return (
 			<div key={att.id} id={`ev-${att.artifact_id}`} className={s.evRow}>
@@ -277,7 +283,7 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 												href={`#ev-${attachments[n].artifact_id}`}
 												onClick={(e) => {
 													e.preventDefault();
-													jump(attachments[n].artifact_id);
+													jump(attachments[n].artifact_id, r.finding_id);
 												}}
 											>
 												Bằng chứng {n + 1}
