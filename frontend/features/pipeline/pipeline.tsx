@@ -146,22 +146,25 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, nodes, title, zoom = 1, wide = 
 		let grad: [number, number] = [0, 1];
 		const arc: Record<string, [number, number]> = {};
 		if (sel && sb && list) {
-			grad = [sb.x + sb.w, sb.x + sb.w + 120];
 			const pad = parseFloat(getComputedStyle(els.current.get('leaves')!).paddingLeft) || 0;
 			const x0 = list.x + pad;
 			const cy = orb ? orb.y + orb.h / 2 : sb.y + sb.h / 2;
 			const r = x0 - (orb ? orb.x + orb.w / 2 : sb.x);
-			sel.leaves.forEach((l, i) => {
-				const lb = at(`l-${l.id}`);
-				if (!lb) return;
-				const y = lb.y + lb.h / 2;
-				const dy = Math.min(Math.abs(y - cy), r);
-				const off = Math.min(pad - 24, r - Math.sqrt(r * r - dy * dy));
-				arc[l.id] = [-Math.round(off), Math.round(Math.max(0.35, 1 - Math.max(0, dy / r - 0.3) * 3) * 100) / 100];
-				if (y < list.y || y > list.y + list.h) return;
-				const tw = twig(sb.x + sb.w, sb.y + sb.h / 2, { ...lb, x: x0 - off });
-				edges.push({ key: `${sel.id}>${l.id}`, d: tw.d, end: tw.end, color: `color-mix(in srgb, #ecd29c ${Math.round(tw.tilt * 100)}%, #93e2ea)`, on: true, delay: base + Math.min(i, 20) * 0.04, lit: true });
-			});
+			const stacked = pad < 30 || r <= 40 || list.y >= sb.y + sb.h - 4;
+			if (!stacked) {
+				grad = [sb.x + sb.w, sb.x + sb.w + 120];
+				sel.leaves.forEach((l, i) => {
+					const lb = at(`l-${l.id}`);
+					if (!lb) return;
+					const y = lb.y + lb.h / 2;
+					const dy = Math.min(Math.abs(y - cy), r);
+					const off = Math.min(pad - 24, r - Math.sqrt(r * r - dy * dy));
+					arc[l.id] = [-Math.round(off), Math.round(Math.max(0.35, 1 - Math.max(0, dy / r - 0.3) * 3) * 100) / 100];
+					if (y < list.y || y > list.y + list.h) return;
+					const tw = twig(sb.x + sb.w, sb.y + sb.h / 2, { ...lb, x: x0 - off });
+					edges.push({ key: `${sel.id}>${l.id}`, d: tw.d, end: tw.end, color: `color-mix(in srgb, #ecd29c ${Math.round(tw.tilt * 100)}%, #93e2ea)`, on: true, delay: base + Math.min(i, 20) * 0.04, lit: true });
+				});
+			}
 		}
 		const next = { edges, grad, arc };
 		setView((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
@@ -344,11 +347,42 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 
 function Workspace(props: Pick & { nodes: FlowNode[]; a?: Assessment; title?: string; onClose: () => void }) {
 	const [zoom, setZoom] = useState(1);
+	const wsRef = useRef<HTMLDivElement>(null);
+	const closeBtnRef = useRef<HTMLButtonElement>(null);
 	const step = (d: number) => setZoom((z) => Math.min(1.4, Math.max(0.6, Math.round((z + d) * 10) / 10)));
+
+	useEffect(() => {
+		const prev = document.activeElement as HTMLElement | null;
+		closeBtnRef.current?.focus();
+		const el = wsRef.current;
+		if (!el) return () => prev?.focus?.();
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== 'Tab') return;
+			const focusables = Array.from(
+				el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+			).filter((node) => node.offsetParent !== null);
+			if (!focusables.length) return;
+			const first = focusables[0];
+			const last = focusables[focusables.length - 1];
+			if (e.shiftKey && document.activeElement === first) {
+				e.preventDefault();
+				last.focus();
+			} else if (!e.shiftKey && document.activeElement === last) {
+				e.preventDefault();
+				first.focus();
+			}
+		};
+		el.addEventListener('keydown', onKeyDown);
+		return () => {
+			el.removeEventListener('keydown', onKeyDown);
+			prev?.focus?.();
+		};
+	}, []);
+
 	return (
-		<div className={s.ws} role="dialog" aria-label="Sơ đồ kiểm tra">
+		<div ref={wsRef} className={s.ws} role="dialog" aria-modal="true" aria-label="Sơ đồ kiểm tra">
 			<header className={s.wsBar}>
-				<button className={s.tool} type="button" aria-label="Quay lại cuộc trò chuyện" title="Quay lại" onClick={props.onClose}>
+				<button ref={closeBtnRef} className={s.tool} type="button" aria-label="Quay lại cuộc trò chuyện" title="Quay lại" onClick={props.onClose}>
 					<Icon name="arrow-left" />
 				</button>
 				<b>{props.title ?? 'Sơ đồ kiểm tra'}</b>
@@ -430,7 +464,9 @@ export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded 
 		if (!open) return;
 		const root = document.documentElement;
 		root.dataset.flow = 'open';
-		const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+		const key = (e: KeyboardEvent) => {
+			if (e.key === 'Escape' && !e.defaultPrevented) setOpen(false);
+		};
 		addEventListener('keydown', key);
 		return () => {
 			delete root.dataset.flow;

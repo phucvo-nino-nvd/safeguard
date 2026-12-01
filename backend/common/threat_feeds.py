@@ -271,7 +271,7 @@ class ThreatIntelStore:
         if not ip:
             return _rep("unknown")
         if is_private_ip(ip):
-            return _rep("unresolvable", detail="non-routable (RFC1918/5737/reserved)")
+            return _rep("unresolvable", detail="không định tuyến được (IP nội bộ/dành riêng)")
         conn = self.connect()
         rows = conn.execute(
             "SELECT verdict, source FROM indicators WHERE kind='ip' AND value=?", (ip,)).fetchall()
@@ -318,22 +318,22 @@ class ThreatIntelStore:
     ) -> dict:
         """Validate, normalize, and persist an indicator into the local store."""
         if kind not in ("url", "domain", "ip", "phone", "bank_account"):
-            raise ValueError(f"invalid kind: {kind}")
+            raise ValueError(f"loại chỉ báo không hợp lệ: {kind}")
         if verdict not in ("malicious", "allow"):
-            raise ValueError(f"invalid verdict: {verdict}")
+            raise ValueError(f"phán quyết không hợp lệ: {verdict}")
         if kind == "phone":
             norm = normalize_phone(value)
             if len(re.sub(r"\D", "", norm)) < 7:
-                raise ValueError("invalid phone number")
+                raise ValueError("số điện thoại không hợp lệ")
         elif kind == "bank_account":
             digits, bkey = normalize_bank_account(value, bank)
             if not (6 <= len(digits) <= 20):
-                raise ValueError("invalid bank account number")
+                raise ValueError("số tài khoản ngân hàng không hợp lệ")
             norm = f"{bkey}:{digits}" if bkey else digits
         else:
             norm = (value or "").strip().lower()
             if not norm:
-                raise ValueError("empty indicator value")
+                raise ValueError("giá trị chỉ báo rỗng")
         conn = self.connect()
         now = _now()
         conn.execute(
@@ -350,9 +350,9 @@ class ThreatIntelStore:
         sources = sorted({r[1] for r in rows})
         verdicts = {r[0] for r in rows}
         if "malicious" in verdicts:
-            return _rep("malicious", sources=sources, detail=f"listed in: {', '.join(sources)}")
+            return _rep("malicious", sources=sources, detail=f"nằm trong danh sách: {', '.join(sources)}")
         if verdicts == {"allow"}:
-            return _rep("clean", sources=sources, detail="on allowlist (Tranco / official)")
+            return _rep("clean", sources=sources, detail="thuộc danh sách tin cậy (Tranco / chính thức)")
         return _rep("unknown", sources=sources)
 
     def stats(self) -> dict:
@@ -372,7 +372,7 @@ class ThreatIntelStore:
         for name in self.tcfg.feeds:
             url = _FEED_URLS.get(name)
             if not url:
-                results[name] = "unknown feed"
+                results[name] = "không rõ nguồn dữ liệu"
                 continue
             try:
                 resp = http_get(url, timeout=self.tcfg.sync_timeout, headers=headers)
@@ -385,7 +385,7 @@ class ThreatIntelStore:
                 results[name] = len(rows)
             except Exception as exc:  # noqa: BLE001 — a down feed must not break the sync
                 log.warning("feed %s failed: %s", name, exc)
-                results[name] = f"error: {type(exc).__name__}"
+                results[name] = f"lỗi: {type(exc).__name__}"
         conn.execute("DELETE FROM indicators WHERE kind='domain' AND verdict='malicious' AND value IN "
                      "(SELECT value FROM indicators WHERE kind='domain' AND verdict='allow')")
         conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_sync',?)", (_now(),))

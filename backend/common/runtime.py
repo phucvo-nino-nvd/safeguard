@@ -32,6 +32,33 @@ _CACHE_INIT_LOCK = threading.Lock()
 _INITIALIZED_CACHE_DBS: set[str] = set()
 _DISK_CACHE_MAX_ROWS = 2000
 
+_INTEL_LOCK = threading.Lock()
+_INTEL_GEN = 0
+
+
+def bump_intel_version() -> None:
+    """Increment the in-process ThreatIntel generation counter after feed sync/report."""
+    global _INTEL_GEN
+    with _INTEL_LOCK:
+        _INTEL_GEN += 1
+
+
+def intel_version(db_path: str | Path) -> str:
+    """Return a cache-busting version string combining in-process gen and ThreatIntel DB stat."""
+    with _INTEL_LOCK:
+        gen = _INTEL_GEN
+    p = Path(db_path)
+    if not p.is_absolute():
+        p = ROOT / p
+    mtime_ns, size = 0, 0
+    try:
+        if p.is_file():
+            st = p.stat()
+            mtime_ns, size = st.st_mtime_ns, st.st_size
+    except OSError:
+        mtime_ns, size = 0, 0
+    return f"{gen}:{mtime_ns}:{size}"
+
 
 def http_session() -> requests.Session:
     """Return process-wide pooled requests.Session for TCP/TLS connection reuse."""

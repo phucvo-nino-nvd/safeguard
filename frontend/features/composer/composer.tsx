@@ -28,6 +28,7 @@ const formatSecs = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, 
 type Props = {
 	onSend: (question: string, evidence: string, files: File[]) => void;
 	busy?: boolean;
+	disabled?: boolean;
 	onStop?: () => void;
 	placeholder?: string;
 	autoFocus?: boolean;
@@ -37,7 +38,9 @@ type Props = {
 const grow = (t: HTMLTextAreaElement | null, max: number) => {
 	if (!t) return;
 	t.style.height = 'auto';
-	t.style.height = `${Math.min(t.scrollHeight, max)}px`;
+	const h = t.scrollHeight;
+	t.style.height = `${Math.min(h, max)}px`;
+	t.style.overflowY = h > max ? 'auto' : 'hidden';
 };
 
 function Thumb({ file }: { file: File }) {
@@ -50,7 +53,7 @@ function Thumb({ file }: { file: File }) {
 	return url ? <img src={url} alt={file.name} /> : null;
 }
 
-export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
+export function Composer({ onSend, busy = false, disabled = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
 	const { status, reloadStatus } = useShell();
 	const toast = useToast();
 	const [text, setText] = useState('');
@@ -79,7 +82,11 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			if (!(e.target as Element).closest?.('[data-lib]')) setLib(false);
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === 'Escape') setLib(false);
+			if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				setLib(false);
+			}
 		};
 		document.addEventListener('click', close);
 		document.addEventListener('keydown', onKey);
@@ -101,6 +108,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 
 	const submit = (e?: FormEvent) => {
 		e?.preventDefault();
+		if (disabled) return;
 		if (busy) return onStop?.();
 		if (empty) return;
 		if (status && !status.available && text.trim() && !URLISH.test(text.trim()))
@@ -251,9 +259,10 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						/>
 						<textarea
 							ref={evArea}
+							className={!evid ? s.evEmpty : undefined}
 							rows={1}
 							value={evid}
-							placeholder="Bằng chứng: dán link, đoạn chat, ảnh hoặc bấm + để thêm ảnh/ghi âm"
+							placeholder="Bằng chứng: dán link, đoạn chat, ảnh hoặc bấm +"
 							aria-label="Bằng chứng"
 							onChange={(e) => setEvid(e.target.value)}
 							onPaste={(e) => void add(e.clipboardData.files)}
@@ -290,7 +299,14 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 												className={cx(s.prod, prod.has(f) && s.on)}
 												aria-pressed={prod.has(f)}
 												title="Ảnh sản phẩm: gửi ảnh này lên Google để tìm xem đã có trên mạng chưa. Đừng chọn với ảnh chụp đoạn chat."
-												onClick={() => setProd((p) => (p.delete(f) ? new Set(p) : new Set(p).add(f)))}
+												onClick={() =>
+													setProd((p) => {
+														const next = new Set(p);
+														if (next.has(f)) next.delete(f);
+														else next.add(f);
+														return next;
+													})
+												}
 											>
 												Sản phẩm
 											</button>
@@ -323,18 +339,13 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						}}
 					/>
 					<div className={s.row}>
-						{net && (
-							<span className={s.tags}>
-								<button className={s.tag} type="button" title="Tắt kết nối mạng" aria-label="Tắt kết nối mạng" disabled={saving} onClick={() => setNet(false)}>
-									<span className={s.tagI}>
-										<Icon name="globe" />
-										<Icon name="x" />
-									</span>
-									Mạng
-								</button>
-							</span>
-						)}
-						<button className={cx(s.send, empty && !busy && s.empty)} type="submit" aria-label={busy ? 'Dừng' : 'Gửi'} title={busy ? 'Dừng' : 'Gửi'}>
+						<button
+							className={cx(s.send, (empty || disabled) && !busy && s.empty)}
+							type="submit"
+							disabled={disabled}
+							aria-label={busy ? 'Dừng' : 'Gửi'}
+							title={busy ? 'Dừng' : 'Gửi'}
+						>
 							{busy ? <Icon name="stop-fill" /> : <GlassIcon name="paper-plane-right-fill" />}
 						</button>
 					</div>
@@ -342,7 +353,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			</form>
 			<div className={s.tools}>
 				<button
-					className={cx(s.tool, s.round)}
+					className={cx(s.tool, s.wide, s.netBtn)}
 					type="button"
 					aria-pressed={net}
 					aria-label="Kết nối mạng"
@@ -351,6 +362,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 					onClick={() => setNet(!net)}
 				>
 					<GlassIcon name="globe" />
+					<span className={s.tl}>{net ? 'Mạng' : 'Offline'}</span>
 				</button>
 				<button
 					className={cx(s.tool, s.wide, s.recBtn, recording && s.recording)}

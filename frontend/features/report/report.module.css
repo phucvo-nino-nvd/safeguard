@@ -12,7 +12,8 @@
 .more[aria-expanded='true'] :global(.ic) { transform: rotate(180deg); }
 .more span { padding: 0 10px; border-radius: 999px; font-size: 12.5px; line-height: 22px; background: #141717; }
 .fold { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; cursor: pointer; color: #eef3f3; background: #0b0f0f; border: 1.5px solid #dfe6e6b3; }
-.fold :global(.ic) { width: 13px; height: 13px; }
+.fold :global(.ic) { width: 13px; height: 13px; transition: transform .2s; }
+.foldOpen :global(.ic) { transform: rotate(180deg); }
 .fold:hover, .more:hover { filter: brightness(1.15); }
 .rest { display: flex; flex-direction: column; gap: 18px; }
 .rest[hidden] { display: none; }
@@ -22,6 +23,7 @@
 .kpi { position: relative; display: grid; grid-template-columns: minmax(0, max-content); justify-content: center; align-content: start; gap: 7px; min-width: 0; padding: 0 10px; }
 .kpi + .kpi::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 0; width: 1px; background: #ffffff14; }
 .kpi dt { padding-top: 15px; font-size: 14px; color: #7f8e8f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpiShort { display: none; }
 .lead dt { position: relative; overflow: visible; font-size: 15px; font-weight: 500; color: #fff; text-shadow: 0 0 10px color-mix(in srgb, var(--beam, #6fd0d3) 55%, transparent), 0 1px 0 #0008; }
 .lead dt::after { content: ''; position: absolute; left: 4px; top: 0; width: 30px; height: 2px; border-radius: 2px; background: var(--beam, #6fd0d3); box-shadow: 0 0 8px var(--beam, #6fd0d3); }
 .lead dt::before { content: ''; position: absolute; z-index: -1; left: -26px; top: 1px; width: 236px; height: 72px; pointer-events: none;
@@ -177,9 +179,14 @@
 @media (max-width: 480px) {
 	.bar { padding: 14px 14px 0; }
 	.body { padding: 14px; gap: 14px; }
-	.kpi { gap: 4px; padding: 0 6px; }
-	.kpi dt { font-size: 11.5px; }
-	.kpi dd b { font-size: 19px; }
+	.kpi { gap: 3px; padding: 0 4px; }
+	.kpi + .kpi::before { top: 8px; }
+	.kpi dt { padding-top: 6px; font-size: 11px; }
+	.lead dt { font-size: 11.5px; }
+	.kpiFull { display: none; }
+	.kpiShort { display: inline; }
+	.kpi dd { height: 22px; }
+	.kpi dd b { font-size: 18px; }
 	.kpi dd small, .kpi dd :global(.ic) { display: none; }
 	.miss { grid-template-columns: minmax(0, 1fr); }
 }

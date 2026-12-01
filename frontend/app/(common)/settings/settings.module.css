@@ -20,7 +20,8 @@
 .field > span { font-size: 13px; color: var(--muted); }
 .field input, .field select { padding: 9px 12px; border-radius: 10px; background: #ffffff08; border: 1px solid var(--bd); }
 .field input:focus-visible, .field select:focus-visible { outline: 2px solid var(--lit); outline-offset: 1px; }
-.err { padding: 16px 18px; border-radius: 16px; color: var(--muted); border: 1px solid color-mix(in srgb, var(--crit) 30%, transparent); }
+.err { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px 18px; border-radius: 16px; color: var(--muted); border: 1px solid color-mix(in srgb, var(--crit) 30%, transparent); }
+.err p { margin: 0; }
 .lockBanner { padding: 14px 18px; border-radius: 14px; font-size: 13.5px; line-height: 1.55; color: var(--high);
 	background: color-mix(in srgb, var(--high) 10%, #111113);
 	border: 1px solid color-mix(in srgb, var(--high) 34%, transparent); }

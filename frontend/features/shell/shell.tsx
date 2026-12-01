@@ -86,10 +86,12 @@ export function Shell({ children }: { children: ReactNode }) {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
 				e.preventDefault();
 				setNav(true);
-				findRef.current?.focus();
+				setCollapsed(false);
+				requestAnimationFrame(() => findRef.current?.focus());
 			} else if (e.key === 'Escape') {
 				setMenu(null);
 				setConfirmDeleteId(null);
+				setNav(false);
 			}
 		};
 		const click = (e: MouseEvent) => {

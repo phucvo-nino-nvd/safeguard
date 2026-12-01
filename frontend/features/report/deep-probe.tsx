@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { useShell } from '@/features/shell/shell';
 import { assess, explore, getExplore, type Assessment, type Probe } from '@/shared/api/client';
 import { errorText } from '@/lib/format';
 import s from './report.module.css';
@@ -19,7 +20,7 @@ const CATEGORY: Record<string, string> = {
 	other: 'Trang khác',
 };
 const STATE: Record<Probe['status'], string> = { hit: 'đáng ngờ', ok: 'chưa thấy vấn đề', not_checked: 'chưa đọc được', tool_error: 'lỗi' };
-const running = new Set<string>();
+const inflight = new Map<string, Promise<Probe[]>>();
 
 const short = (url: string) => {
 	try {
@@ -56,6 +57,13 @@ function Node({ node, kids }: { node: Probe; kids: (p: Probe) => Probe[] }) {
 				</ul>
 			)}
 			{!!r?.red_flags?.length && <p className={s.probeDim}>Điểm đáng ngờ: {r.red_flags.join('; ')}</p>}
+			{node.vision?.summary && (
+				<p>
+					{node.vision.condition ? `[${node.vision.condition}] ` : ''}
+					{node.vision.summary}
+				</p>
+			)}
+			{!!node.vision?.authenticity_flags?.length && <p className={s.probeBad}>Dấu hiệu ảnh (AI Vision): {node.vision.authenticity_flags.join('; ')}</p>}
 			{!!node.signs?.length && <p className={s.probeDim}>Dấu hiệu: {node.signs.join('; ')}</p>}
 			{node.reverse?.status === 'hit' && <p className={s.probeBad}>Ảnh này đã xuất hiện trên {node.reverse.pages.length || 'nhiều'} trang khác.</p>}
 			{node.detail && node.status !== 'ok' && <p className={s.probeDim}>{node.detail}</p>}
@@ -71,39 +79,85 @@ function Node({ node, kids }: { node: Probe; kids: (p: Probe) => Probe[] }) {
 }
 
 export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessment; onAssess: (a: Assessment) => void }) {
+	const { status } = useShell();
+	const statusReady = status !== null;
+	const allowNetwork = !!status?.permissions?.allow_network;
 	const checks = a.checks ?? [];
 	const done = checks.some((c) => c.check === 'deep_probe');
 	const seedable = checks.some((c) => c.kind === 'domain' || c.kind === 'link');
 	const [nodes, setNodes] = useState<Probe[] | null>(null);
-	const [state, setState] = useState<'idle' | 'run' | 'err'>('idle');
+	const [state, setState] = useState<'idle' | 'load' | 'run' | 'err'>('idle');
 	const [err, setErr] = useState('');
-
-	const run = async () => {
-		if (running.has(caseId)) return;
-		running.add(caseId);
-		setState('run');
-		try {
-			setNodes((await explore(caseId)).nodes);
-			onAssess(await assess(caseId));
-			setState('idle');
-		} catch (e) {
-			setErr(errorText(e));
-			setState('err');
-		} finally {
-			running.delete(caseId);
-		}
-	};
+	const mounted = useRef(true);
+	const onAssessRef = useRef(onAssess);
+	onAssessRef.current = onAssess;
 
 	useEffect(() => {
-		if (done) getExplore(caseId).then((r) => setNodes(r.nodes)).catch(() => setNodes([]));
-		else if (seedable) void run();
-	}, [caseId, done, seedable]);
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+
+	const run = useCallback(async () => {
+		if (!allowNetwork) return;
+		let p = inflight.get(caseId);
+		if (!p) {
+			p = explore(caseId)
+				.then((r) => r.nodes)
+				.finally(() => {
+					inflight.delete(caseId);
+				});
+			inflight.set(caseId, p);
+		}
+		setErr('');
+		setState('run');
+		try {
+			const nextNodes = await p;
+			if (!mounted.current) return;
+			setNodes(nextNodes);
+			const nextAssess = await assess(caseId);
+			if (!mounted.current) return;
+			onAssessRef.current(nextAssess);
+			setState('idle');
+		} catch (e) {
+			if (!mounted.current) return;
+			setErr(errorText(e));
+			setState('err');
+		}
+	}, [allowNetwork, caseId]);
+
+	useEffect(() => {
+		if (!done && !seedable) return;
+		if (done) {
+			let active = true;
+			setErr('');
+			setState('load');
+			getExplore(caseId)
+				.then((r) => {
+					if (!active || !mounted.current) return;
+					setNodes(r.nodes);
+					setState('idle');
+				})
+				.catch((e) => {
+					if (!active || !mounted.current) return;
+					setErr(errorText(e));
+					setState('err');
+				});
+			return () => {
+				active = false;
+			};
+		}
+		if (!statusReady || !allowNetwork) return;
+		void run();
+	}, [caseId, done, seedable, statusReady, allowNetwork, run]);
 
 	if (!done && !seedable) return null;
 	const list = nodes ?? [];
 	const kids = (p: Probe) => list.filter((n) => n.parent === p.value && n.depth === p.depth + 1);
 	const roots = list.filter((n) => n.depth === 0);
 	const hits = list.filter((n) => n.status === 'hit').length;
+	const offlineNotice = statusReady && !allowNetwork;
 	return (
 		<section className={s.deep} aria-label="Điều tra sâu">
 			<header>
@@ -111,12 +165,25 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 				<small>
 					{state === 'run'
 						? 'Đang lần theo các link và ảnh, đọc nội dung và bình luận…'
-						: list.length
-							? `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
-							: 'Không có link nào để lần theo'}
+						: state === 'load'
+							? 'Đang tải kết quả điều tra sâu…'
+							: state === 'err'
+								? 'Không tải được kết quả điều tra sâu'
+								: offlineNotice && !list.length
+									? 'Đang tắt kết nối mạng — bật mạng để chạy Điều tra sâu'
+									: !statusReady && !done
+										? 'Đang kiểm tra kết nối mạng…'
+										: list.length
+											? `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
+											: 'Không có link nào để lần theo'}
 				</small>
-				{state !== 'run' && (
-					<button type="button" onClick={() => void run()}>
+				{state !== 'run' && state !== 'load' && (
+					<button
+						type="button"
+						disabled={!statusReady || !allowNetwork}
+						title={offlineNotice ? 'Bật mạng để chạy Điều tra sâu' : undefined}
+						onClick={() => void run()}
+					>
 						Chạy lại
 					</button>
 				)}

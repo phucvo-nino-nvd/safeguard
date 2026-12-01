@@ -63,7 +63,7 @@ export function Screenshot({ src, boxes, marks }: { src: string; boxes: OcrBox[]
 							<em>
 								<span>{sev}</span>
 							</em>
-							<span className={`${s.tip} ${b.x + b.w / 2 > 0.5 ? s.tipRight : ''}`} role="tooltip">
+							<span className={`${s.tip} ${b.x + b.w / 2 > 0.4 ? s.tipRight : ''}`} role="tooltip">
 								<b>{mark.title}</b>
 								{mark.note && <span className={s.note}>Cụm này: {mark.note}</span>}
 								{mark.advice && <span className={s.advice}>{mark.advice}</span>}

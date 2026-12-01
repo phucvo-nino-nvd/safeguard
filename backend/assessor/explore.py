@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -9,14 +10,14 @@ from common.runtime import cache_get, cache_set
 from core.config import Config
 from core.logging import get_logger
 from detectors.schema import Category, Finding, Severity
-from intake.schema import SourceType
+from intake.schema import EmailArtifact, SourceType
 
 log = get_logger("explore")
 
 PROBE_VERSION = 3
 MAX_DEPTH = 2
 MAX_PROBES = 20
-MAX_REVIEW_CHARS = 120_000
+MAX_REVIEW_CHARS = 40_000
 RISKY_CATEGORIES = {"gambling", "phishing_login", "investment_scam", "adult"}
 CATEGORY_VI = {
     "shop": "trang bán hàng", "marketplace_listing": "tin rao trên sàn", "social_post": "bài mạng xã hội",
@@ -61,7 +62,12 @@ def _garbled(text: str) -> bool:
 def _review(url: str, text: str, config: Config) -> Optional[dict]:
     from investigator.client import make_client
 
-    client = make_client(config)
+    use_cfg = config
+    if config.assistant.backend in ("openrouter", "openai") and config.assistant.extract_model:
+        use_cfg = config.model_copy(
+            update={"assistant": config.assistant.model_copy(update={"model": config.assistant.extract_model})}
+        )
+    client = make_client(use_cfg)
     if hasattr(client, "available") and not client.available():
         return None
     res = client.chat(
@@ -120,16 +126,30 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
     _, raw, err = WebLiveAnalyzer()._safe_fetch_bytes(url, config.web_live)
     if err or not raw:
         return {"status": "not_checked", "detail": err or "không tải được ảnh"}, []
-    artifact = ingest_image(raw, SourceType.WEB, config)
+    sha = hashlib.sha256(raw).hexdigest()
+    try:
+        artifact = ingest_image(raw, SourceType.WEB, config, skip_cloud_ocr=True)
+    except RuntimeError:
+        artifact = EmailArtifact(
+            artifact_id=sha[:16],
+            source_format="image",
+            source_type=SourceType.WEB,
+            body_text="",
+            image_sha256=sha,
+        )
     res = analyze_artifact(artifact, config)
     out: dict[str, Any] = {"score": res.score, "signs": _signs(res)}
     matched = False
-    if looks_like_product(artifact):
-        sha = artifact.image_sha256 or ""
-        status, detail, pages = reverse_image(raw, sha)
+    if looks_like_product(artifact) and config.assistant.allow_network:
+        art_sha = artifact.image_sha256 or sha
+        status, detail, pages = reverse_image(raw, art_sha)
         out["reverse"] = {"status": status, "detail": detail, "pages": pages[:5]}
-        out["vision"] = inspect_product_image(raw, sha, config)
-        matched = status == "hit"
+        out["vision"] = inspect_product_image(raw, art_sha, config)
+        vflags = [
+            f for f in ((out.get("vision") or {}).get("authenticity_flags") or [])
+            if isinstance(f, str) and f.strip()
+        ]
+        matched = (status == "hit") or bool(vflags)
     out["status"] = _status(res.score, None, config, matched)
     return out, [("url", u.href) for u in artifact.urls][:5]
 
@@ -185,7 +205,8 @@ def explore_case(store, session_id: str, config: Config) -> list[dict]:
                         seen.add((kind, value))
                         frontier.append({"kind": kind, "value": value, "depth": node["depth"] + 1,
                                          "root": node["root"], "parent": node["value"]})
-    store.set_exploration(session_id, based_on(store, session_id), nodes)
+    if not nodes or any(n.get("status") in ("ok", "hit") for n in nodes):
+        store.set_exploration(session_id, based_on(store, session_id), nodes)
     return nodes
 
 
@@ -197,6 +218,12 @@ def _label(node: dict) -> str:
     reverse = node.get("reverse") or {}
     if reverse.get("status") == "hit":
         parts.append("ảnh đã có trên mạng")
+    vflags = [
+        f for f in ((node.get("vision") or {}).get("authenticity_flags") or [])
+        if isinstance(f, str) and f.strip()
+    ]
+    if vflags:
+        parts.append(f"AI Vision: {', '.join(vflags[:2])}")
     parts += node.get("signs", [])[:2]
     return "; ".join(p for p in parts if p) or node.get("detail") or ""
 

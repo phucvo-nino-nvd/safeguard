@@ -30,6 +30,7 @@ export type Probe = {
 	signs?: string[];
 	review?: ProbeReview | null;
 	reverse?: { status: string; detail?: string | null; pages: string[] };
+	vision?: { summary?: string; authenticity_flags?: string[]; condition?: string };
 };
 export type TransferGate = {
 	action: 'stop' | 'caution' | 'verify_and_cap';
@@ -105,21 +106,46 @@ const json = (method: string, body: unknown): RequestInit => ({
 const id = encodeURIComponent;
 
 type Loaded = [CaseDetail, Assessment | null];
-const cases = new Map<string, { at: number; p: Promise<Loaded>; v?: Loaded }>();
+type CaseCacheEntry = { at: number; p: Promise<Loaded>; v?: Loaded; assessErr?: string; aborted?: boolean };
+const cases = new Map<string, CaseCacheEntry>();
+const isAbortError = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 export const peekCase = (caseId: string) => cases.get(caseId)?.v;
+export const peekAssessError = (caseId: string) => cases.get(caseId)?.assessErr;
 const forget = <T>(caseId: string, p: Promise<T>) => {
 	cases.delete(caseId);
 	return p.finally(() => cases.delete(caseId));
 };
 
-export function loadCase(caseId: string, maxAge = 0): Promise<Loaded> {
+export function loadCase(caseId: string, maxAge = 0, signal?: AbortSignal): Promise<Loaded> {
 	const hit = cases.get(caseId);
-	if (hit && Date.now() - hit.at <= maxAge) return hit.p;
-	const p: Promise<Loaded> = Promise.all([getCase(caseId), assess(caseId).catch(() => null)]);
-	const entry = { at: Date.now(), p, v: hit?.v };
+	if (hit && !hit.aborted && Date.now() - hit.at <= maxAge) return hit.p;
+	let assessErr: string | undefined;
+	const p: Promise<Loaded> = Promise.all([
+		getCase(caseId, signal),
+		assess(caseId, signal).catch((e) => {
+			if (isAbortError(e) || signal?.aborted) throw e;
+			assessErr = e instanceof Error ? e.message : String(e);
+			return null;
+		}),
+	]);
+	const entry: CaseCacheEntry = { at: Date.now(), p, v: hit?.v };
+	signal?.addEventListener(
+		'abort',
+		() => {
+			entry.aborted = true;
+			entry.at = 0;
+		},
+		{ once: true },
+	);
 	p.then(
-		(v) => void (entry.v = v),
-		() => void (entry.at = 0),
+		(v) => {
+			entry.v = v;
+			entry.assessErr = assessErr;
+			if (assessErr) entry.at = 0;
+		},
+		() => {
+			entry.at = 0;
+		},
 	);
 	cases.delete(caseId);
 	cases.set(caseId, entry);

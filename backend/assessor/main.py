@@ -34,11 +34,12 @@ from typing import Optional, Union
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from common.runtime import intel_version
 from common.threat_feeds import ThreatIntelStore
 from core.config import Config
 from core.logging import get_logger
 from assessor.copilot import build_verification_kit
-from assessor.explore import based_on, exploration_checks, exploration_finding, explore_case
+from assessor.explore import PROBE_VERSION, based_on, exploration_checks, exploration_finding, explore_case
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, TransferGate, Verdict)
@@ -52,7 +53,7 @@ from intake.parser import parse_bytes, parse_file
 from intake.schema import EmailArtifact, SourceType
 from intake.vietqr import format_vietqr_line, format_vnd
 from investigator.websearch import web_search
-from store.main import SessionStore, get_artifact, open_session_store, remember
+from store.main import RESULT_VERSION, SessionStore, get_artifact, open_session_store, remember
 
 log = get_logger("risk_engine")
 router = APIRouter(tags=["assessor"])
@@ -61,7 +62,6 @@ router = APIRouter(tags=["assessor"])
 # eval/benchmark.py and reader here must agree, regardless of CWD).
 MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
 _LIVE_LOOKUP_TIMEOUT = 8.0
-_BOOT = str(time.time())
 
 # ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
 # NOT_CHECKED / TOOL_ERROR statuses when they are.
@@ -279,11 +279,13 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
     from intake.main import ingest_text, refresh_entities  # local: intake.main imports this module
 
-    hit = get_artifact(att["artifact_id"])
+    hit = get_artifact(att["artifact_id"], session_id)
     if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
         hit = (None, AnalysisResult.model_validate_json(saved))
+    net_on = config.assistant.allow_network or config.web_live.allow_network
     live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
-    if hit is not None and not (live_skipped and config.assistant.allow_network):
+    stale_not_checked = hit is not None and any(v == "not_checked" for v in hit[1].analyzer_status.values())
+    if hit is not None and not (net_on and (live_skipped or stale_not_checked)):
         return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
@@ -295,7 +297,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     else:
         return None
     result = analyze_artifact(artifact, config)
-    remember(artifact, result)
+    remember(artifact, result, session_id)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
     return result
 
@@ -337,7 +339,12 @@ def _reextract(store: SessionStore, session_id: str, config: Config) -> None:
     if not store.get_facts(session_id):
         return
     try:
-        extract_session(store, session_id, make_client(config), config.assistant.model)
+        model = (
+            (config.assistant.extract_model or config.assistant.model)
+            if config.assistant.backend in ("openrouter", "openai")
+            else config.assistant.model
+        )
+        extract_session(store, session_id, make_client(config), model)
     except Exception as exc:  # noqa: BLE001
         log.debug("re-extract after page read failed: %s", exc)
 
@@ -1027,12 +1034,14 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
 
 
 def case_json(store: SessionStore, session_id: str, config: Config) -> str:
-    salt = f"{_BOOT}:{config.model_dump_json()}"
+    salt = f"v{RESULT_VERSION}:p{PROBE_VERSION}:{intel_version(config.threat_intel.db_path)}:{config.model_dump_json()}"
     saved = store.get_assessment(session_id)
     if saved and saved[0] == store.inputs_stamp(session_id, salt):
         return saved[1]
-    data = assess_case(store, session_id, config).model_dump_json()
-    store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
+    assessed = assess_case(store, session_id, config)
+    data = assessed.model_dump_json()
+    if not any(c.status == "tool_error" for c in assessed.checks):
+        store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
     return data
 
 
@@ -1048,7 +1057,7 @@ def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
 def result(artifact_id: str) -> JSONResponse:
     pair = get_artifact(artifact_id)
     if pair is None:
-        raise HTTPException(status_code=404, detail="unknown or expired artifact id")
+        raise HTTPException(status_code=404, detail="Không tìm thấy hoặc đã hết hạn mã bằng chứng.")
     return JSONResponse(pair[1].model_dump(mode="json"))
 
 
@@ -1057,7 +1066,7 @@ def assess(session_id: str) -> Response:
     store = open_session_store()
     try:
         if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
         return Response(case_json(store, session_id, settings_store.effective()), media_type="application/json")
     finally:
         store.close()
@@ -1065,11 +1074,14 @@ def assess(session_id: str) -> Response:
 
 @router.post("/cases/{session_id}/explore")
 def explore(session_id: str) -> JSONResponse:
+    cfg = settings_store.effective()
+    if not (cfg.assistant.allow_network or cfg.web_live.allow_network):
+        raise HTTPException(status_code=409, detail="Cần bật kết nối mạng để chạy Điều tra sâu.")
     store = open_session_store()
     try:
         if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
-        nodes = explore_case(store, session_id, settings_store.effective())
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
+        nodes = explore_case(store, session_id, cfg)
         return JSONResponse({"nodes": nodes})
     finally:
         store.close()
@@ -1090,7 +1102,13 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         saved = store.get_artifact_json(session_id, artifact_id) if att else None
         if not att or not saved:
             raise HTTPException(status_code=404, detail="không tìm thấy ảnh")
-        raw = Path(att["bytes_ref"]).read_bytes()
+        p = Path(att["bytes_ref"])
+        if not p.is_file():
+            raise HTTPException(status_code=404, detail="Tệp ảnh gốc không còn trên đĩa.")
+        try:
+            raw = p.read_bytes()
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="Tệp ảnh gốc không còn trên đĩa.") from exc
         artifact = EmailArtifact.model_validate_json(saved)
         sha = artifact.image_sha256 or att.get("sha256") or ""
         status, detail, pages = reverse_image(raw, sha)
@@ -1099,7 +1117,7 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         artifact.product_vision = inspect_product_image(raw, sha, cfg)
         store.set_evidence(session_id, artifact_id, att.get("text") or "", artifact.model_dump_json())
         result = analyze_artifact(artifact, cfg)
-        remember(artifact, result)
+        remember(artifact, result, session_id)
         store.set_result_json(session_id, artifact_id, result.model_dump_json())
         return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
     finally:
@@ -1123,7 +1141,7 @@ def assess_report(session_id: str) -> HTMLResponse:
     store = open_session_store()
     try:
         if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
+            raise HTTPException(status_code=404, detail="Không tìm thấy phiên.")
         atts = store.get_attachments(session_id)
         versions = store.get_facts(session_id)
         facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None

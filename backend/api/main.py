@@ -49,14 +49,18 @@ for r in (intake_router, extractor_router, assessor_router, feeds_router, store.
     app.include_router(r)
 
 _rate_limiter = SlidingWindowRateLimiter()
-_RATE_LIMIT_RE = re.compile(r"^(/demo/seed/|/cases/[^/]+/evidence$|/scan/|/extract$|/assistant/chat$)")
+_RATE_LIMIT_RE = re.compile(r"^(/demo/seed/|/cases/[^/]+/(evidence(/[^/]+/product)?|explore)$|/scan/|/extract$|/assistant/chat$|/analyze$)")
 
 
 def warm_cases() -> None:
     log = get_logger("warm")
     st = store.open_session_store()
     try:
-        for s in st.list_sessions():
+        try:
+            limit = max(0, int(os.environ.get("WARM_CASES_LIMIT", "20")))
+        except ValueError:
+            limit = 20
+        for s in st.list_sessions()[:limit]:
             try:
                 case_json(st, s["id"], settings_store.effective())
             except Exception as exc:  # noqa: BLE001

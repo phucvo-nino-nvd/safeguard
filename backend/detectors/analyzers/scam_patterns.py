@@ -326,7 +326,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         qr = self._qr_findings(artifact)  # quishing: fires even on a text-less QR screenshot
         text = "\n".join(p for p in (artifact.body_text, artifact.subject) if p)
         if not text.strip():
-            reason = "no text body to evaluate for scam patterns"
+            reason = "không có nội dung văn bản để đánh giá kịch bản lừa đảo"
             return qr or [self.finding(
                 id="SCAM_PATTERNS_SKIPPED", severity=Severity.INFO,
                 title="Bỏ qua phân tích kịch bản lừa đảo",
@@ -411,10 +411,10 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 severity=sev,
                 title="Kịch bản lừa qua ngân hàng, OTP, chuyển khoản",
                 description=(
-                    "The message impersonates a bank, e-wallet or authority (Vietcombank, "
-                    "Techcombank, MoMo, công an…) and pushes the recipient to share an OTP, 'confirm "
-                    "their data', or move money. Banks never request one-time codes or "
-                    "transfers out of band."
+                    "Tin nhắn giả danh ngân hàng, ví điện tử hoặc cơ quan chức năng (Vietcombank, "
+                    "Techcombank, MoMo, công an…) nhằm thúc ép nạn nhân chia sẻ mã OTP, 'xác nhận "
+                    "thông tin' hoặc chuyển tiền. Ngân hàng thật không bao giờ yêu cầu mã xác thực "
+                    "một lần hay chuyển tiền qua tin nhắn."
                 ),
                 evidence={
                     "matched_phrases": (bank or []) + credential, "brands": bank_brand,
@@ -446,7 +446,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 artifact,
                 id="SCAM_FAMILY_IN_DISTRESS",
                 severity=sev,
-                title="Family-in-distress / new-number scam ('người thân vay tiền')",
+                title="Giả người thân gặp chuyện / dùng số mới để vay tiền",
                 description=(
                     "Tin nhắn giả làm người thân nhắn từ số mới hoặc số lạ (hỏng máy, bị hack Zalo hay Facebook) và gấp gáp hỏi vay tiền, thường là chuyển khoản, hay kèm lời dặn giữ bí mật. Đây là chiêu lừa hàng đầu qua Zalo, Messenger, SMS ở Việt Nam."
                 ),

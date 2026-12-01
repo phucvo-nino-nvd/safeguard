@@ -17,7 +17,7 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 		id: 'cloud',
 		title: 'Chế độ Cloud Online (Khuyên dùng)',
 		desc: 'Dùng OpenRouter + Datalab Cloud OCR + AI Vision & tra cứu giá trực tuyến.',
-		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_cloud_ocr: true, allow_vision: false },
+		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_web_fetch: true, allow_cloud_ocr: true, allow_vision: false },
 	},
 	{
 		id: 'local',
@@ -32,6 +32,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const { status, reloadStatus } = useShell();
 	const [values, setValues] = useState<AssistantSettings | null>(null);
 	const [error, setError] = useState('');
+	const [retryKey, setRetryKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [ollamaInfo, setOllamaInfo] = useState<OllamaModelsInfo | null>(null);
 	const [presetWarn, setPresetWarn] = useState('');
@@ -40,9 +41,10 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const hasKey = status?.datalab_key !== false;
 
 	useEffect(() => {
+		setError('');
 		getSettings().then(setValues, (e) => setError(errorText(e)));
 		if (!privacy) getOllamaModels().then(setOllamaInfo, () => {});
-	}, [privacy]);
+	}, [privacy, retryKey]);
 
 	if (error || !values)
 		return (
@@ -51,7 +53,12 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 				<Stage>
 					<div className={s.page}>
 						{error ? (
-							<div className={s.err}>Không tải được dữ liệu: {error}</div>
+							<div className={s.err}>
+								<p>Không tải được dữ liệu: {error}</p>
+								<button className="btn" type="button" onClick={() => setRetryKey((k) => k + 1)}>
+									Thử lại
+								</button>
+							</div>
 						) : (
 							<>
 								<div className={s.skelCard} aria-hidden="true">

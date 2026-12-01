@@ -90,12 +90,12 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         try:
             store.connect()
         except Exception as exc:  # noqa: BLE001 — DB issues must not break analysis
-            reason = f"intel DB error: {type(exc).__name__}"
+            reason = f"lỗi CSDL danh sách cảnh báo: {type(exc).__name__}"
             return [self.finding(
                 id="INTEL_SKIPPED", severity=Severity.INFO,
                 title="Bỏ qua tra cứu bổ sung",
                 description=reason,
-                evidence={"enable": "run `scop3 feeds update` and keep data/scop3_intel.sqlite writable"},
+                evidence={"enable": "chạy đồng bộ Threat Feeds và giữ tệp data/scop3_intel.sqlite có quyền ghi"},
                 confidence=1.0, tags=["intel", "degraded"],
             )]
 

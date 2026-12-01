@@ -553,6 +553,26 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
         return None
 
 
+def _ocr_from_cache(
+    cached: Any,
+    theme: str,
+    warnings: Optional[list[str]] = None,
+) -> Optional[OcrResult]:
+    if not isinstance(cached, dict) or not cached.get("engine"):
+        return None
+    return OcrResult(
+        tokens=[
+            OcrToken(text=t["text"], bbox=tuple(t["bbox"]), conf=t.get("conf"))
+            for t in cached.get("tokens") or []
+        ],
+        text=cached.get("text", ""),
+        mean_confidence=cached.get("mean_confidence"),
+        engine=cached["engine"],
+        theme=theme,
+        warnings=list(warnings or []),
+    )
+
+
 def _run_ocr(
     image,
     config: Config,
@@ -562,25 +582,27 @@ def _run_ocr(
     sha256: str = "",
     skip_cloud_ocr: bool = False,
 ) -> OcrResult:
-    if not skip_cloud_ocr and sha256:
-        cached = cache_get(config, "ocr", sha256)
-        if isinstance(cached, dict) and cached.get("engine"):
-            return OcrResult(
-                tokens=[
-                    OcrToken(text=t["text"], bbox=tuple(t["bbox"]), conf=t.get("conf"))
-                    for t in cached.get("tokens") or []
-                ],
-                text=cached.get("text", ""),
-                mean_confidence=cached.get("mean_confidence"),
-                engine=cached["engine"],
-                theme=theme,
-            )
+    cloud_ok = not skip_cloud_ocr and config.cloud_ocr_allowed()
+    if sha256:
+        if cloud_ok:
+            cached = cache_get(config, "ocr", sha256)
+            if isinstance(cached, dict) and cached.get("engine") == "datalab":
+                hit = _ocr_from_cache(cached, theme)
+                if hit is not None:
+                    return hit
+        else:
+            cached = cache_get(config, "ocr", f"local:{sha256}")
+            if not (isinstance(cached, dict) and cached.get("engine")) and not config.cloud_ocr_allowed():
+                cached = cache_get(config, "ocr", sha256)
+            hit = _ocr_from_cache(cached, theme)
+            if hit is not None:
+                return hit
 
     size = _image_size(image, raw)
     warnings: list[str] = []
     res_ocr: Optional[OcrResult] = None
 
-    if not skip_cloud_ocr and config.cloud_ocr_allowed():
+    if cloud_ok:
         try:
             tokens = _datalab_tokens(raw, size)
             res_ocr = OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
@@ -589,6 +611,11 @@ def _run_ocr(
             warnings.append(
                 "Cloud OCR (Datalab) tạm lỗi/hết quota — hệ thống tự chuyển fallback để không gián đoạn phân tích VietQR/AI Vision/văn bản."
             )
+        if res_ocr is None and sha256:
+            cached_local = cache_get(config, "ocr", f"local:{sha256}")
+            hit = _ocr_from_cache(cached_local, theme, warnings)
+            if hit is not None:
+                return hit
 
     if res_ocr is None:
         if (res := _rapidocr_tokens(raw, size)):
@@ -621,11 +648,12 @@ def _run_ocr(
 
     if res_ocr is not None:
         if res_ocr.engine in ("datalab", "rapidocr", "tesseract", "ollama_vision") and (res_ocr.tokens or res_ocr.text):
-            cache_key = sha256 or hashlib.sha256(raw).hexdigest()
+            base_key = sha256 or hashlib.sha256(raw).hexdigest()
+            store_key = base_key if res_ocr.engine == "datalab" else f"local:{base_key}"
             cache_set(
                 config,
                 "ocr",
-                cache_key,
+                store_key,
                 {
                     "engine": res_ocr.engine,
                     "text": res_ocr.text,
@@ -877,7 +905,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 else:
                     artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
             result = analyze_artifact(artifact, cfg)
-            remember(artifact, result)
+            remember(artifact, result, session_id)
             store.add_attachment(
                 session_id, artifact.artifact_id, ev_name, kind,
                 sha256=artifact.image_sha256 or (hashlib.sha256(raw).hexdigest() if (kind == "audio" and raw is not None) else None),

@@ -497,9 +497,9 @@ class WebLiveAnalyzer(BaseAnalyzer):
         recent = not_before is not None and (datetime.now(timezone.utc) - not_before).days <= _RECENT_CERT_DAYS
         sev = Severity.LOW if recent else Severity.INFO
         fid = "WEB_TLS_RECENT" if recent else "WEB_TLS_CERT"
-        desc = f"Issuer: {issuer or 'unknown'}."
+        desc = f"Đơn vị cấp: {issuer or 'không rõ'}."
         if recent:
-            desc += f" Certificate issued {not_before.date().isoformat()} — very recent."
+            desc += f" Chứng chỉ mới cấp ngày {not_before.date().isoformat()} — rất mới."
         return [self.finding(
             id=fid, severity=sev, title=f"Chứng chỉ bảo mật của {host}", description=desc,
             evidence={

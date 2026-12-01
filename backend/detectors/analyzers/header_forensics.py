@@ -319,7 +319,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                 __import__(mod)
             except ImportError:
                 missing.append(pkg)
-        reasons = (["missing deps: " + ", ".join(missing)] if missing else []) + ["no raw RFC822 bytes on artifact"]
+        reasons = (["thiếu thư viện: " + ", ".join(missing)] if missing else []) + ["không có dữ liệu thư gốc RFC822"]
         return [
             self.finding(
                 id="HEADER_AUTH_REVALIDATION_SKIPPED",
@@ -480,7 +480,7 @@ class HeaderForensicsAnalyzer(BaseAnalyzer):
                     best = (dist, tok, homoglyph)
             if best is not None:
                 dist, tok, homoglyph = best
-                kind = "homoglyph/leet substitution" if homoglyph else f"{dist} edit(s)"
+                kind = "thay ký tự giống mắt (homoglyph/leet)" if homoglyph else f"lệch {dist} ký tự"
                 out.append(
                     self.finding(
                         id="HEADER_LOOKALIKE_SENDER_DOMAIN",

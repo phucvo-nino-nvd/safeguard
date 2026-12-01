@@ -11,10 +11,10 @@ import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, deleteEvidence, extract, getCase, loadCase, peekCase, staticReportUrl, streamChat,
+	addEvidence, assess, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type CaseSummary, type ChatEvent,
 } from '@/shared/api/client';
-import { takeHandoff } from './handoff';
+import { clearHandoff, peekHandoff } from './handoff';
 import { Markdown } from './markdown';
 import s from './thread.module.css';
 
@@ -92,6 +92,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	const [items, setItems] = useState<Item[] | null>(null);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [failed, setFailed] = useState('');
+	const [assessErr, setAssessErr] = useState('');
 	const [loadKey, setLoadKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [speaking, setSpeaking] = useState<number | null>(null);
@@ -99,6 +100,8 @@ export function Thread({ caseId }: { caseId: string }) {
 	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
+	const busyRef = useRef(false);
+	const mutatedRef = useRef(false);
 	const sessionRef = useRef<CaseSummary | null>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
@@ -127,7 +130,9 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	useEffect(() => {
 		let live = true;
-		const handoff = takeHandoff(caseId);
+		const ctl = new AbortController();
+		mutatedRef.current = false;
+		const handoff = peekHandoff(caseId);
 		const hit = handoff ? undefined : peekCase(caseId);
 		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
 			sessionRef.current = detail.session;
@@ -138,7 +143,11 @@ export function Thread({ caseId }: { caseId: string }) {
 				turns.current = ask ? 1 : 0;
 				setAttachments(detail.attachments);
 				setItems(list);
-				void runSeeded(detail.attachments, ask || undefined);
+				setAssessErr('');
+				if (live) {
+					clearHandoff(caseId);
+					void runSeeded(detail.attachments, ask || undefined);
+				}
 				return;
 			}
 			const a = detail.attachments.length > 0 ? assessed : null;
@@ -161,14 +170,20 @@ export function Thread({ caseId }: { caseId: string }) {
 			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
-			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
+			setAssessErr(detail.attachments.length > 0 && !a ? (peekAssessError(caseId) ?? '') : '');
+			if (handoff && live) {
+				clearHandoff(caseId);
+				void send(handoff.text, handoff.evidence, handoff.files);
+			}
 		};
 		setFailed('');
+		setAssessErr('');
 		if (hit) show(hit);
 		else setItems(null);
-		loadCase(caseId, 5000).then(
+		loadCase(caseId, 5000, ctl.signal).then(
 			(fresh) => {
-				if (live && (!hit || (peekCase(caseId) === fresh && JSON.stringify(hit) !== JSON.stringify(fresh)))) show(fresh);
+				if (!live || mutatedRef.current || busyRef.current) return;
+				if (!hit || (peekCase(caseId) === fresh && JSON.stringify(hit) !== JSON.stringify(fresh))) show(fresh);
 			},
 			(e) => {
 				if (live && !hit && !isAbort(e)) setFailed(errorText(e));
@@ -176,6 +191,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		);
 		return () => {
 			live = false;
+			ctl.abort();
 		};
 	}, [caseId, loadKey]);
 
@@ -293,6 +309,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	async function runSeeded(atts: Attachment[], message?: string) {
 		const ctl = new AbortController();
 		abort.current = ctl;
+		busyRef.current = true;
 		setBusy(true);
 		try {
 			const t0 = performance.now();
@@ -318,6 +335,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			}
 		} finally {
 			if (abort.current === ctl) abort.current = null;
+			busyRef.current = false;
 			setBusy(false);
 			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
@@ -358,6 +376,8 @@ export function Thread({ caseId }: { caseId: string }) {
 	}
 
 	async function send(text: string, evidence: string, files: File[]) {
+		mutatedRef.current = true;
+		setAssessErr('');
 		const uploads = files.map((f) => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
 		let message = text;
 		if (text && URLISH.test(text)) {
@@ -374,6 +394,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
 		const ctl = new AbortController();
 		abort.current = ctl;
+		busyRef.current = true;
 		setBusy(true);
 		try {
 			let ok = true;
@@ -381,12 +402,14 @@ export function Thread({ caseId }: { caseId: string }) {
 			if (ok && !ctl.signal.aborted && message) await chat(message, undefined, ctl.signal);
 		} finally {
 			if (abort.current === ctl) abort.current = null;
+			busyRef.current = false;
 			setBusy(false);
 			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
 	}
 
 	async function resend(turn: number, text: string) {
+		mutatedRef.current = true;
 		if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
 		setSpeaking(null);
 		setEditing(null);
@@ -401,20 +424,25 @@ export function Thread({ caseId }: { caseId: string }) {
 		);
 		const ctl = new AbortController();
 		abort.current = ctl;
+		busyRef.current = true;
 		setBusy(true);
 		try {
 			await chat(text, turn, ctl.signal);
 		} finally {
 			if (abort.current === ctl) abort.current = null;
+			busyRef.current = false;
 			setBusy(false);
 			if (!ctl.signal.aborted) bumpCaseUpdated();
 		}
 	}
 
 	async function rescore(id: number, run: Run) {
-		if (busy) return;
+		if (busyRef.current) return;
+		mutatedRef.current = true;
+		setAssessErr('');
 		const ctl = new AbortController();
 		abort.current = ctl;
+		busyRef.current = true;
 		setBusy(true);
 		const nextRun = snapshotRun(run);
 		nextRun.failed = undefined;
@@ -452,12 +480,16 @@ export function Thread({ caseId }: { caseId: string }) {
 			}
 		} finally {
 			if (abort.current === ctl) abort.current = null;
+			busyRef.current = false;
 			setBusy(false);
 		}
 	}
 
 	async function removeEvidence(attId: string, name: string) {
-		if (busy) return;
+		if (busyRef.current) return;
+		mutatedRef.current = true;
+		setAssessErr('');
+		busyRef.current = true;
 		setBusy(true);
 		try {
 			await deleteEvidence(caseId, attId);
@@ -476,6 +508,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		} catch (e) {
 			toast(errorText(e));
 		} finally {
+			busyRef.current = false;
 			setBusy(false);
 		}
 	}
@@ -695,6 +728,15 @@ export function Thread({ caseId }: { caseId: string }) {
 							</div>
 						);
 					})}
+					{assessErr && (
+						<div className={s.errbox}>
+							<b>Chưa chấm được vụ này</b>
+							<span>{assessErr}</span>
+							<button className="btn" type="button" disabled={busy} onClick={() => setLoadKey((k) => k + 1)}>
+								Thử lại
+							</button>
+						</div>
+					)}
 					<div ref={end} />
 				</div>
 			</Stage>
@@ -702,6 +744,7 @@ export function Thread({ caseId }: { caseId: string }) {
 				<Composer
 					head={verdict && <Kpis a={verdict} />}
 					busy={busy}
+					disabled={items === null}
 					onStop={() => abort.current?.abort()}
 					onSend={(text, evidence, files) => void send(text, evidence, files)}
 					placeholder={status && !status.available ? 'Trợ lý đang tắt: chỉ thêm được bằng chứng ở hàng trên' : 'Hỏi về vụ này…'}

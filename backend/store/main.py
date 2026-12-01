@@ -360,20 +360,29 @@ class SessionStore:
 # Analysed-artifact cache (was api/app.py _cache). In-memory ring, NOT persisted:
 # ponytail: lost on restart; persist AnalysisResult to SQLite when cases need multi-turn memory.
 # --------------------------------------------------------------------------- #
-_cache: "OrderedDict[str, tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
+_cache: "OrderedDict[tuple[str, str], tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
 
 
-def remember(artifact: "EmailArtifact", result: "AnalysisResult") -> None:
+def remember(artifact: "EmailArtifact", result: "AnalysisResult", session_id: str = "") -> None:
+    key = (session_id, artifact.artifact_id)
     with _CACHE_LOCK:
-        _cache[artifact.artifact_id] = (artifact, result)
-        _cache.move_to_end(artifact.artifact_id)
+        _cache[key] = (artifact, result)
+        _cache.move_to_end(key)
         while len(_cache) > CACHE_CAP:
             _cache.popitem(last=False)
 
 
-def get_artifact(artifact_id: str) -> "Optional[tuple[EmailArtifact, AnalysisResult]]":
+def get_artifact(artifact_id: str, session_id: str = "") -> "Optional[tuple[EmailArtifact, AnalysisResult]]":
     with _CACHE_LOCK:
-        return _cache.get(artifact_id)
+        if session_id:
+            return _cache.get((session_id, artifact_id))
+        hit = _cache.get(("", artifact_id))
+        if hit is not None:
+            return hit
+        for k, v in reversed(_cache.items()):
+            if k[1] == artifact_id:
+                return v
+        return None
 
 
 def cleanup_orphan_media(min_age_seconds: float = 60.0) -> int:

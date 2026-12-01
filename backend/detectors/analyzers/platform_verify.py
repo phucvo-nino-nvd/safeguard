@@ -370,7 +370,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         for brand, domains in brand_domains.items():
             # (1) literal brand token in a label (only meaningful for names of real length).
             if len(brand) >= 4 and (brand in labels or brand in skel_labels):
-                return brand, f"brand token '{brand}' appears in the host labels"
+                return brand, f"tên thương hiệu '{brand}' xuất hiện trong phần tên miền"
             # official-domain name labels for this brand, e.g. vietcombank, viettelpost, paypal.
             targets = {brand} | {_split_domain(d)[0] for d in domains}
             for t in targets:
@@ -379,8 +379,8 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 dist = levenshtein(reg_skel, ascii_skeleton(t))
                 if 1 <= dist <= 2:
                     return brand, (
-                        f"registrable label '{reg_name}' is within edit distance {dist} of "
-                        f"'{t}' (skeleton match)"
+                        f"tên miền '{reg_name}' chỉ lệch {dist} ký tự so với '{t}' "
+                        f"(khớp khung ký tự)"
                     )
         return None
 

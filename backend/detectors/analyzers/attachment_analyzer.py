@@ -523,12 +523,12 @@ class AttachmentAnalyzer(BaseAnalyzer):
               "analysis": "static byte scan of OLE compound file"}
         if autoexec:
             sev, fid = Severity.HIGH, "ATTACH_MACRO_AUTOEXEC"
-            desc = (f"Legacy OLE document with autoexec trigger(s) {autoexec} in its byte stream — "
-                    "runs automatically on open. Detected statically.")
+            desc = (f"Tài liệu OLE đời cũ có lệnh tự chạy {autoexec} trong dữ liệu — "
+                    "tự động thực thi khi mở. Phát hiện bằng quét tĩnh.")
         elif has_vba:
             sev, fid = Severity.MEDIUM, "ATTACH_MACRO_PRESENT"
-            desc = ("Legacy OLE document appears to contain VBA macro storage (Office 97-2003 format), "
-                    "a classic macro-malware carrier.")
+            desc = ("Tài liệu OLE đời cũ có dấu hiệu chứa vùng lưu macro VBA (định dạng Office 97-2003), "
+                    "thường được dùng để phát tán mã độc.")
         else:
             return []
         return [

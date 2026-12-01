@@ -32,7 +32,7 @@ _REMOTE_URL = {
     "openai": "https://api.openai.com/v1/chat/completions",
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
-_REMOTE_BLOCKED = "remote model off: enable network access in Settings and set its API key"
+_REMOTE_BLOCKED = "Mô hình từ xa đang tắt: hãy bật kết nối mạng trong Cài đặt và thiết lập API key tương ứng."
 
 
 def make_client(config: Config):
@@ -247,7 +247,18 @@ class LlmClient:
                                                 model_override=model_override, max_tokens=max_tokens),
                       timeout=self.ac.timeout)
         r.raise_for_status()
-        msg = r.json()["choices"][0]["message"]
+        data = r.json()
+        choices = data.get("choices") if isinstance(data, dict) else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict) or not isinstance(choices[0].get("message"), dict):
+            err = data.get("error") if isinstance(data, dict) else None
+            if isinstance(err, dict):
+                detail = str(err.get("message") or err.get("code") or err).strip()
+            elif err is not None:
+                detail = str(err).strip()
+            else:
+                detail = "Phản hồi từ API LLM không có dữ liệu choices"
+            return ChatResult(error=detail or "Phản hồi từ API LLM không hợp lệ")
+        msg = choices[0]["message"]
         return ChatResult(content=msg.get("content") or "",
                           tool_calls=_norm_tool_calls(msg.get("tool_calls")))
 

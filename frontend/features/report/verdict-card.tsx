@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { GlassIcon, Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
+import { useShell } from '@/features/shell/shell';
 import { EMAIL_ONLY, FACTS, MISSING, NOT_CHECKED, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
 	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
@@ -227,18 +228,26 @@ const beam = (score: number) => {
 
 export function Kpis({ a }: { a: Assessment }) {
 	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
+	const items: readonly [string, 'gauge-fill' | 'warning-fill' | 'list-magnifying-glass-fill' | 'link-break-fill', number, string, string?][] = [
+		['Điểm rủi ro', 'gauge-fill', Math.round(a.score), '/100'],
+		['Dấu hiệu', 'warning-fill', a.reasons.length, ''],
+		['Đã tra cứu', 'list-magnifying-glass-fill', checks.length, 'mục'],
+		['Chưa tra cứu', 'link-break-fill', a.not_checked?.length ?? 0, 'mục', 'Chưa tra'],
+	];
 	return (
 		<dl className={s.kpis} style={{ '--beam': beam(a.score) } as CSSProperties}>
-			{(
-				[
-					['Điểm rủi ro', 'gauge-fill', Math.round(a.score), '/100'],
-					['Dấu hiệu', 'warning-fill', a.reasons.length, ''],
-					['Đã tra cứu', 'list-magnifying-glass-fill', checks.length, 'mục'],
-					['Chưa kiểm tra', 'link-break-fill', a.not_checked?.length ?? 0, 'mục'],
-				] as const
-			).map(([label, icon, n, unit], i) => (
+			{items.map(([label, icon, n, unit, shortLabel], i) => (
 				<div key={label} className={cx(s.kpi, i === 0 && s.lead)}>
-					<dt>{label}</dt>
+					<dt>
+						{shortLabel ? (
+							<>
+								<span className={s.kpiFull}>{label}</span>
+								<span className={s.kpiShort}>{shortLabel}</span>
+							</>
+						) : (
+							label
+						)}
+					</dt>
 					<dd>
 						<GlassIcon name={icon} />
 						<b>{n}</b>
@@ -254,6 +263,7 @@ const SHOWN = 2;
 const RANK = ['critical', 'high', 'medium', 'low', 'info'];
 
 export function VerdictCard({ caseId, a: initial, attachments, onChange }: { caseId: string; a: Assessment; attachments: Attachment[]; onChange?: (a: Assessment) => void }) {
+	const { status } = useShell();
 	const [a, setLocal] = useState(initial);
 	const setA = (next: Assessment) => {
 		setLocal(next);
@@ -263,6 +273,10 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 	const [checking, setChecking] = useState('');
 	const toast = useToast();
 	const checkProduct = async (artifactId: string) => {
+		if (!status?.permissions?.allow_network) {
+			toast('Cần bật kết nối mạng (nút Mạng bên dưới) để tìm ảnh trùng và soi tình trạng.');
+			return;
+		}
 		setChecking(artifactId);
 		try {
 			await confirmProduct(caseId, artifactId);
@@ -413,8 +427,15 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 						<span>+{listed.length - SHOWN}</span>
 					</button>
 				)}
-				<button type="button" className={s.fold} aria-expanded={!folded} aria-label={folded ? 'Mở kết luận' : 'Thu gọn kết luận'} onClick={() => setFolded(!folded)}>
-					<Icon name={folded ? 'plus' : 'x'} />
+				<button
+					type="button"
+					className={cx(s.fold, !folded && s.foldOpen)}
+					aria-expanded={!folded}
+					aria-label={folded ? 'Mở rộng kết luận' : 'Thu gọn kết luận'}
+					title={folded ? 'Mở rộng' : 'Thu gọn'}
+					onClick={() => setFolded(!folded)}
+				>
+					<Icon name="caret-down" />
 				</button>
 			</div>
 			<div className={s.body}>
