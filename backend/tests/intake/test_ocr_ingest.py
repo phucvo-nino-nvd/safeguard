@@ -256,6 +256,23 @@ def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
     assert W.page_text("https://x.vn/a", cfg) == "Bán iPhone 13 & phụ kiện\nGiá 9.900.000đ\nLiên hệ 0902673608\nHồ sơ xấu đưa trước 4tr3"
 
 
+def test_chotot_profile_is_read_rendered_and_never_trusts_placeholder_zero_counts(monkeypatch):
+    from core.config import Config
+    from detectors.analyzers import web_live as W
+    html = ("<title>Trang cá nhân của Shop Táo</title><div>Shop Táo</div><div>Người theo dõi: 0</div>"
+            "<div>Đã tham gia: 1 năm 8 tháng</div><div>Tất cả tin đăng ( 0 )</div>"
+            "<div>Tin đang hoạt động ( 0 ) Đã bán ( 0 )</div><div>Chưa có đánh giá</div>" + "<p>Cửa hàng 171 Đặng Văn Bi</p>" * 8)
+    monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
+    rendered = "Title: Shop Táo\n\nMarkdown Content:\nNgười theo dõi: 353\n\nTất cả tin đăng (54)\n"
+    monkeypatch.setattr(W, "_jina_raw", lambda h, c: rendered if "chotot" in h else None)
+    cfg = Config(); cfg.assistant.allow_network = True
+    assert W.page_text("https://www.chotot.com/user/ShopTao", cfg) == "Shop Táo\nNgười theo dõi: 353\nTất cả tin đăng (54)"
+    monkeypatch.setattr(W, "_jina_raw", lambda h, c: None)
+    text = W.page_text("https://www.chotot.com/user/ShopTao", cfg) or ""
+    assert "Đã tham gia: 1 năm 8 tháng" in text and "( 0 )" not in text and "Người theo dõi" not in text
+    assert "Người theo dõi: 0" in (W.page_text("https://x.vn/user/a", cfg) or "")
+
+
 def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
     from core.config import Config
     from detectors.analyzers import web_live as W

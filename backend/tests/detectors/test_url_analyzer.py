@@ -100,10 +100,12 @@ def test_benign_stays_quiet():
 
 
 # --------------------------------------------------------------------------- #
-# Redirect resolution stays OFF without explicit opt-in
+# Redirect resolution stays OFF when the network switch is off
 # --------------------------------------------------------------------------- #
-def test_no_network_findings_by_default():
-    findings = _analyze("spoofed_paypal.eml")
+def test_no_network_findings_when_network_is_off():
+    cfg = Config()
+    cfg.assistant.allow_network = False
+    findings = UrlAnalyzer().analyze(parse_file(FIXTURES / "spoofed_paypal.eml"), cfg)
     network_ids = {"URL_REDIRECT_LANDING", "URL_REDIRECT_ERROR",
                    "URL_REDIRECT_EXCESSIVE"}
     assert not (_ids(findings) & network_ids), "no network activity should occur by default"

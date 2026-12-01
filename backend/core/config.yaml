@@ -48,14 +48,14 @@ scoring:
   enable_ml: false          # report an ML score alongside the rules score
 
 url:
-  allow_network: false      # OFF by default — static analysis needs no egress
-  resolve_redirects: false  # when true: SAFE only (HEAD, no JS, no body download)
+  allow_network: true
+  resolve_redirects: true   # SAFE only (HEAD, no JS, no body download)
   request_timeout: 5.0
   max_redirects: 5
   host_allowlist: []        # if set, only these hosts may ever be contacted
 
 attachment:
-  enable_virustotal: false  # hash lookup only; never uploads or detonates
+  enable_virustotal: true   # hash lookup only; never uploads or detonates
   max_scan_bytes: 26214400  # 25 MiB
 
 ai_authorship:
@@ -71,8 +71,8 @@ ocr:                        # screenshot ingest (chat/social/web) — engines op
   low_ocr_threshold: 0.45   # below this mean confidence -> OCR_LOW_CONFIDENCE + damp findings
   confidence_floor: 0.6     # lowest finding-confidence multiplier on very poor OCR
 
-web_live:                   # live web analysis — ALL egress OFF by default
-  allow_network: false
+web_live:
+  allow_network: false      # web_live also runs whenever assistant.allow_network is on
   enable_dns: true
   enable_rdap: true         # domain age (free, no key)
   enable_crtsh: true        # Certificate Transparency (free JSON, no key)
@@ -84,7 +84,7 @@ web_live:                   # live web analysis — ALL egress OFF by default
 
 platform_verify:
   official_domains_path: data/official_domains.yaml
-  enable_live_check: false  # DNS/RDAP check of which typosquats are registered
+  enable_live_check: true   # DNS/RDAP check of which typosquats are registered
   max_permutations: 64
 
 threat_intel:               # offline-first: local SQLite always; keyed APIs opt-in
@@ -108,7 +108,6 @@ assistant:
   allow_network: true       # master egress gate for the assistant's tools
   allow_web_search: true
   allow_web_fetch: false
-  allow_vision: false
   allow_cloud_ocr: true     # upload screenshots to Datalab (also needs allow_network + DATALAB_API_KEY)
   allowed_tools: [analyze_content, web_search]
   searxng_url: ""           # '' -> DuckDuckGo HTML; else a SearXNG JSON endpoint

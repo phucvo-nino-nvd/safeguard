@@ -459,7 +459,7 @@ class UrlAnalyzer(BaseAnalyzer):
         and validate immediately before each request to keep that window minimal.)
         """
         ucfg = config.url
-        if not (ucfg.allow_network and ucfg.resolve_redirects):
+        if not (ucfg.allow_network and ucfg.resolve_redirects and config.assistant.allow_network):
             return []  # egress not authorised: emit nothing network-related
 
         allowlist = {h.lower() for h in ucfg.host_allowlist}
@@ -484,7 +484,18 @@ class UrlAnalyzer(BaseAnalyzer):
                     blocked = ("host", host)
                     break
                 if self._host_is_internal(host):
-                    blocked = ("internal", host)
+                    try:
+                        is_ip(host.strip("[]")) or socket.getaddrinfo(host, None)
+                        blocked = ("internal", host)
+                    except Exception:  # noqa: BLE001 — unresolvable is not internal: say so, don't dial
+                        out.append(self.finding(
+                            id="URL_REDIRECT_ERROR", severity=Severity.INFO,
+                            title="Không mở được chuỗi chuyển hướng",
+                            description=f"Không phân giải được tên miền '{host}'.",
+                            evidence={"href": fanged, "error": "unresolvable"},
+                            confidence=1.0, tags=["url", "redirect", "network-error"],
+                        ))
+                        blocked = ("error", host)
                     break
                 try:
                     resp = requests.head(current, allow_redirects=False, timeout=ucfg.request_timeout)

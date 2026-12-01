@@ -56,11 +56,14 @@ def test_host_is_internal_blocks_private_and_metadata():
     assert UrlAnalyzer._host_is_internal("8.8.8.8") is False          # public literal, no DNS
 
 
-def test_redirect_resolution_off_by_default():
+def test_redirect_resolution_follows_the_network_switch():
     art = EmailArtifact(artifact_id="t",
                         urls=[UrlItem(href="http://bit.ly/x", source="html", scheme="http", host="bit.ly")])
-    ids = {f.id for f in AZ.analyze(art, CFG)}
-    assert not any(i.startswith("URL_REDIRECT") for i in ids)  # no egress unless opted in
+    off = CFG.model_copy(deep=True)
+    off.assistant.allow_network = False
+    assert not any(f.id.startswith("URL_REDIRECT") for f in AZ.analyze(art, off))
+    on = {f.id: f.severity for f in AZ.analyze(art, CFG) if f.id.startswith("URL_REDIRECT")}
+    assert on == {"URL_REDIRECT_ERROR": "info"}  # tests have no DNS: unresolvable is reported, never "internal"
 
 
 # -- mixed timezone Received chain must not crash the parse (parser.py) ------

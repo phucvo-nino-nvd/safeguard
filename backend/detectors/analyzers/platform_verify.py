@@ -409,7 +409,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
 
     def _live_check(self, domain: str, config: Config) -> Optional[str]:
         """Optionally confirm a typosquat is actually registered (DNS/RDAP). Guarded + SSRF-safe."""
-        if not config.platform_verify.enable_live_check:
+        if not (config.platform_verify.enable_live_check and config.assistant.allow_network):
             return None
         try:  # DNS resolution is an optional dependency in this environment.
             import dns.resolver  # type: ignore

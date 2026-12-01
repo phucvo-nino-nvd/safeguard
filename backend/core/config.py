@@ -72,10 +72,8 @@ class ScoringConfig(BaseModel):
 
 
 class UrlAnalyzerConfig(BaseModel):
-    # Network is OFF by default: static analysis needs no egress. Turning it on enables
-    # SAFE redirect resolution only (HEAD, no JS, no body download).
-    allow_network: bool = False
-    resolve_redirects: bool = False
+    allow_network: bool = True
+    resolve_redirects: bool = True
     request_timeout: float = 5.0
     max_redirects: int = 5
     host_allowlist: list[str] = Field(default_factory=list)
@@ -88,7 +86,7 @@ class UrlAnalyzerConfig(BaseModel):
 
 
 class AttachmentConfig(BaseModel):
-    enable_virustotal: bool = False
+    enable_virustotal: bool = True
     max_scan_bytes: int = 25 * 1024 * 1024
 
 
@@ -110,7 +108,7 @@ class OcrConfig(BaseModel):
 
 
 class WebLiveConfig(BaseModel):
-    """Live web analysis. All egress OFF by default; each check individually gated."""
+    """Live web analysis; each check individually gated."""
 
     allow_network: bool = False
     enable_dns: bool = True          # only fires when allow_network is also true
@@ -129,7 +127,7 @@ class PlatformVerifyConfig(BaseModel):
     """Official-domain verification + typosquat generation."""
 
     official_domains_path: str = "data/official_domains.yaml"
-    enable_live_check: bool = False  # DNS/RDAP check of which typosquats are registered
+    enable_live_check: bool = True  # DNS/RDAP check of which typosquats are registered
     max_permutations: int = 64
 
 

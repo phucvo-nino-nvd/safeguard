@@ -850,12 +850,17 @@ def read_page(href: str, config: Config) -> Optional[dict]:
         return None
     final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
     text, links, images = _html_parts(html) if html and not err else ("", [], [])
-    if len(text) < 200 and (raw := _jina_raw(href, config)):
-        md_text, md_links, md_images = _md_parts(raw)
-        text, links, images = max(text, md_text, key=len), links + md_links, images + md_images
+    md_text, md_links, md_images = _md_parts(raw) if (raw := _jina_raw(href, config)) else ("", [], [])
+    if md_text:
+        text, links, images = md_text, links + md_links, images + md_images
+    elif urlparse(final or href).hostname in ("chotot.com", "www.chotot.com"):
+        text = "\n".join(x for x in text.splitlines() if not _CHOTOT_ZERO.match(x))
     if not text:
         return None
     return {"url": final, "text": text, "links": page_links(final, links), "images": page_images(final, images)}
+
+
+_CHOTOT_ZERO = re.compile(r"^(?:Người theo dõi: 0|Tất cả tin đăng \( 0 \)|Tin đang hoạt động \( 0 \) Đã bán \( 0 \)|Chưa có đánh giá)$")
 
 
 def page_text(href: str, config: Config, limit: int = 8000) -> Optional[str]:

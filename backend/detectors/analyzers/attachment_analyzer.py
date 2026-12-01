@@ -574,7 +574,7 @@ class AttachmentAnalyzer(BaseAnalyzer):
     # VirusTotal (opt-in, hash-only, guarded network)
     # ------------------------------------------------------------------ #
     def _virustotal(self, att: Attachment, config: Config, base: dict) -> list[Finding]:
-        if not config.attachment.enable_virustotal:
+        if not (config.attachment.enable_virustotal and config.assistant.allow_network):
             return []
         key = os.environ.get("VIRUSTOTAL_API_KEY")
         if not key:
