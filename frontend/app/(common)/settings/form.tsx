@@ -9,7 +9,7 @@ import s from './settings.module.css';
 
 const KEYS = {
 	model: ['enable_assistant', 'backend', 'model', 'vision_model', 'base_url'],
-	privacy: ['allow_network', 'allow_web_search', 'allow_web_fetch', 'allow_vision', 'allow_cloud_ocr', 'memory_enabled'],
+	privacy: ['allow_network', 'allow_web_search', 'allow_web_fetch', 'allow_cloud_ocr', 'memory_enabled'],
 };
 
 const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: AssistantSettings }[] = [
@@ -17,13 +17,13 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 		id: 'cloud',
 		title: 'Chế độ Cloud Online (Khuyên dùng)',
 		desc: 'Dùng OpenRouter + Datalab Cloud OCR + AI Vision & tra cứu giá trực tuyến.',
-		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_cloud_ocr: true, allow_vision: false },
+		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_cloud_ocr: true },
 	},
 	{
 		id: 'local',
 		title: 'Chế độ Local 100% (Riêng tư tuyệt đối)',
 		desc: 'Không gửi dữ liệu ra ngoài: dùng Ollama local + RapidOCR/Tesseract (cài qua backend/requirements-local.txt).',
-		patch: { enable_assistant: true, backend: 'ollama', model: 'qwen3.5:4b', vision_model: 'qwen3.5:4b', base_url: 'http://localhost:11434', allow_network: false, allow_web_search: false, allow_web_fetch: false, allow_cloud_ocr: false, allow_vision: true },
+		patch: { enable_assistant: true, backend: 'ollama', model: 'qwen3.5:4b', vision_model: 'qwen3.5:4b', base_url: 'http://localhost:11434', allow_network: false, allow_web_search: false, allow_web_fetch: false, allow_cloud_ocr: false },
 	},
 ];
 
@@ -251,7 +251,6 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 							{toggle('allow_web_search', 'Tìm kiếm web', 'DuckDuckGo hoặc SearXNG. Cần bật truy cập mạng.', true)}
 							{toggle('allow_web_fetch', 'Đọc trang web', 'Trợ lý được tải nội dung trang, kể cả link khả nghi — chỉ bật trong môi trường cô lập.', true)}
 							{toggle('allow_cloud_ocr', 'Đọc ảnh bằng Datalab', `Ảnh chụp được tải lên máy chủ Datalab để đọc chữ — chỉ bật nếu bạn chấp nhận gửi đoạn chat ra ngoài. Cần bật truy cập mạng.${hasKey ? '' : ' Backend chưa có DATALAB_API_KEY.'}`, true)}
-							{toggle('allow_vision', 'Vision', 'Lưu ảnh chụp và gửi cho mô hình vision cục bộ. Khi tắt, ảnh chỉ được OCR rồi bỏ.')}
 							{toggle('memory_enabled', 'Ghi nhớ hội thoại', 'Lưu tin nhắn của vụ trong SQLite trên máy.')}
 						</section>
 					)}

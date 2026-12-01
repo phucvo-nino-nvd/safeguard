@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,12 +19,10 @@ from investigator import main as investigator_main
 from investigator.client import (
     LlmClient,
     MockLlmClient,
-    _openai_attach_images,
     _openai_tool_messages,
 )
-from investigator.main import Assistant, _vision_attachments
+from investigator.main import Assistant
 from investigator.schema import ChatResult
-from store import main as store_main
 from store.main import SessionStore
 
 
@@ -101,63 +98,6 @@ def test_demo_titled_session_skips_llm_title_and_openrouter_title_uses_tier(tmp_
         assert or_mock.last_model == "google/gemini-2.5-flash"
         assert or_mock.last_max_tokens == 40
     finally:
-        store.close()
-
-
-def test_vision_attachments_compress_detect_mime_and_skip_text_followups(tmp_path, monkeypatch):
-    media_dir = tmp_path / "media"
-    media_dir.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(store_main, "MEDIA_DIR", media_dir)
-
-    cfg = _base_cfg(tmp_path, backend="openrouter")
-    monkeypatch.setattr(S, "CONFIG", cfg)
-    monkeypatch.setattr(S, "effective", lambda: S.CONFIG)
-
-    rng = np.random.default_rng(42)
-    img_arr = rng.integers(0, 256, (1400, 1800, 3), dtype=np.uint8)
-    ok, enc = cv2.imencode(".jpg", img_arr, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-    assert ok
-    jpg_bytes = enc.tobytes()
-
-    img_path = media_dir / "laptop.jpg"
-    img_path.write_bytes(jpg_bytes)
-
-    attached = _openai_attach_images(
-        [{"role": "user", "content": "hi"}],
-        [base64.b64encode(jpg_bytes).decode("ascii")],
-    )
-    assert attached[0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
-
-    store = SessionStore(cfg)
-    store.connect()
-    prev_allow_vision = S.CONFIG.assistant.allow_vision
-    S.CONFIG.assistant.allow_vision = True
-    try:
-        sid = store.create_session()["id"]
-        store.add_attachment(
-            sid,
-            "img1",
-            "laptop.jpg",
-            "image",
-            bytes_ref=str(img_path),
-            text="[left] bán laptop",
-        )
-
-        first = _vision_attachments(store, sid, user_msg="kiểm tra")
-        assert len(first) == 1
-        comp_bytes = base64.b64decode(first[0]["image_b64"])
-        assert len(comp_bytes) < len(jpg_bytes)
-        decoded = cv2.imdecode(np.frombuffer(comp_bytes, np.uint8), cv2.IMREAD_COLOR)
-        assert decoded is not None
-        assert max(decoded.shape[:2]) <= 1280
-
-        store.add_message(sid, "assistant", "đã xem")
-        assert _vision_attachments(store, sid, user_msg="cọc 1tr có sao không?") == []
-
-        visual_followup = _vision_attachments(store, sid, user_msg="nhìn ảnh có vết trầy xước không?")
-        assert len(visual_followup) == 1
-    finally:
-        S.CONFIG.assistant.allow_vision = prev_allow_vision
         store.close()
 
 

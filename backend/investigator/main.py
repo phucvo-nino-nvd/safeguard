@@ -9,12 +9,9 @@ cannot soften it, and no verdict means "safe". Streams UI events (``status`` / `
 
 from __future__ import annotations
 
-import base64
 import inspect
 import json
 import os
-import re
-from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 import requests
@@ -26,11 +23,6 @@ from assessor.main import case_steps, hydrate_unread_urls
 from assessor.schema import CaseAssessment
 from common.runtime import http_get, is_demo_settings_locked
 
-try:
-    from common.runtime import prepare_vision_image
-except ImportError:  # parallel-safe fallback until common.runtime exposes prepare_vision_image
-    def prepare_vision_image(raw: bytes, max_dim: int = 1280, quality: int = 85) -> tuple[bytes, str]:
-        return raw, "image/png"
 from core import settings_store
 from core.config import Config
 from core.logging import get_logger
@@ -147,13 +139,13 @@ class Assistant:
     def available(self) -> bool:
         return bool(self.config.assistant.enable_assistant and self.client.available())
 
-    def run(self, session_id: str, user_msg: str, attachments: Optional[list[dict]] = None) -> Iterator[dict]:
+    def run(self, session_id: str, user_msg: str) -> Iterator[dict]:
         first = not any(m["role"] == "user" for m in self.store.get_messages(session_id))
         sess_row = self.store.connect().execute("SELECT titled FROM sessions WHERE id=?", (session_id,)).fetchone()
         already_titled = bool(sess_row and sess_row[0])
         answer = ""
         try:
-            for ev in self._run(session_id, user_msg, attachments or [], self.config):
+            for ev in self._run(session_id, user_msg, self.config):
                 if ev["type"] == "done":
                     answer = ev["content"]
                 yield ev
@@ -181,7 +173,7 @@ class Assistant:
         if not res.error and res.content:
             self.store.auto_title(session_id, res.content.strip().strip('"*#').splitlines()[0])
 
-    def _run(self, session_id: str, user_msg: str, attachments: list[dict], config: Config) -> Iterator[dict]:
+    def _run(self, session_id: str, user_msg: str, config: Config) -> Iterator[dict]:
         ac = config.assistant
         store = self.store
         store.add_message(session_id, "user", user_msg)
@@ -197,21 +189,19 @@ class Assistant:
             messages.insert(len(messages) - 1, self._case_context(assessment, store.get_attachments(session_id)))
 
         tools = enabled_tools(config)
-        round_images = self._vision_images(attachments, config)  # first round only
 
         # No tools available -> stream directly for a live token-by-token feel (plain chat).
         if not tools:
-            yield from self._stream_answer(session_id, messages, round_images)
+            yield from self._stream_answer(session_id, messages)
             return
 
         streamed = getattr(self.client, "streams_tools", False)
         for _ in range(max(1, ac.max_iterations)):
             yield {"type": "status", "stage": "thinking"}
             if streamed:
-                result = yield from self._stream_round(messages, round_images, tools)
+                result = yield from self._stream_round(messages, tools)
             else:
-                result = self.client.chat(messages, images=round_images, tools=tools)
-            round_images = None  # vision attaches only on the first round
+                result = self.client.chat(messages, tools=tools)
             if result.error:
                 yield {"type": "error", "error": result.error}
                 return
@@ -237,11 +227,11 @@ class Assistant:
                 messages.append({"role": "tool", "content": content_str, "tool_call_id": call.get("id")})
 
         yield {"type": "status", "stage": "answering"}
-        yield from self._stream_answer(session_id, messages, None)
+        yield from self._stream_answer(session_id, messages)
 
-    def _stream_round(self, messages: list[dict], images: Optional[list[str]], tools: list[dict]):
+    def _stream_round(self, messages: list[dict], tools: list[dict]):
         result = ChatResult()
-        for kind, payload in self.client.stream(messages, images=images, tools=tools):
+        for kind, payload in self.client.stream(messages, tools=tools):
             if kind == "token":
                 yield {"type": "token", "text": payload}
             elif kind == "done":
@@ -250,12 +240,11 @@ class Assistant:
                 return ChatResult(error=payload)
         return result
 
-    def _stream_answer(self, session_id: str, messages: list[dict],
-                       images: Optional[list[str]]) -> Iterator[dict]:
+    def _stream_answer(self, session_id: str, messages: list[dict]) -> Iterator[dict]:
         """Pure streaming turn (no tools): real token-by-token output."""
         parts: list[str] = []
         result: Optional[ChatResult] = None
-        for kind, payload in self.client.stream(messages, images=images):
+        for kind, payload in self.client.stream(messages):
             if kind == "token":
                 parts.append(payload)
                 yield {"type": "token", "text": payload}
@@ -325,69 +314,10 @@ class Assistant:
         body = json.dumps(case, ensure_ascii=False).replace("</case", "<\\/case")
         return {"role": "system", "content": f"<case>\n{body}\n</case>\n{_LAYOUT_REMINDER}"}
 
-    def _vision_images(self, attachments: list[dict], config: Config) -> Optional[list[str]]:
-        ac = config.assistant
-        vmodel = ac.cloud_vision_model if ac.backend in ("openrouter", "openai") else ac.vision_model
-        if not (ac.allow_vision and vmodel and attachments):
-            return None
-        imgs = [a.get("image_b64") for a in attachments
-                if a.get("kind") == "image" and a.get("image_b64")]
-        return imgs or None
-
-
 # --------------------------------------------------------------------------- #
 # Endpoints: assistant chat/upload + runtime settings (ported from scop3/api/app.py)
 # --------------------------------------------------------------------------- #
 router = APIRouter(tags=["investigator"])
-
-_VISUAL_ASK_RE = re.compile(
-    r"ảnh|hình|chụp|trầy|xước|nứt|nhìn|soi|màn hình|góc|photo|image|screenshot",
-    re.IGNORECASE,
-)
-
-
-def _image_already_extracted(store: SessionStore, session_id: str, a: dict) -> bool:
-    if (a.get("text") or "").strip():
-        return True
-    art_raw = store.get_artifact_json(session_id, a["artifact_id"])
-    if not art_raw:
-        return False
-    try:
-        art = json.loads(art_raw)
-    except ValueError:
-        return False
-    pv = art.get("product_vision") if isinstance(art, dict) else None
-    return isinstance(pv, dict) and pv.get("status") == "ok"
-
-
-def _vision_attachments(store: SessionStore, session_id: str, user_msg: str = "") -> list:
-    """Base64 images for this turn — only when vision is permitted and bytes were kept."""
-    if not settings_store.effective().assistant.allow_vision:
-        return []
-    img_atts = [a for a in store.get_attachments(session_id) if a["kind"] == "image" and a.get("bytes_ref")]
-    if not img_atts:
-        return []
-    has_prior_reply = any(m["role"] == "assistant" for m in store.get_messages(session_id))
-    if (
-        has_prior_reply
-        and all(_image_already_extracted(store, session_id, a) for a in img_atts)
-        and not _VISUAL_ASK_RE.search(user_msg or "")
-    ):
-        return []
-    out = []
-    for a in reversed(img_atts):
-        try:
-            data = Path(a["bytes_ref"]).read_bytes()
-            comp_bytes, _ = prepare_vision_image(data, max_dim=1280, quality=85)
-            out.append({"kind": "image", "artifact_id": a["artifact_id"],
-                        "image_b64": base64.b64encode(comp_bytes).decode("ascii")})
-            if len(out) >= 2:
-                break
-        except Exception:  # noqa: BLE001
-            continue
-    out.reverse()
-    return out
-
 
 @router.get("/assistant/status")
 def assistant_status() -> JSONResponse:
@@ -401,7 +331,7 @@ def assistant_status() -> JSONResponse:
         "enabled": ac.enable_assistant, "available": available,
         "backend": ac.backend, "model": ac.model, "vision_model": ac.vision_model,
         "permissions": {"allow_network": ac.allow_network, "allow_web_search": ac.allow_web_search,
-                        "allow_web_fetch": ac.allow_web_fetch, "allow_vision": ac.allow_vision,
+                        "allow_web_fetch": ac.allow_web_fetch,
                         "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},
         "datalab_key": bool(os.environ.get("DATALAB_API_KEY")),
         "settings_locked": is_demo_settings_locked(),
@@ -430,11 +360,10 @@ async def assistant_chat(request: Request):
     edit_turn = body.get("edit_turn")
     if type(edit_turn) is int and edit_turn >= 0:
         store.truncate_turn(session_id, edit_turn)
-    attachments = _vision_attachments(store, session_id, user_msg=message)
 
     def gen():
         try:
-            for event in assistant.run(session_id, message, attachments):
+            for event in assistant.run(session_id, message):
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
             yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"

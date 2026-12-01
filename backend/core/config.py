@@ -157,7 +157,7 @@ class AssistantConfig(BaseModel):
     backend: str = "openrouter"             # 'openrouter' | 'ollama' | 'openai' | 'mock'
     model: str = "openai/gpt-oss-120b"
     vision_model: str = "qwen3.5:4b"
-    cloud_vision_model: str = "google/gemini-2.5-flash"
+    cloud_vision_model: str = "google/gemini-3.5-flash-lite"
     extract_model: str = ""
     local_model: str = "qwen3.5:4b"
     base_url: str = "http://localhost:11434"
@@ -170,7 +170,6 @@ class AssistantConfig(BaseModel):
     allow_network: bool = True              # master egress gate for the assistant's tools
     allow_web_search: bool = True
     allow_web_fetch: bool = False
-    allow_vision: bool = False
     allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "analyze_content", "web_search",

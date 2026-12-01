@@ -34,12 +34,12 @@ def _cfg(tmp, **over):
     return cfg
 
 
-def _run(cfg, client, msg="hi", attachments=None):
+def _run(cfg, client, msg="hi"):
     store = SessionStore(cfg)
     store.connect()
     try:
         sid = store.create_session()["id"]
-        events = list(Assistant(cfg, store, client=client).run(sid, msg, attachments or []))
+        events = list(Assistant(cfg, store, client=client).run(sid, msg))
         return sid, events, store
     finally:
         store.close()
@@ -329,20 +329,6 @@ def test_settings_rejects_bad_type(tmp):
     cfg = _cfg(tmp)
     with pytest.raises(Exception):
         save_overrides(cfg, {"max_iterations": "not-an-int"})
-
-
-# -- vision gating -----------------------------------------------------------
-def test_vision_only_when_permitted(tmp):
-    cfg = _cfg(tmp)
-    atts = [{"kind": "image", "image_b64": "B64DATA", "artifact_id": "a1"}]
-    client = MockLlmClient(cfg, [ChatResult(content="ok")])
-    _run(cfg, client, "look", atts)
-    assert all(imgs is None for imgs, _ in client.history)  # vision off -> no images sent
-
-    cfg.assistant.allow_vision = True
-    client2 = MockLlmClient(cfg, [ChatResult(content="ok")])
-    _run(cfg, client2, "look", atts)
-    assert client2.history[0][0] == ["B64DATA"]  # vision on + vision_model set -> images sent
 
 
 # -- API (SSE) ---------------------------------------------------------------
