@@ -204,6 +204,42 @@ def _lift_authorship(findings) -> Optional[AuthorshipResult]:
 # --------------------------------------------------------------------------- #
 # Case-level transaction rules over TransactionFacts (unaccented lexicons, see fold_vi)
 # --------------------------------------------------------------------------- #
+_NEG_WINDOW = re.compile(
+    r"(?:^|[\s,;:.!?/\-(])(?:khong|ko|k|chua|khoi|khong\s+can|khong\s+nhan|khong\s+co|"
+    r"khong\s+ho\s+tro|khong\s+cho|mien|dung|not|no|never|without)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _has_unnegated_match(text: str, patterns) -> bool:
+    folded = fold_vi(text or "")[0]
+    for rx in patterns:
+        for m in rx.finditer(folded):
+            prefix = folded[max(0, m.start() - 30):m.start()]
+            if not _NEG_WINDOW.search(prefix):
+                return True
+    return False
+
+
+def has_unnegated_safe_payment(text: str) -> bool:
+    """Return True if ``text`` contains a safe-payment cue not preceded by a negation."""
+    return _has_unnegated_match(text, _SAFE_PAYMENT)
+
+
+def _unnegated_hits(facts: list[Optional[Fact]], patterns: list[re.Pattern[str]]) -> list[Fact]:
+    out: list[Fact] = []
+    for f in facts:
+        if f is None:
+            continue
+        q_folded = fold_vi(f.quote or "")[0]
+        if any(rx.search(q_folded) for rx in patterns):
+            if _has_unnegated_match(f.quote, patterns):
+                out.append(f)
+        elif _has_unnegated_match(f.value, patterns):
+            out.append(f)
+    return out
+
+
 def _hits(facts: list[Optional[Fact]], patterns) -> list[Fact]:
     return [f for f in facts if f is not None and match_phrases(f"{f.value} {f.quote}", patterns)]
 
@@ -671,8 +707,8 @@ def detect_transaction(
                         "Mua hàng không bao giờ cần mã OTP hay mật khẩu của người mua; đưa ra là mất tài khoản.", otp, confidence=0.9,
                         recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
 
-    prepay = ([facts.deposit] if facts.deposit else []) + _hits(facts.seller_requests + [facts.payment_method], _PREPAY)
-    safe = _hits([facts.payment_method, facts.deposit_reason] + facts.seller_requests, _SAFE_PAYMENT)
+    prepay = ([facts.deposit] if facts.deposit else []) + _unnegated_hits(facts.seller_requests + [facts.payment_method], _PREPAY)
+    safe = _unnegated_hits([facts.payment_method, facts.deposit_reason] + facts.seller_requests, _SAFE_PAYMENT)
     avoid = _hits(seller_said + [facts.payment_method, facts.deposit_reason], _AVOID_MEETING)
     if prepay and facts.deal_type != "lodging":
         in_person = safe or _hits(
@@ -772,7 +808,8 @@ def detect_transaction(
             qr_src = qr.get("_source") or "vietqr"
             qr_quote = qr.get("_quote") or format_vietqr_line(qr)
             qr_amt = qr.get("amount_vnd")
-            if qr_amt and expected_vnd and qr_amt > expected_vnd:
+            tol = max(50_000, int(expected_vnd * 0.02)) if expected_vnd else 0
+            if qr_amt and expected_vnd and qr_amt > expected_vnd + tol:
                 cite = ([expected_fact] if expected_fact is not None else []) + [
                     Fact(value=format_vnd(qr_amt), source=qr_src, quote=qr_quote)
                 ]

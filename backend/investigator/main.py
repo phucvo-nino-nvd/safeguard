@@ -264,6 +264,9 @@ class Assistant:
             elif kind == "error":
                 yield {"type": "error", "error": payload}
                 return
+        if result and result.error:
+            yield {"type": "error", "error": result.error}
+            return
         content = (result.content if result else "") or "".join(parts)
         self.store.add_message(session_id, "assistant", content)
         yield {"type": "done", "content": content}
@@ -418,23 +421,27 @@ async def assistant_chat(request: Request):
     if not session_id or not message:
         raise HTTPException(status_code=400, detail="session_id and message required")
     store = open_session_store()
-    assistant = Assistant(settings_store.effective(), store, resolver=get_artifact)
-    if not assistant.available():
+    try:
+        assistant = Assistant(settings_store.effective(), store, resolver=get_artifact)
+        if not assistant.available():
+            raise HTTPException(status_code=501, detail="assistant disabled or unavailable")
+        edit_turn = body.get("edit_turn")
+        if type(edit_turn) is int and edit_turn >= 0:
+            store.truncate_turn(session_id, edit_turn)
+        attachments = _vision_attachments(store, session_id, user_msg=message)
+    except Exception:
         store.close()
-        raise HTTPException(status_code=501, detail="assistant disabled or unavailable")
-    edit_turn = body.get("edit_turn")
-    if type(edit_turn) is int and edit_turn >= 0:
-        store.truncate_turn(session_id, edit_turn)
-    attachments = _vision_attachments(store, session_id, user_msg=message)
+        raise
 
     def gen():
         try:
-            for event in assistant.run(session_id, message, attachments):
-                yield f"data: {json.dumps(event)}\n\n"
-        except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
-            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
-        finally:
+            try:
+                for event in assistant.run(session_id, message, attachments):
+                    yield f"data: {json.dumps(event)}\n\n"
+            except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
+                yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
             yield "data: [DONE]\n\n"  # always terminate the SSE stream
+        finally:
             store.close()
 
     return StreamingResponse(gen(), media_type="text/event-stream")

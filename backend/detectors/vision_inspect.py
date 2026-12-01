@@ -59,6 +59,9 @@ def _parse_json_reply(content: str) -> ProductVisionReport:
 
 def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
     """Inspect a product photo via OpenRouter multimodal VLM with sha256 TTL caching."""
+    if not (config.assistant.allow_network and config.assistant.allow_vision):
+        return {"status": "not_checked", "detail": "AI Vision đang tắt trong Cài đặt"}
+
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return {"status": "not_checked", "detail": "thiếu OPENROUTER_API_KEY"}

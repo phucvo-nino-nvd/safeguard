@@ -46,8 +46,12 @@ from typing import Any, Optional
 from urllib.parse import parse_qsl, unquote, urlparse
 
 import requests
+from urllib3.util import parse_url
 
+from common import runtime as _runtime
 from common.runtime import cache_get, cache_set, http_get
+
+_ORIG_HTTP_GET = http_get
 from detectors.analyzers.base import BaseAnalyzer
 from core.config import Config
 from core.domains import email_domains, is_ip, is_private_ip, registered_domain
@@ -96,15 +100,41 @@ def detect_credential_form(html: str) -> bool:
     return bool(_FORM_RE.search(html) and _LOGIN_HINT_RE.search(html))
 
 
+def _authority_has_backslash(v: str) -> bool:
+    if "://" in v:
+        scheme, rest = v.split("://", 1)
+        if "\\" in scheme:
+            return True
+    elif v.startswith("//"):
+        rest = v[2:]
+    else:
+        rest = v
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    return "\\" in authority
+
+
 def _host_of(value: Optional[str]) -> Optional[str]:
     """Best-effort host for a URL or bare host string, lowercased, no port."""
     if not value:
         return None
     v = value.strip()
-    if "//" not in v and not v.startswith("/"):
+    if not v or _authority_has_backslash(v):
+        return None
+    if "://" not in v and not v.startswith("//"):
+        if v.startswith("/"):
+            return None
         v = "//" + v
-    host = urlparse(v).hostname
-    return host.lower() if host else None
+    try:
+        u = parse_url(v)
+    except Exception:  # noqa: BLE001
+        return None
+    if u.auth is not None or not u.host:
+        return None
+    rest = v.split("://", 1)[-1] if "://" in v else v.lstrip("/")
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if "@" in authority:
+        return None
+    return u.host.lower().strip("[]") or None
 
 
 def _peer_ip(resp) -> Optional[str]:
@@ -584,17 +614,40 @@ class WebLiveAnalyzer(BaseAnalyzer):
         """
         current = href
         for _hop in range(cfg.max_redirects + 1):
+            if not current or "\\" in current:
+                return current, b"", "invalid URL"
+            try:
+                u = parse_url(current)
+            except Exception:  # noqa: BLE001
+                return current, b"", "unparseable URL"
+            scheme = (u.scheme or "").lower()
+            if scheme not in ("http", "https"):
+                return current, b"", f"unsupported scheme: {scheme or 'none'}"
+            if u.auth is not None:
+                return current, b"", "embedded credentials not allowed"
+            if u.port not in (None, 80, 443):
+                return current, b"", f"disallowed port: {u.port}"
             host = _host_of(current)
             if not host:
                 return current, b"", "unparseable URL"
             if self._safe_resolve(host) is None:
                 return current, b"", f"host {host} did not resolve to a public address"
+            ephemeral_sess: Optional[requests.Session] = None
             try:
-                resp = http_get(
-                    current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
-                    headers={"User-Agent": cfg.user_agent},
-                )
+                if http_get is not _ORIG_HTTP_GET or requests.get is not _runtime._ORIG_GET:
+                    resp = http_get(
+                        current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
+                        headers={"User-Agent": cfg.user_agent},
+                    )
+                else:
+                    ephemeral_sess = requests.Session()
+                    resp = ephemeral_sess.get(
+                        current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
+                        headers={"User-Agent": cfg.user_agent},
+                    )
             except Exception as exc:  # noqa: BLE001
+                if ephemeral_sess is not None:
+                    ephemeral_sess.close()
                 return current, b"", f"{type(exc).__name__}"
             # Re-validate the ACTUAL peer IP we connected to (stream=True hasn't read the body
             # yet). requests re-resolves the hostname itself, so the pre-fetch _safe_resolve check
@@ -602,10 +655,14 @@ class WebLiveAnalyzer(BaseAnalyzer):
             peer = _peer_ip(resp)
             if peer and is_private_ip(peer):
                 resp.close()
+                if ephemeral_sess is not None:
+                    ephemeral_sess.close()
                 return current, b"", f"connection resolved to a private address ({peer})"
             if resp.is_redirect or resp.status_code in (301, 302, 303, 307, 308):
                 location = resp.headers.get("Location")
                 resp.close()
+                if ephemeral_sess is not None:
+                    ephemeral_sess.close()
                 if not location:
                     return current, b"", "redirect without Location"
                 current = requests.compat.urljoin(current, location)
@@ -625,6 +682,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 return current, b"", f"read error: {type(exc).__name__}"
             finally:
                 resp.close()
+                if ephemeral_sess is not None:
+                    ephemeral_sess.close()
             return current, b"".join(chunks)[: cfg.max_fetch_bytes], None
         return current, b"", "too many redirects"
 
@@ -794,7 +853,13 @@ def _keep(line: str) -> bool:
     return len(line) >= 12 or len(line.split()) >= 2
 
 
+def _web_fetch_allowed(config: Config) -> bool:
+    return bool(config.web_live.allow_network or (config.assistant.allow_network and config.assistant.allow_web_fetch))
+
+
 def _jina_raw(href: str, config: Config) -> Optional[str]:
+    if not _web_fetch_allowed(config):
+        return None
     host = _host_of(href)
     if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
         return None
@@ -846,7 +911,7 @@ def _html_parts(html: str) -> tuple[str, list[str], list[str]]:
 
 
 def read_page(href: str, config: Config) -> Optional[dict]:
-    if not (config.web_live.allow_network or config.assistant.allow_network):
+    if not _web_fetch_allowed(config):
         return None
     final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
     text, links, images = _html_parts(html) if html and not err else ("", [], [])

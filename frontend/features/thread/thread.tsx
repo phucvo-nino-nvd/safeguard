@@ -140,7 +140,7 @@ export function Thread({ caseId }: { caseId: string }) {
 				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
 				const ask = handoff.text && statusRef.current?.available ? handoff.text : '';
 				const list: Item[] = [{ kind: 'me', id: newId(), text: ask || undefined, evidence, turn: ask ? 0 : undefined }];
-				turns.current = ask ? 1 : 0;
+				turns.current = 0;
 				setAttachments(detail.attachments);
 				setItems(list);
 				setAssessErr('');
@@ -651,7 +651,8 @@ export function Thread({ caseId }: { caseId: string }) {
 									)}
 								</div>
 							);
-						if (it.kind === 'check')
+						if (it.kind === 'check') {
+							const checkId = it.id;
 							return (
 								<div key={it.id} className={s.check}>
 									<Pipeline nodes={buildGraph(it.run)} tree={buildTree(it.run)} a={it.run.a} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.restored} onSettled={() => reveal(it.id)} />
@@ -664,7 +665,14 @@ export function Thread({ caseId }: { caseId: string }) {
 									{it.stopped && <div className={s.status}>Đã dừng.</div>}
 									{it.shown && it.run.a && (
 										<div className={s.reveal}>
-											<VerdictCard caseId={caseId} a={it.run.a} attachments={attachments} onChange={(a) => patchCheck(it.id, { run: { ...it.run, a } })} />
+											<VerdictCard
+												caseId={caseId}
+												a={it.run.a}
+												attachments={attachments}
+												onChange={(a) =>
+													setItems((list) => list?.map((x) => (x.id === checkId && x.kind === 'check' ? { ...x, run: { ...x.run, a } } : x)) ?? list)
+												}
+											/>
 										</div>
 									)}
 									{!it.running && !it.stopped && ((!it.run.a && it.run.failed) || (it.run.extract.st === 'err' && status?.available)) && (
@@ -678,6 +686,7 @@ export function Thread({ caseId }: { caseId: string }) {
 									)}
 								</div>
 							);
+						}
 						return (
 							<div key={it.id} className={s.bot}>
 								{it.tools.length > 0 && (

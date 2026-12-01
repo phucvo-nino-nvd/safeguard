@@ -30,7 +30,7 @@ export type Probe = {
 	signs?: string[];
 	review?: ProbeReview | null;
 	reverse?: { status: string; detail?: string | null; pages: string[] };
-	vision?: { summary?: string; authenticity_flags?: string[]; condition?: string };
+	vision?: { item_detected?: string; condition_summary?: string; visible_defects?: string[]; authenticity_flags?: string[]; status?: string; detail?: string };
 };
 export type TransferGate = {
 	action: 'stop' | 'caution' | 'verify_and_cap';
@@ -129,14 +129,11 @@ export function loadCase(caseId: string, maxAge = 0, signal?: AbortSignal): Prom
 		}),
 	]);
 	const entry: CaseCacheEntry = { at: Date.now(), p, v: hit?.v };
-	signal?.addEventListener(
-		'abort',
-		() => {
-			entry.aborted = true;
-			entry.at = 0;
-		},
-		{ once: true },
-	);
+	const onAbort = () => {
+		entry.aborted = true;
+		entry.at = 0;
+	};
+	signal?.addEventListener('abort', onAbort, { once: true });
 	p.then(
 		(v) => {
 			entry.v = v;
@@ -146,7 +143,9 @@ export function loadCase(caseId: string, maxAge = 0, signal?: AbortSignal): Prom
 		() => {
 			entry.at = 0;
 		},
-	);
+	).finally(() => {
+		signal?.removeEventListener('abort', onAbort);
+	});
 	cases.delete(caseId);
 	cases.set(caseId, entry);
 	if (cases.size > 30) cases.delete(cases.keys().next().value!);
@@ -171,7 +170,11 @@ export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BAS
 export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
 export const extract = (caseId: string, signal?: AbortSignal) => forget(caseId, request<unknown>('/extract', json('POST', { session_id: caseId }), signal));
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
-export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
+export const saveSettings = (patch: AssistantSettings) =>
+	request<unknown>('/settings', json('PATCH', { assistant: patch })).then((res) => {
+		cases.clear();
+		return res;
+	});
 export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
 
 export function createCase(title: string, signal?: AbortSignal) {
@@ -200,17 +203,31 @@ async function chat(caseId: string, message: string, onEvent: (event: ChatEvent)
 	}
 	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 	let buffer = '';
+	let sawTerminal = false;
+	const processFrame = (frame: string) => {
+		for (const rawLine of frame.split('\n')) {
+			const line = rawLine.trimEnd();
+			if (line === 'data: [DONE]') {
+				sawTerminal = true;
+				continue;
+			}
+			if (!line.startsWith('data: ')) continue;
+			try {
+				const ev = JSON.parse(line.slice(6)) as ChatEvent;
+				if (ev.type === 'done' || ev.type === 'error') sawTerminal = true;
+				onEvent(ev);
+			} catch {
+				// skip a malformed frame
+			}
+		}
+	};
 	for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
 		const frames = (buffer + chunk.value).split('\n\n');
 		buffer = frames.pop() ?? '';
-		for (const frame of frames)
-			for (const line of frame.split('\n')) {
-				if (!line.startsWith('data: ') || line === 'data: [DONE]') continue;
-				try {
-					onEvent(JSON.parse(line.slice(6)) as ChatEvent);
-				} catch {
-					// skip a malformed frame
-				}
-			}
+		for (const frame of frames) processFrame(frame);
+	}
+	if (buffer.trim()) processFrame(buffer);
+	if (!sawTerminal && !signal?.aborted) {
+		throw new Error('Kết nối phản hồi bị ngắt giữa chừng — hãy thử hỏi lại.');
 	}
 }

@@ -278,8 +278,24 @@ class LlmClient:
                 if body.strip() == "[DONE]":
                     break
                 try:
-                    delta = json.loads(body)["choices"][0].get("delta", {})
-                except (json.JSONDecodeError, KeyError, IndexError):
+                    obj = json.loads(body)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                if obj.get("error") and not obj.get("choices"):
+                    err = obj["error"]
+                    if isinstance(err, dict):
+                        detail = str(err.get("message") or err.get("code") or err).strip()
+                    else:
+                        detail = str(err).strip()
+                    yield ("done", ChatResult(error=detail or "Lỗi từ API LLM"))
+                    return
+                choices = obj.get("choices")
+                if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                    continue
+                delta = choices[0].get("delta") or {}
+                if not isinstance(delta, dict):
                     continue
                 if delta.get("content"):
                     content.append(delta["content"])

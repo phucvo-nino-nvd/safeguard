@@ -26,7 +26,7 @@ const isAudioFile = (f: File) => f.type.startsWith('audio/') || AUDIO_EXT.test(f
 const formatSecs = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
 type Props = {
-	onSend: (question: string, evidence: string, files: File[]) => void;
+	onSend: (question: string, evidence: string, files: File[]) => void | boolean | Promise<void | boolean>;
 	busy?: boolean;
 	disabled?: boolean;
 	onStop?: () => void;
@@ -71,6 +71,7 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 	const streamRef = useRef<MediaStream | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
 	const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const submittingRef = useRef(false);
 	const net = !!status?.permissions?.allow_network;
 	const empty = !text.trim() && !evid.trim() && !files.length;
 
@@ -106,19 +107,40 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 		};
 	}, []);
 
-	const submit = (e?: FormEvent) => {
+	const submit = async (e?: FormEvent) => {
 		e?.preventDefault();
-		if (disabled) return;
-		if (busy) return onStop?.();
+		if (busy) {
+			onStop?.();
+			return;
+		}
+		if (disabled || submittingRef.current) return;
 		if (empty) return;
-		if (status && !status.available && text.trim() && !URLISH.test(text.trim()))
-			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
+		const t = text.trim();
+		const ev = evid.trim();
+		const fs = files;
+		if (status === null && t && !URLISH.test(t) && !ev && !fs.length) {
+			toast('Đang kiểm tra kết nối trợ lý, vui lòng thử gửi lại sau giây lát.');
+			return;
+		}
+		if (status && !status.available && t && !URLISH.test(t)) {
+			toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
+			return;
+		}
 		prod.forEach((f) => productPhotos.add(f));
-		onSend(text.trim(), evid.trim(), files);
-		setText('');
-		setEvid('');
-		setFiles([]);
-		setProd(new Set());
+		submittingRef.current = true;
+		try {
+			const res = await onSend(t, ev, fs);
+			if (res !== false) {
+				setText('');
+				setEvid('');
+				setFiles([]);
+				setProd(new Set());
+			}
+		} catch {
+			// keep draft when onSend fails
+		} finally {
+			submittingRef.current = false;
+		}
 	};
 	const add = async (list: FileList | null) => {
 		const incoming = list ? Array.from(list) : [];
@@ -342,7 +364,7 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 						<button
 							className={cx(s.send, (empty || disabled) && !busy && s.empty)}
 							type="submit"
-							disabled={disabled}
+							disabled={disabled && !busy}
 							aria-label={busy ? 'Dừng' : 'Gửi'}
 							title={busy ? 'Dừng' : 'Gửi'}
 						>

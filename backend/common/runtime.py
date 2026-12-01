@@ -15,6 +15,7 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from core.config import ROOT, Config
+from core.domains import is_private_ip
 from core.logging import get_logger
 
 log = get_logger("runtime")
@@ -250,24 +251,31 @@ def is_demo_settings_locked() -> bool:
 
 
 def client_ip(request: Any) -> str:
-    """Extract client IP, honoring X-Forwarded-For first hop behind Railway/Vercel proxies."""
+    """Extract client IP, trusting right-most non-private X-Forwarded-For hop behind a local/proxy hop."""
+    cli = getattr(request, "client", None)
+    host = str(getattr(cli, "host", "") or "").strip()
+    if host and host != "testclient" and not is_private_ip(host):
+        return host
     fwd = request.headers.get("x-forwarded-for", "") if hasattr(request, "headers") else ""
     if fwd:
-        first = fwd.split(",", 1)[0].strip()
-        if first:
-            return first
-    cli = getattr(request, "client", None)
-    host = getattr(cli, "host", None)
-    return str(host) if host else "unknown"
+        hops = [h.strip() for h in fwd.split(",") if h.strip()]
+        for hop in reversed(hops):
+            if not is_private_ip(hop):
+                return hop
+        if hops:
+            return hops[-1]
+    return host or "unknown"
 
 
 class SlidingWindowRateLimiter:
     """Thread-safe 60-second sliding-window per-IP rate limiter (default 60 RPM, 0 disables)."""
 
+    _MAX_BUCKETS = 4096
+
     def __init__(self, rpm: Optional[int] = None, window_seconds: float = 60.0):
         self._explicit_rpm = rpm
         self.window_seconds = window_seconds
-        self._buckets: dict[tuple[str, str], deque[float]] = {}
+        self._buckets: "OrderedDict[tuple[str, str], deque[float]]" = OrderedDict()
         self._lock = threading.Lock()
 
     def limit_rpm(self) -> int:
@@ -293,7 +301,14 @@ class SlidingWindowRateLimiter:
                 stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
                 for k in stale:
                     self._buckets.pop(k, None)
-            dq = self._buckets.setdefault(key, deque())
+            if key not in self._buckets:
+                while len(self._buckets) >= self._MAX_BUCKETS:
+                    self._buckets.popitem(last=False)
+                dq: deque[float] = deque()
+                self._buckets[key] = dq
+            else:
+                self._buckets.move_to_end(key)
+                dq = self._buckets[key]
             while dq and dq[0] <= cutoff:
                 dq.popleft()
             if len(dq) >= limit:

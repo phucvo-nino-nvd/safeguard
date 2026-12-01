@@ -347,20 +347,45 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 
 function Workspace(props: Pick & { nodes: FlowNode[]; a?: Assessment; title?: string; onClose: () => void }) {
 	const [zoom, setZoom] = useState(1);
+	const [wideDesktop, setWideDesktop] = useState(() => (typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 901px)').matches));
 	const wsRef = useRef<HTMLDivElement>(null);
 	const closeBtnRef = useRef<HTMLButtonElement>(null);
 	const step = (d: number) => setZoom((z) => Math.min(1.4, Math.max(0.6, Math.round((z + d) * 10) / 10)));
+
+	useEffect(() => {
+		const mql = typeof window !== 'undefined' ? window.matchMedia?.('(min-width: 901px)') : undefined;
+		if (!mql) return;
+		const update = () => setWideDesktop(mql.matches);
+		update();
+		mql.addEventListener?.('change', update);
+		return () => mql.removeEventListener?.('change', update);
+	}, []);
 
 	useEffect(() => {
 		const prev = document.activeElement as HTMLElement | null;
 		closeBtnRef.current?.focus();
 		const el = wsRef.current;
 		if (!el) return () => prev?.focus?.();
+		const selector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key !== 'Tab') return;
-			const focusables = Array.from(
-				el.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'),
-			).filter((node) => node.offsetParent !== null);
+			const isWide = typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 901px)').matches;
+			const containers: Element[] = [el];
+			if (isWide) {
+				const dock = document.querySelector('[class*="dock"]');
+				if (dock) containers.push(dock);
+			}
+			const seen = new Set<HTMLElement>();
+			const focusables: HTMLElement[] = [];
+			for (const container of containers) {
+				for (const node of container.querySelectorAll<HTMLElement>(selector)) {
+					if (!seen.has(node) && node.offsetParent !== null) {
+						seen.add(node);
+						focusables.push(node);
+					}
+				}
+			}
+			focusables.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
 			if (!focusables.length) return;
 			const first = focusables[0];
 			const last = focusables[focusables.length - 1];
@@ -372,15 +397,15 @@ function Workspace(props: Pick & { nodes: FlowNode[]; a?: Assessment; title?: st
 				first.focus();
 			}
 		};
-		el.addEventListener('keydown', onKeyDown);
+		document.addEventListener('keydown', onKeyDown);
 		return () => {
-			el.removeEventListener('keydown', onKeyDown);
+			document.removeEventListener('keydown', onKeyDown);
 			prev?.focus?.();
 		};
 	}, []);
 
 	return (
-		<div ref={wsRef} className={s.ws} role="dialog" aria-modal="true" aria-label="Sơ đồ kiểm tra">
+		<div ref={wsRef} className={s.ws} role="dialog" aria-modal={wideDesktop ? undefined : true} aria-label="Sơ đồ kiểm tra">
 			<header className={s.wsBar}>
 				<button ref={closeBtnRef} className={s.tool} type="button" aria-label="Quay lại cuộc trò chuyện" title="Quay lại" onClick={props.onClose}>
 					<Icon name="arrow-left" />

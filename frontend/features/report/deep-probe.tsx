@@ -22,6 +22,8 @@ const CATEGORY: Record<string, string> = {
 const STATE: Record<Probe['status'], string> = { hit: 'đáng ngờ', ok: 'chưa thấy vấn đề', not_checked: 'chưa đọc được', tool_error: 'lỗi' };
 const inflight = new Map<string, Promise<Probe[]>>();
 
+const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : []);
+
 const short = (url: string) => {
 	try {
 		const u = new URL(url);
@@ -35,6 +37,11 @@ const short = (url: string) => {
 function Node({ node, kids }: { node: Probe; kids: (p: Probe) => Probe[] }) {
 	const r = node.review;
 	const children = kids(node);
+	const oneStar = strList(r?.one_star);
+	const redFlags = strList(r?.red_flags);
+	const authFlags = strList(node.vision?.authenticity_flags);
+	const signs = strList(node.signs);
+	const reversePages = Array.isArray(node.reverse?.pages) ? node.reverse.pages : [];
 	return (
 		<li className={s.probe} data-st={node.status}>
 			<div className={s.probeHead}>
@@ -49,28 +56,28 @@ function Node({ node, kids }: { node: Probe; kids: (p: Probe) => Probe[] }) {
 			</div>
 			{r?.summary && <p>{r.summary}</p>}
 			{!!r?.complaints && <p className={s.probeBad}>{r.complaints} bình luận tố lừa đảo, không nhận hàng hoặc hàng giả.</p>}
-			{!!r?.one_star?.length && (
+			{oneStar.length > 0 && (
 				<ul className={s.quotes}>
-					{r.one_star.map((q) => (
-						<li key={q}>“{q}”</li>
+					{oneStar.map((q, i) => (
+						<li key={`${i}-${q}`}>“{q}”</li>
 					))}
 				</ul>
 			)}
-			{!!r?.red_flags?.length && <p className={s.probeDim}>Điểm đáng ngờ: {r.red_flags.join('; ')}</p>}
-			{node.vision?.summary && (
+			{redFlags.length > 0 && <p className={s.probeDim}>Điểm đáng ngờ: {redFlags.join('; ')}</p>}
+			{(node.vision?.item_detected || node.vision?.condition_summary) && (
 				<p>
-					{node.vision.condition ? `[${node.vision.condition}] ` : ''}
-					{node.vision.summary}
+					{node.vision.item_detected ? `${node.vision.item_detected}${node.vision.condition_summary ? ' — ' : ''}` : ''}
+					{node.vision.condition_summary ?? ''}
 				</p>
 			)}
-			{!!node.vision?.authenticity_flags?.length && <p className={s.probeBad}>Dấu hiệu ảnh (AI Vision): {node.vision.authenticity_flags.join('; ')}</p>}
-			{!!node.signs?.length && <p className={s.probeDim}>Dấu hiệu: {node.signs.join('; ')}</p>}
-			{node.reverse?.status === 'hit' && <p className={s.probeBad}>Ảnh này đã xuất hiện trên {node.reverse.pages.length || 'nhiều'} trang khác.</p>}
+			{authFlags.length > 0 && <p className={s.probeBad}>Dấu hiệu ảnh (AI Vision): {authFlags.join('; ')}</p>}
+			{signs.length > 0 && <p className={s.probeDim}>Dấu hiệu: {signs.join('; ')}</p>}
+			{node.reverse?.status === 'hit' && <p className={s.probeBad}>Ảnh này đã xuất hiện trên {reversePages.length || 'nhiều'} trang khác.</p>}
 			{node.detail && node.status !== 'ok' && <p className={s.probeDim}>{node.detail}</p>}
 			{children.length > 0 && (
 				<ul className={s.probeKids}>
-					{children.map((c) => (
-						<Node key={c.value} node={c} kids={kids} />
+					{children.map((c, i) => (
+						<Node key={`${c.depth}-${c.value}-${i}`} node={c} kids={kids} />
 					))}
 				</ul>
 			)}
@@ -81,7 +88,7 @@ function Node({ node, kids }: { node: Probe; kids: (p: Probe) => Probe[] }) {
 export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessment; onAssess: (a: Assessment) => void }) {
 	const { status } = useShell();
 	const statusReady = status !== null;
-	const allowNetwork = !!status?.permissions?.allow_network;
+	const allowProbe = !!status?.permissions?.allow_network && status?.permissions?.allow_web_fetch !== false;
 	const checks = a.checks ?? [];
 	const done = checks.some((c) => c.check === 'deep_probe');
 	const seedable = checks.some((c) => c.kind === 'domain' || c.kind === 'link');
@@ -100,7 +107,7 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 	}, []);
 
 	const run = useCallback(async () => {
-		if (!allowNetwork) return;
+		if (!allowProbe) return;
 		let p = inflight.get(caseId);
 		if (!p) {
 			p = explore(caseId)
@@ -125,7 +132,7 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 			setErr(errorText(e));
 			setState('err');
 		}
-	}, [allowNetwork, caseId]);
+	}, [allowProbe, caseId]);
 
 	useEffect(() => {
 		if (!done && !seedable) return;
@@ -148,16 +155,17 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 				active = false;
 			};
 		}
-		if (!statusReady || !allowNetwork) return;
+		if (!statusReady || !allowProbe) return;
 		void run();
-	}, [caseId, done, seedable, statusReady, allowNetwork, run]);
+	}, [caseId, done, seedable, statusReady, allowProbe, run]);
 
 	if (!done && !seedable) return null;
 	const list = nodes ?? [];
 	const kids = (p: Probe) => list.filter((n) => n.parent === p.value && n.depth === p.depth + 1);
 	const roots = list.filter((n) => n.depth === 0);
 	const hits = list.filter((n) => n.status === 'hit').length;
-	const offlineNotice = statusReady && !allowNetwork;
+	const checked = list.filter((n) => n.status === 'hit' || n.status === 'ok').length;
+	const offlineNotice = statusReady && !allowProbe;
 	return (
 		<section className={s.deep} aria-label="Điều tra sâu">
 			<header>
@@ -170,18 +178,20 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 							: state === 'err'
 								? 'Không tải được kết quả điều tra sâu'
 								: offlineNotice && !list.length
-									? 'Đang tắt kết nối mạng — bật mạng để chạy Điều tra sâu'
+									? 'Đang tắt kết nối mạng hoặc quyền đọc trang web — bật trong Cài đặt để chạy Điều tra sâu'
 									: !statusReady && !done
 										? 'Đang kiểm tra kết nối mạng…'
 										: list.length
-											? `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
+											? checked < list.length
+												? `Đã đọc ${checked}/${list.length} trang và ảnh · ${hits} đáng ngờ`
+												: `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
 											: 'Không có link nào để lần theo'}
 				</small>
 				{state !== 'run' && state !== 'load' && (
 					<button
 						type="button"
-						disabled={!statusReady || !allowNetwork}
-						title={offlineNotice ? 'Bật mạng để chạy Điều tra sâu' : undefined}
+						disabled={!statusReady || !allowProbe}
+						title={offlineNotice ? 'Bật kết nối mạng và quyền đọc trang web trong Cài đặt để chạy Điều tra sâu' : undefined}
 						onClick={() => void run()}
 					>
 						Chạy lại
@@ -191,8 +201,8 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 			{state === 'err' && <p className={s.probeBad}>Không chạy được: {err}</p>}
 			{roots.length > 0 && (
 				<ul className={s.probeTree}>
-					{roots.map((n) => (
-						<Node key={n.value} node={n} kids={kids} />
+					{roots.map((n, i) => (
+						<Node key={`${n.depth}-${n.value}-${i}`} node={n} kids={kids} />
 					))}
 				</ul>
 			)}

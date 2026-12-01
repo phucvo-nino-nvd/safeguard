@@ -24,7 +24,9 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 from __future__ import annotations
 
 import re
+import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
 from math import prod
@@ -34,19 +36,20 @@ from typing import Optional, Union
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from common.runtime import intel_version
+from common.runtime import TTLCache, intel_version
 from common.threat_feeds import ThreatIntelStore
-from core.config import Config
+from core.config import ROOT, Config
 from core.logging import get_logger
 from assessor.copilot import build_verification_kit
-from assessor.explore import PROBE_VERSION, based_on, exploration_checks, exploration_finding, explore_case
+from assessor.explore import (PROBE_VERSION, based_on, exploration_checks, exploration_finding,
+                              explore_case, is_exploration_fresh)
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, TransferGate, Verdict)
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
-from core.textutils import defang, fold_vi, match_phrases
-from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
+from core.textutils import defang, fold_vi
+from detectors.main import detect, detect_transaction, has_unnegated_safe_payment
 from detectors.market_price import check_market_price
 from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
@@ -274,6 +277,45 @@ def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float
 # --------------------------------------------------------------------------- #
 # Case-level assessment (a session = one purchase)
 # --------------------------------------------------------------------------- #
+_ERR_CASE_CACHE = TTLCache(max_size=128, ttl_seconds=60.0)
+_EVIDENCE_INTEL_VER: "OrderedDict[tuple[str, str], str]" = OrderedDict()
+_EVIDENCE_INTEL_LOCK = threading.Lock()
+_EVIDENCE_INTEL_MAX = 4096
+
+
+def record_evidence_intel(session_id: str, artifact_id: str, config: Config) -> None:
+    """Record the ThreatIntel version associated with a cached evidence result."""
+    ver = intel_version(config.threat_intel.db_path)
+    key = (session_id, artifact_id)
+    with _EVIDENCE_INTEL_LOCK:
+        _EVIDENCE_INTEL_VER[key] = ver
+        _EVIDENCE_INTEL_VER.move_to_end(key)
+        while len(_EVIDENCE_INTEL_VER) > _EVIDENCE_INTEL_MAX:
+            _EVIDENCE_INTEL_VER.popitem(last=False)
+
+
+def _evidence_intel_stale(session_id: str, artifact_id: str, hit_res: AnalysisResult, config: Config) -> bool:
+    cur_intel = intel_version(config.threat_intel.db_path)
+    key = (session_id, artifact_id)
+    with _EVIDENCE_INTEL_LOCK:
+        recorded = _EVIDENCE_INTEL_VER.get(key)
+    if recorded is not None:
+        return recorded != cur_intel
+    p = Path(config.threat_intel.db_path)
+    if not p.is_absolute():
+        p = ROOT / p
+    try:
+        if p.is_file() and hit_res.created_at and p.stat().st_mtime > hit_res.created_at.timestamp():
+            return True
+    except OSError:
+        pass
+    record_evidence_intel(session_id, artifact_id, config)
+    return False
+
+
+_NET_OFF_ANALYZERS = {"web_live", "url_analyzer", "threat_intel"}
+
+
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
     """Per-evidence analysis: cached upload-time result, else re-run on the stored structured artifact
     (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
@@ -283,9 +325,18 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
         hit = (None, AnalysisResult.model_validate_json(saved))
     net_on = config.assistant.allow_network or config.web_live.allow_network
-    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
-    stale_not_checked = hit is not None and any(v == "not_checked" for v in hit[1].analyzer_status.values())
-    if hit is not None and not (net_on and (live_skipped or stale_not_checked)):
+    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in (
+        "degraded:WEB_LIVE_SKIPPED",
+        "degraded:WEB_DNS_SKIPPED",
+    )
+    stale_offline = hit is not None and any(
+        v == "not_checked"
+        or v in ("skipped:network_off", "skipped:threat_intel_offline")
+        or (k in _NET_OFF_ANALYZERS and v.startswith("degraded:"))
+        for k, v in hit[1].analyzer_status.items()
+    )
+    intel_stale = hit is not None and _evidence_intel_stale(session_id, att["artifact_id"], hit[1], config)
+    if hit is not None and not intel_stale and not (net_on and (live_skipped or stale_offline)):
         return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
@@ -299,6 +350,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     result = analyze_artifact(artifact, config)
     remember(artifact, result, session_id)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
+    record_evidence_intel(session_id, att["artifact_id"], config)
     return result
 
 
@@ -619,10 +671,19 @@ def _vietqr_checks(vietqrs: list[dict], findings: list[Finding]) -> list[Check]:
 
 
 _SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
+_SELF_WARN = re.compile(
+    r"cảnh\s*báo\s*giả\s*mạo|chính\s*chủ\s*(?:chỉ|duy\s*nhất)|không\s*dùng\s*stk\s*khác",
+    re.IGNORECASE,
+)
 
 
 def _mentions_account(text: str, digits: str) -> bool:
-    return digits in re.sub(r"\D", "", text or "") and bool(_SCAM_WORDS.search(text or ""))
+    if not text or not digits:
+        return False
+    if _SELF_WARN.search(text):
+        return False
+    norm = re.sub(r"(?<=\d)[ .\-]+(?=\d)", "", text)
+    return bool(re.search(rf"(?<!\d){re.escape(digits)}(?!\d)", norm)) and bool(_SCAM_WORDS.search(text))
 
 
 def _bank_account_reputation(
@@ -958,7 +1019,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     tagged += [(f, None) for f in bank_findings]
     tagged += [(f, None) for f in price_findings]
     explored = store.get_exploration(session_id)
-    probe_nodes = explored["nodes"] if explored and explored["based_on"] == based_on(store, session_id) else []
+    probe_nodes = explored["nodes"] if is_exploration_fresh(explored, based_on(store, session_id)) else []
     linked = exploration_finding(probe_nodes)
     if linked:
         tagged.append((linked, None))
@@ -993,9 +1054,11 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     if facts is not None and not (facts.seller_name or facts.seller_contacts):
         missing.append("seller_identity")
 
-    pay_after_inspection = bool(facts and facts.payment_method
-                                and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
-                                                  _SAFE_PAYMENT))
+    pay_after_inspection = bool(
+        facts
+        and facts.payment_method
+        and has_unnegated_safe_payment(f"{facts.payment_method.value} {facts.payment_method.quote}")
+    )
     if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
     elif scored.score >= config.scoring.suspicious_threshold:
@@ -1033,15 +1096,33 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     )
 
 
+def _case_basis(store: SessionStore, session_id: str) -> tuple:
+    return (
+        tuple(a["id"] for a in store.get_attachments(session_id)),
+        len(store.get_facts(session_id)),
+        store.get_exploration(session_id),
+    )
+
+
 def case_json(store: SessionStore, session_id: str, config: Config) -> str:
     salt = f"v{RESULT_VERSION}:p{PROBE_VERSION}:{intel_version(config.threat_intel.db_path)}:{config.model_dump_json()}"
+    pre_stamp = store.inputs_stamp(session_id, salt)
+    pre_basis = _case_basis(store, session_id)
     saved = store.get_assessment(session_id)
-    if saved and saved[0] == store.inputs_stamp(session_id, salt):
+    if saved and saved[0] == pre_stamp:
         return saved[1]
+    err_cached = _ERR_CASE_CACHE.get((session_id, pre_stamp))
+    if isinstance(err_cached, str):
+        return err_cached
     assessed = assess_case(store, session_id, config)
     data = assessed.model_dump_json()
-    if not any(c.status == "tool_error" for c in assessed.checks):
-        store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
+    post_stamp = store.inputs_stamp(session_id, salt)
+    post_basis = _case_basis(store, session_id)
+    if post_basis == pre_basis:
+        if any(c.status == "tool_error" for c in assessed.checks):
+            _ERR_CASE_CACHE.set((session_id, post_stamp), data, ttl_seconds=60.0)
+        else:
+            store.set_assessment(session_id, post_stamp, data)
     return data
 
 
@@ -1075,8 +1156,11 @@ def assess(session_id: str) -> Response:
 @router.post("/cases/{session_id}/explore")
 def explore(session_id: str) -> JSONResponse:
     cfg = settings_store.effective()
-    if not (cfg.assistant.allow_network or cfg.web_live.allow_network):
-        raise HTTPException(status_code=409, detail="Cần bật kết nối mạng để chạy Điều tra sâu.")
+    if not (cfg.web_live.allow_network or (cfg.assistant.allow_network and cfg.assistant.allow_web_fetch)):
+        raise HTTPException(
+            status_code=409,
+            detail="Cần bật kết nối mạng và quyền đọc trang web để chạy Điều tra sâu.",
+        )
     store = open_session_store()
     try:
         if store.get_session(session_id) is None:
@@ -1119,6 +1203,7 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         result = analyze_artifact(artifact, cfg)
         remember(artifact, result, session_id)
         store.set_result_json(session_id, artifact_id, result.model_dump_json())
+        record_evidence_intel(session_id, artifact_id, cfg)
         return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
     finally:
         store.close()
@@ -1129,7 +1214,7 @@ def get_explore(session_id: str) -> JSONResponse:
     store = open_session_store()
     try:
         explored = store.get_exploration(session_id)
-        fresh = bool(explored) and explored["based_on"] == based_on(store, session_id)
+        fresh = is_exploration_fresh(explored, based_on(store, session_id))
         return JSONResponse({"nodes": explored["nodes"] if fresh else [], "fresh": fresh})
     finally:
         store.close()

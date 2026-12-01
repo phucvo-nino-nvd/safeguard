@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Optional
 
@@ -210,8 +211,10 @@ def parse_vietqr(raw: str) -> Optional[dict]:
     raw_amt = tlv.get("54", "").strip()
     if raw_amt:
         try:
-            amount_vnd = int(float(raw_amt))
-        except ValueError:
+            val = float(raw_amt)
+            if math.isfinite(val) and val > 0:
+                amount_vnd = int(val)
+        except (ValueError, OverflowError):
             amount_vnd = None
 
     receiver_name = tlv.get("59") or None
@@ -222,10 +225,14 @@ def parse_vietqr(raw: str) -> Optional[dict]:
 
     crc_valid: Optional[bool] = None
     if "63" in tlv:
-        idx = s.rfind("6304")
-        if idx != -1:
-            expected_crc = crc16_ccitt(s[: idx + 4].encode("ascii", "ignore"))
+        if len(s) >= 8 and s[-8:-4] == "6304":
+            expected_crc = crc16_ccitt(s[:-4].encode("utf-8"))
             crc_valid = expected_crc == tlv["63"].upper()
+        else:
+            idx = s.rfind("6304")
+            if idx != -1:
+                expected_crc = crc16_ccitt(s[: idx + 4].encode("utf-8"))
+                crc_valid = expected_crc == tlv["63"].upper()
 
     currency_code = tlv.get("53", "704")
     return {

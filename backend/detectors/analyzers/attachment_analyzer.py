@@ -343,13 +343,30 @@ class AttachmentAnalyzer(BaseAnalyzer):
             return rich
 
         # Dependency-free fallback: scan the raw vbaProject.bin bytes for ASCII markers.
-        blob = b""
+        max_entry_bytes = 20 * 1024 * 1024
+        max_read_bytes = 2 * 1024 * 1024
+        max_total_bytes = 4 * 1024 * 1024
+        blob = bytearray()
         for entry in macro_entries:
+            if len(blob) >= max_total_bytes:
+                break
             try:
-                blob += zf.read(entry)
+                info = zf.getinfo(entry)
+                if info.file_size > max_entry_bytes:
+                    continue
+                if (
+                    info.compress_size > 0
+                    and info.file_size > 1024 * 1024
+                    and info.file_size / info.compress_size > 100
+                ):
+                    continue
+                remaining = max_total_bytes - len(blob)
+                with zf.open(entry) as fp:
+                    chunk = fp.read(min(max_read_bytes, remaining))
+                blob.extend(chunk)
             except (KeyError, zipfile.BadZipFile, OSError):
                 continue
-        low = blob.lower()
+        low = bytes(blob).lower()
         autoexec = [m.decode() for m in _VBA_AUTOEXEC if m.lower() in low]
         suspicious = [m.decode() for m in _VBA_SUSPICIOUS if m.lower() in low]
 

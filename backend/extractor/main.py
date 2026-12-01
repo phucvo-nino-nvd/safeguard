@@ -41,8 +41,15 @@ from store.main import open_session_store
 router = APIRouter(tags=["extractor"])
 
 # 2tr5 / 2,5 triệu / 15 củ  ->  millions;  500k / 500 nghìn  ->  thousands;  15.000.000đ -> plain
-_MILLION = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:trieu|tr|cu)(?![a-z])(\d{1,3})?(?!\d)")
-_THOUSAND = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:nghin|ngan|k)(?![a-z])")
+_MILLION = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu)(?![a-z])(\d{1,3})?(?!\d)", re.IGNORECASE)
+_THOUSAND = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:nghin|ngan|k)(?![a-z])",
+    re.IGNORECASE,
+)
+_EXPLICIT_VND = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d+)\s*(?:vnd|dong|d)(?![a-z])",
+    re.IGNORECASE,
+)
 _PLAIN = re.compile(r"(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?![\d.,]\d)")
 _FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
 _FINANCING = re.compile(r"\b(?:tra\s+gop|gop|ho\s+so|bao\s+duyet|bao\s+no\s+xau|no\s+xau|duyet\s+vay)\b")
@@ -81,6 +88,14 @@ SYSTEM_PROMPT = (
 
 
 _CHANNEL_SCALARS = ("name", "members_count", "posts_per_day", "created_or_active_since")
+_SELLER_FIELDS = frozenset({
+    "seller_requests",
+    "seller_claims",
+    "deposit",
+    "payment_method",
+    "seller_verification_response",
+})
+_HAS_SELLER_TAG = re.compile(r"^\s*\[(?:left|seller)\]", re.IGNORECASE | re.MULTILINE)
 
 
 def _ground_channel(
@@ -176,17 +191,20 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
             if len(kept[name]) < len(val):
                 ungrounded.append(name)
         elif isinstance(val, list):
-            kept[name] = [f for f in val if _grounded(f, evidence)]
+            seller_only = name in _SELLER_FIELDS
+            kept[name] = [f for f in val if _grounded(f, evidence, seller_only=seller_only)]
             if len(kept[name]) < len(val):
                 ungrounded.append(name)
         elif val is not None:
-            kept[name] = val if _grounded(val, evidence) else None
+            seller_only = name in _SELLER_FIELDS
+            kept[name] = val if _grounded(val, evidence, seller_only=seller_only) else None
             if kept[name] is None:
                 ungrounded.append(name)
 
     if previous is not None:
         for name in ExtractedFacts.model_fields:
             old = getattr(previous, name)
+            seller_only = name in _SELLER_FIELDS
             if name == "deal_type":
                 if kept.get("deal_type", "other") == "other" and old != "other":
                     kept["deal_type"] = old
@@ -201,8 +219,11 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
                         kept[name].append(c)
             elif isinstance(old, list):
                 seen = {_norm(f.quote) for f in kept[name]}
-                kept[name] += [f for f in old if _grounded(f, evidence) and _norm(f.quote) not in seen]
-            elif old is not None and kept.get(name) is None and _grounded(old, evidence):
+                kept[name] += [
+                    f for f in old
+                    if _grounded(f, evidence, seller_only=seller_only) and _norm(f.quote) not in seen
+                ]
+            elif old is not None and kept.get(name) is None and _grounded(old, evidence, seller_only=seller_only):
                 kept[name] = old
 
     acct = kept.get("bank_account_number")
@@ -291,7 +312,7 @@ def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
     return None
 
 
-_SIDE_TAG = re.compile(r"^\s*\[(?:left|center)\]\s*", re.IGNORECASE)
+_SIDE_TAG = re.compile(r"^\s*\[(?:left|center|seller)\]\s*", re.IGNORECASE)
 _DEAL_LODGING = re.compile(
     r"\b(?:khach\s+san|homestay|resort|villa|dat\s+phong|book\s+phong|nhan\s+phong|check[-\s]?in|phong\s+1\s+dem|phong\s+doi|phong\s+deluxe|le\s+tan)\b"
 )
@@ -307,7 +328,7 @@ def _seller_text(text: str) -> str:
     return "\n".join(
         _SIDE_TAG.sub("", ln)
         for ln in (text or "").splitlines()
-        if not ln.lstrip().lower().startswith("[right]")
+        if not ln.lstrip().lower().startswith(("[right]", "[buyer]"))
     )
 
 
@@ -377,22 +398,67 @@ def _verification_response_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
     return None
 
 
-def _grounded(fact: Fact, evidence: dict[str, str]) -> bool:
+def _grounded(fact: Fact, evidence: dict[str, str], *, seller_only: bool = False) -> bool:
     text = evidence.get(fact.source)
-    return bool(text and fact.quote.strip() and _norm(fact.quote) in _norm(text))
+    raw_q = (fact.quote or "").strip()
+    if not text or not raw_q:
+        return False
+    if seller_only and _HAS_SELLER_TAG.search(text):
+        if raw_q.lstrip().lower().startswith(("[right]", "[buyer]")):
+            return False
+        q = _SIDE_TAG.sub("", raw_q)
+        return bool(q) and _norm(q) in _norm(_seller_text(text))
+    return _norm(raw_q) in _norm(text)
+
+
+def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
+    return any(a < end and start < b for a, b in spans)
 
 
 def parse_vnd(text: str) -> Optional[int]:
     """First Vietnamese money amount in ``text`` as integer VND, or None."""
-    s = fold_vi(text or "")[0].lower()
-    if m := _MILLION.search(s):
-        frac = float("0." + m.group(2)) if m.group(2) else 0.0
-        return round((float(m.group(1).replace(",", ".")) + frac) * 1_000_000)
-    if m := _THOUSAND.search(s):
-        return round(float(m.group(1).replace(",", ".")) * 1_000)
-    if m := _PLAIN.search(s):
-        return int(re.sub(r"[.,]", "", m.group(1)))
-    return None
+    folded, nfc = fold_vi(text or "")
+    candidates: list[tuple[int, int]] = []
+    occupied: list[tuple[int, int]] = []
+
+    for m in _MILLION.finditer(folded):
+        unit = m.group(2).lower()
+        if unit == "cu" and "ũ" in nfc[m.start(2):m.end(2)].lower():
+            continue
+        frac = float("0." + m.group(3)) if m.group(3) else 0.0
+        val = round((float(m.group(1).replace(",", ".")) + frac) * 1_000_000)
+        candidates.append((m.start(), val))
+        occupied.append((m.start(), m.end()))
+
+    for m in _THOUSAND.finditer(folded):
+        if _overlaps(m.start(), m.end(), occupied):
+            continue
+        num_str = m.group(1)
+        if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", num_str):
+            val = int(re.sub(r"[.,]", "", num_str)) * 1_000
+        else:
+            val = round(float(num_str.replace(",", ".")) * 1_000)
+        candidates.append((m.start(), val))
+        occupied.append((m.start(), m.end()))
+
+    for m in _EXPLICIT_VND.finditer(folded):
+        if _overlaps(m.start(), m.end(), occupied):
+            continue
+        digits = re.sub(r"[.,]", "", m.group(1))
+        candidates.append((m.start(), int(digits)))
+        occupied.append((m.start(), m.end()))
+
+    for m in _PLAIN.finditer(folded):
+        if _overlaps(m.start(), m.end(), occupied):
+            continue
+        digits = re.sub(r"[.,]", "", m.group(1))
+        if digits.startswith("0") or len(digits) >= 9:
+            continue
+        candidates.append((m.start(), int(digits)))
+
+    if not candidates:
+        return None
+    return min(candidates, key=lambda x: x[0])[1]
 
 
 def account_digits(text: str) -> Optional[str]:

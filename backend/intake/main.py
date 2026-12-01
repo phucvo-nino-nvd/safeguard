@@ -31,6 +31,7 @@ import inspect
 import os
 import re
 import statistics
+import struct
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from typing import Any, Optional
@@ -39,7 +40,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from assessor.main import analyze_artifact, analyze_bytes
+from assessor.main import analyze_artifact, analyze_bytes, record_evidence_intel
 from assessor.schema import AnalysisResult
 from common.runtime import cache_get, cache_set, http_post
 from core import settings_store
@@ -99,7 +100,76 @@ _MAX_ADDRESSES = 3
 # OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
 MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB
+_MAX_IMAGE_PIXELS = 25_000_000
 _IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+_QR_DOMAIN_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?::\d+)?(?:/.*)?$", re.IGNORECASE)
+
+
+def _header_image_size(raw: bytes) -> Optional[tuple[int, int]]:
+    """Pure-Python header dimension reader (PNG/GIF/BMP/JPEG/WEBP) when Pillow is absent."""
+    if len(raw) >= 24 and raw[:8] == b"\x89PNG\r\n\x1a\n" and raw[12:16] == b"IHDR":
+        return struct.unpack(">II", raw[16:24])
+    if len(raw) >= 10 and raw[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack("<HH", raw[6:10])
+    if len(raw) >= 26 and raw[:2] == b"BM":
+        w, h = struct.unpack("<ii", raw[18:26])
+        return abs(w), abs(h)
+    if len(raw) >= 30 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        chunk = raw[12:16]
+        if chunk == b"VP8X":
+            w = 1 + int.from_bytes(raw[24:27], "little")
+            h = 1 + int.from_bytes(raw[27:30], "little")
+            return w, h
+        if chunk == b"VP8L":
+            bits = int.from_bytes(raw[21:25], "little")
+            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if chunk == b"VP8 ":
+            w, h = struct.unpack("<HH", raw[26:30])
+            return w & 0x3FFF, h & 0x3FFF
+    if len(raw) >= 4 and raw[:2] == b"\xff\xd8":
+        i = 2
+        sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+        while i + 4 <= len(raw):
+            if raw[i] != 0xFF:
+                i += 1
+                continue
+            while i < len(raw) and raw[i] == 0xFF:
+                i += 1
+            if i >= len(raw):
+                break
+            marker = raw[i]
+            i += 1
+            if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+                continue
+            if i + 2 > len(raw):
+                break
+            seg_len = struct.unpack(">H", raw[i : i + 2])[0]
+            if marker in sof_markers and i + 7 <= len(raw):
+                h, w = struct.unpack(">HH", raw[i + 3 : i + 7])
+                return w, h
+            if seg_len < 2:
+                break
+            i += seg_len
+    return None
+
+
+def _check_image_pixels(raw: bytes, max_pixels: int = _MAX_IMAGE_PIXELS) -> None:
+    """Validate image header dimensions before OpenCV decodes; reject pixel bombs."""
+    dims: Optional[tuple[int, int]] = None
+    try:
+        from PIL import Image  # type: ignore
+
+        try:
+            with Image.open(BytesIO(raw)) as img:
+                dims = img.size
+        except Image.DecompressionBombError as exc:
+            raise ValueError("Ảnh quá lớn (vượt giới hạn 25 MP).") from exc
+        except Exception:  # noqa: BLE001 — non-image or corrupt bytes degrade downstream
+            return
+    except ImportError:
+        dims = _header_image_size(raw)
+    if dims is not None and dims[0] * dims[1] > max_pixels:
+        raise ValueError(f"Ảnh quá lớn ({dims[0]}×{dims[1]} px, vượt giới hạn 25 MP).")
 
 
 async def _read_upload_bounded(file: UploadFile, max_bytes: int, empty_msg: str = "empty upload") -> bytes:
@@ -256,6 +326,7 @@ def ingest_image(
     skip_cloud_ocr: bool = False,
 ) -> EmailArtifact:
     """OCR a screenshot into an artifact. Requires an installed OCR engine (optional extra)."""
+    _check_image_pixels(data)
     image_sha256 = hashlib.sha256(data).hexdigest()
 
     image, theme = _preprocess(data, config) if config.ocr.preprocess else (data, "unknown")
@@ -332,9 +403,12 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
     existing = {u.href for u in artifact.urls}
     added = 0
     for s in qr_strings:
-        candidates = extract_entities(s)["urls"]
-        if not candidates and ("://" in s or "." in s):
-            candidates = [s.strip()]
+        s_clean = s.strip()
+        candidates = extract_entities(s_clean)["urls"]
+        if not candidates and not any(ch.isspace() for ch in s_clean) and (
+            "://" in s_clean or bool(_QR_DOMAIN_RE.match(s_clean))
+        ):
+            candidates = [s_clean]
         for c in candidates:
             item = _url_item(c, "qr")
             if item.href in existing:
@@ -374,6 +448,7 @@ def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
 # --------------------------------------------------------------------------- #
 def _preprocess(data: bytes, config: Config):
     """Upscale / (invert if dark) / denoise / threshold with OpenCV. Returns (image, theme)."""
+    _check_image_pixels(data)
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
@@ -415,6 +490,7 @@ def _rapidocr_tokens(
     raw: bytes, size: tuple[Optional[int], Optional[int]]
 ) -> Optional[tuple[list[OcrToken], Optional[float]]]:
     global _RAPID_OCR
+    _check_image_pixels(raw)
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
@@ -720,6 +796,7 @@ def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> lis
 
 def _decode_qr(data: bytes, config: Config) -> list[str]:
     """Decode QR codes from the ORIGINAL colour image (thresholding destroys finder patterns)."""
+    _check_image_pixels(data)
     if config.ocr.decode_qr_lib == "pyzbar":
         try:
             from io import BytesIO
@@ -747,10 +824,11 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
                 results = [val]
         if not results:
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            up = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
-            val, _pts, _ = detector.detectAndDecode(up)
-            if val:
-                results = [val]
+            if gray.shape[0] * gray.shape[1] <= 4_000_000:
+                up = cv2.resize(gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+                val, _pts, _ = detector.detectAndDecode(up)
+                if val:
+                    results = [val]
         return results
     except Exception as exc:  # noqa: BLE001 — best-effort
         log.debug("OpenCV QR decode failed: %s", exc)
@@ -810,6 +888,8 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
     cfg = settings_store.effective()
     try:
         artifact = await run_in_threadpool(ingest_image, raw, SourceType.CHAT, cfg)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:  # no OCR engine installed — actionable, not a 500
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
@@ -866,6 +946,8 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                             artifact = ingest_image(raw, SourceType.CHAT, cfg, skip_cloud_ocr=product)
                         else:
                             artifact = ingest_image(raw, SourceType.CHAT, cfg)
+                    except ValueError as exc:
+                        raise HTTPException(status_code=400, detail=str(exc)) from exc
                     except RuntimeError as exc:  # no OCR engine installed
                         raise HTTPException(status_code=501, detail=str(exc)) from exc
                     kind = "image"
@@ -873,18 +955,22 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                         artifact.product_photo = True
                         sha = artifact.image_sha256 or ""
                         if cfg.assistant.allow_network:
+                            vision_on = cfg.assistant.allow_vision
                             with ThreadPoolExecutor(max_workers=2) as pool:
                                 f_web = pool.submit(reverse_image, raw, sha)
-                                f_vis = pool.submit(inspect_product_image, raw, sha, cfg)
+                                f_vis = pool.submit(inspect_product_image, raw, sha, cfg) if vision_on else None
                                 try:
                                     status, detail, pages = f_web.result()
                                     artifact.image_web = {"status": status, "detail": detail, "pages": pages}
                                 except Exception as exc:  # noqa: BLE001
                                     artifact.image_web = {"status": "tool_error", "detail": type(exc).__name__, "pages": []}
-                                try:
-                                    artifact.product_vision = f_vis.result()
-                                except Exception as exc:  # noqa: BLE001
-                                    artifact.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
+                                if f_vis is not None:
+                                    try:
+                                        artifact.product_vision = f_vis.result()
+                                    except Exception as exc:  # noqa: BLE001
+                                        artifact.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
+                                else:
+                                    artifact.product_vision = {"status": "not_checked", "detail": "AI Vision đang tắt trong Cài đặt"}
                         else:
                             artifact.image_web = {"status": "not_checked", "detail": "tắt mạng", "pages": []}
                             artifact.product_vision = {"status": "not_checked", "detail": "tắt mạng"}
@@ -913,6 +999,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 text=evidence_text(artifact),
                 artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
                 result_json=result.model_dump_json())
+            record_evidence_intel(session_id, artifact.artifact_id, cfg)
             verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
             return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind, "verdict": verdict,
                                  "score": result.score})

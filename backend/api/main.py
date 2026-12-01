@@ -49,7 +49,9 @@ for r in (intake_router, extractor_router, assessor_router, feeds_router, store.
     app.include_router(r)
 
 _rate_limiter = SlidingWindowRateLimiter()
-_RATE_LIMIT_RE = re.compile(r"^(/demo/seed/|/cases/[^/]+/(evidence(/[^/]+/product)?|explore)$|/scan/|/extract$|/assistant/chat$|/analyze$)")
+_RATE_LIMIT_RE = re.compile(
+    r"^(/demo/seed/|/assistant/sessions$|/assistant/session/[^/]+$|/cases/[^/]+/(evidence(/[^/]+/product)?|explore)$|/scan/|/extract$|/assistant/chat$|/analyze$)"
+)
 
 
 def warm_cases() -> None:
@@ -70,6 +72,19 @@ def warm_cases() -> None:
 
 
 @app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    if request.method in ("POST", "PATCH", "DELETE") and _RATE_LIMIT_RE.match(request.url.path):
+        allowed, retry_after = _rate_limiter.allow(client_ip(request))
+        if not allowed:
+            return JSONResponse(
+                {"detail": "Quá nhiều yêu cầu từ IP này trong 1 phút. Vui lòng thử lại sau."},
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def require_password(request: Request, call_next):
     password = os.environ.get("SITE_PASSWORD")
     if password and request.url.path != "/healthz":
@@ -80,19 +95,6 @@ async def require_password(request: Request, call_next):
             given = ""
         if scheme != "Basic" or not secrets.compare_digest(given.encode(), password.encode()):
             return PlainTextResponse("unauthorized", status_code=401)
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def rate_limit_middleware(request: Request, call_next):
-    if request.method == "POST" and _RATE_LIMIT_RE.match(request.url.path):
-        allowed, retry_after = _rate_limiter.allow(client_ip(request))
-        if not allowed:
-            return JSONResponse(
-                {"detail": "Quá nhiều yêu cầu từ IP này trong 1 phút. Vui lòng thử lại sau."},
-                status_code=429,
-                headers={"Retry-After": str(retry_after)},
-            )
     return await call_next(request)
 
 

@@ -99,6 +99,8 @@ def test_rate_limit_regex_and_warm_cases_limit(monkeypatch):
     rx = api._RATE_LIMIT_RE
     for path in (
         "/demo/seed/thinkpad_trap",
+        "/assistant/sessions",
+        "/assistant/session/abc",
         "/cases/abc/evidence",
         "/cases/abc/evidence/art1/product",
         "/cases/abc/explore",
@@ -109,7 +111,7 @@ def test_rate_limit_regex_and_warm_cases_limit(monkeypatch):
         "/analyze",
     ):
         assert rx.match(path), f"expected rate-limit match for {path}"
-    for path in ("/healthz", "/assess/abc", "/assistant/sessions", "/cases/abc/evidence/art1/other"):
+    for path in ("/healthz", "/assess/abc", "/cases/abc/evidence/art1/other"):
         assert not rx.match(path), f"unexpected rate-limit match for {path}"
 
     monkeypatch.setenv("WARM_CASES_LIMIT", "2")
@@ -198,7 +200,7 @@ def test_explore_probe_image_fallback_vision_flags_and_label(monkeypatch):
     cfg_off = Config()
     cfg_off.assistant.allow_network = False
     out_off, _ = E._probe_image("https://shop.vn/p.png", cfg_off)
-    assert out_off["status"] == "ok"
+    assert out_off["status"] == "not_checked"
     assert called == {"rev": 0, "vis": 0}
 
     cfg_on = Config()
@@ -211,14 +213,16 @@ def test_explore_probe_image_fallback_vision_flags_and_label(monkeypatch):
 
 
 def test_explore_case_skips_persisting_all_error_or_not_checked(monkeypatch):
+    from datetime import datetime, timedelta, timezone
     from assessor import explore as E
 
     class FakeStore:
-        def __init__(self):
+        def __init__(self, basis="e1"):
             self.saved = None
+            self.basis = basis
 
         def get_attachments(self, sid):
-            return [{"artifact_id": "e1"}]
+            return [{"artifact_id": x} for x in self.basis.split(",") if x]
 
         def get_artifact_json(self, sid, aid):
             return '{"urls": [{"href": "https://shop.vn"}]}'
@@ -230,7 +234,22 @@ def test_explore_case_skips_persisting_all_error_or_not_checked(monkeypatch):
     st_err = FakeStore()
     nodes = E.explore_case(st_err, "s1", Config())
     assert len(nodes) == 1 and nodes[0]["status"] == "tool_error"
-    assert st_err.saved is None
+    assert st_err.saved is not None and st_err.saved[0] == "e1"
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old_iso = (datetime.now(timezone.utc) - timedelta(seconds=95)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert E.is_exploration_fresh({"based_on": "e1", "nodes": nodes, "created": now_iso}, "e1") is True
+    assert E.is_exploration_fresh({"based_on": "e1", "nodes": nodes, "created": old_iso}, "e1") is False
+
+    st_stale = FakeStore()
+
+    def mutate_basis(n, c):
+        st_stale.basis = "e1,e2"
+        return {"status": "ok", "score": 0.0, "signs": []}, []
+
+    monkeypatch.setattr(E, "_probe", mutate_basis)
+    E.explore_case(st_stale, "s1", Config())
+    assert st_stale.saved is None
 
     monkeypatch.setattr(E, "_probe", lambda n, c: ({"status": "ok", "score": 0.0, "signs": []}, []))
     st_ok = FakeStore()
@@ -284,10 +303,18 @@ def test_case_json_skips_tool_error_and_invalidates_on_intel_bump(tmp_path, monk
             )
 
         monkeypatch.setattr(am, "assess_case", fake_assess)
+        am._ERR_CASE_CACHE.clear()
         am.case_json(st, sid, cfg)
         am.case_json(st, sid, cfg)
-        assert runs == 2  # tool_error was not persisted
+        assert runs == 1  # cached transiently in _ERR_CASE_CACHE
+        assert st.get_assessment(sid) is None  # tool_error was not persisted in SQLite
 
+        am._ERR_CASE_CACHE.clear()
+        am.case_json(st, sid, cfg)
+        assert runs == 2
+        assert st.get_assessment(sid) is None
+
+        am._ERR_CASE_CACHE.clear()
         emit_error = False
         am.case_json(st, sid, cfg)
         am.case_json(st, sid, cfg)

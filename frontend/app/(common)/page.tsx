@@ -44,9 +44,14 @@ export default function HomePage() {
 	const [seeding, setSeeding] = useState<string | null>(null);
 	const mounted = useRef(true);
 
-	useEffect(() => () => { mounted.current = false; }, []);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
-	const start = async (text: string, evidence: string, files: File[]) => {
+	const start = async (text: string, evidence: string, files: File[]): Promise<boolean> => {
 		setBusy(true);
 		let navigated = false;
 		try {
@@ -55,8 +60,10 @@ export default function HomePage() {
 			upsertCase(c);
 			navigated = true;
 			router.push(`/case/${encodeURIComponent(c.id)}`);
+			return true;
 		} catch (e) {
 			toast(errorText(e));
+			return false;
 		} finally {
 			if (mounted.current && !navigated) setBusy(false);
 			else if (navigated) setTimeout(() => mounted.current && setBusy(false), 4000);

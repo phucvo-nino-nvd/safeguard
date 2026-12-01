@@ -17,7 +17,7 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 		id: 'cloud',
 		title: 'Chế độ Cloud Online (Khuyên dùng)',
 		desc: 'Dùng OpenRouter + Datalab Cloud OCR + AI Vision & tra cứu giá trực tuyến.',
-		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_web_fetch: true, allow_cloud_ocr: true, allow_vision: false },
+		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_web_fetch: true, allow_cloud_ocr: true, allow_vision: true },
 	},
 	{
 		id: 'local',
@@ -41,9 +41,30 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 	const hasKey = status?.datalab_key !== false;
 
 	useEffect(() => {
+		let active = true;
 		setError('');
-		getSettings().then(setValues, (e) => setError(errorText(e)));
-		if (!privacy) getOllamaModels().then(setOllamaInfo, () => {});
+		getSettings().then(
+			(v) => {
+				if (!active) return;
+				setError('');
+				setValues(v);
+			},
+			(e) => {
+				if (!active) return;
+				setError(errorText(e));
+			},
+		);
+		if (!privacy) {
+			getOllamaModels().then(
+				(info) => {
+					if (active) setOllamaInfo(info);
+				},
+				() => {},
+			);
+		}
+		return () => {
+			active = false;
+		};
 	}, [privacy, retryKey]);
 
 	if (error || !values)

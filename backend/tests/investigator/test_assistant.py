@@ -329,7 +329,7 @@ def test_settings_rejects_bad_type(tmp):
 
 # -- vision gating -----------------------------------------------------------
 def test_vision_only_when_permitted(tmp):
-    cfg = _cfg(tmp)
+    cfg = _cfg(tmp, allow_vision=False)
     atts = [{"kind": "image", "image_b64": "B64DATA", "artifact_id": "a1"}]
     client = MockLlmClient(cfg, [ChatResult(content="ok")])
     _run(cfg, client, "look", atts)
