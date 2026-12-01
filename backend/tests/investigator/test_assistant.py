@@ -233,6 +233,9 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         assert case["verdict"] == "high_risk"
         assert "TXN_OTP_REQUEST" in {f["id"] for f in case["findings"]}
         assert {"type": "status", "stage": "extracting"} in events
+        stages = [e["name"] for e in events if e.get("stage") == "assessing"]
+        assert stages == ["detect", "lookup", "score"]
+        assert events.index({"type": "status", "stage": "assessing", "name": "score"}) < events.index(next(e for e in events if e["type"] == "case"))
         note = next(m["content"] for _, msgs in client.history for m in msgs if str(m["content"]).startswith("<case>"))
         assert note.count("</case>") == 1  # the seller's quote cannot close the block
         assert len(store.get_facts(sid)) == 1
@@ -241,6 +244,7 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         client.script.append(ChatResult(content="vẫn rủi ro cao"))
         events = list(Assistant(cfg, store, client=client).run(sid, "thế giờ sao"))
         assert {"type": "status", "stage": "extracting"} not in events and len(store.get_facts(sid)) == 1
+        assert not any(e.get("stage") == "assessing" for e in events)
         last = client.history[-1][1]
         assert str(last[-2]["content"]).startswith("<case>") and last[-1] == {"role": "user", "content": "thế giờ sao"}
         assert '"score"' not in str(last[-2]["content"])

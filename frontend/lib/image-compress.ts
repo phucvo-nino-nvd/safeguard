@@ -26,22 +26,6 @@ export function scaledDimensions(width: number, height: number, maxDim = MAX_CLI
 	};
 }
 
-function loadHtmlImage(file: File): Promise<HTMLImageElement> {
-	return new Promise((resolve, reject) => {
-		const url = URL.createObjectURL(file);
-		const img = new Image();
-		img.onload = () => {
-			URL.revokeObjectURL(url);
-			resolve(img);
-		};
-		img.onerror = () => {
-			URL.revokeObjectURL(url);
-			reject(new Error('Failed to decode image'));
-		};
-		img.src = url;
-	});
-}
-
 async function renderCompressedJpeg(source: CanvasImageSource, width: number, height: number, file: File): Promise<File> {
 	const target = scaledDimensions(width, height);
 	const canvas = document.createElement('canvas');
@@ -68,26 +52,16 @@ async function renderCompressedJpeg(source: CanvasImageSource, width: number, he
 export async function compressImageIfNeeded(file: File): Promise<File> {
 	if (!isImageFilenameOrMime(file.name, file.type)) return file;
 	if (file.type === 'image/gif' || GIF_EXT_RE.test(file.name)) return file;
-	if (typeof document === 'undefined') return file;
-
 	try {
-		if (typeof createImageBitmap === 'function') {
-			const bitmap = await createImageBitmap(file);
-			try {
-				if (!bitmap.width || !bitmap.height || !shouldCompressImage(bitmap.width, bitmap.height, file.size)) {
-					return file;
-				}
-				return await renderCompressedJpeg(bitmap, bitmap.width, bitmap.height, file);
-			} finally {
-				bitmap.close();
+		const bitmap = await createImageBitmap(file);
+		try {
+			if (!bitmap.width || !bitmap.height || !shouldCompressImage(bitmap.width, bitmap.height, file.size)) {
+				return file;
 			}
+			return await renderCompressedJpeg(bitmap, bitmap.width, bitmap.height, file);
+		} finally {
+			bitmap.close();
 		}
-
-		const img = await loadHtmlImage(file);
-		if (!img.naturalWidth || !img.naturalHeight || !shouldCompressImage(img.naturalWidth, img.naturalHeight, file.size)) {
-			return file;
-		}
-		return await renderCompressedJpeg(img, img.naturalWidth, img.naturalHeight, file);
 	} catch {
 		return file;
 	}

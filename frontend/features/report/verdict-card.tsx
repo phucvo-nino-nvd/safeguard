@@ -7,14 +7,30 @@ import { Art, Logo, StageArt, type LogoKey } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { EMAIL_ONLY, FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
-	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
+	assess, confirmProduct, evidenceImageUrl, explore, staticReportUrl,
 	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate,
 } from '@/shared/api/client';
-import { useDeepProbe } from './deep-probe';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
 import s from './report.module.css';
+
+const probing = new Set<string>();
+
+function useDeepProbe(caseId: string, a: Assessment, onAssess: (a: Assessment) => void) {
+	const checks = a.checks ?? [];
+	const done = checks.some((c) => c.check === 'deep_probe');
+	const seedable = checks.some((c) => c.kind === 'domain' || c.kind === 'link');
+	useEffect(() => {
+		if (done || !seedable || probing.has(caseId)) return;
+		probing.add(caseId);
+		explore(caseId)
+			.then(() => assess(caseId))
+			.then(onAssess)
+			.catch(() => {})
+			.finally(() => probing.delete(caseId));
+	}, [caseId, done, seedable]);
+}
 
 const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán', product: 'Sản phẩm' };
 
@@ -66,7 +82,14 @@ function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGa
 	const chatAmt = formatVnd(gate.amount_vnd);
 	const qrAmt = formatVnd(gate.qr_amount_vnd);
 	const qrHigher = gate.qr_amount_vnd != null && gate.amount_vnd != null && gate.qr_amount_vnd > gate.amount_vnd;
-	const hasMeta = Boolean(gate.bank_name || gate.account_number || gate.account_holder || chatAmt || qrAmt || gate.purpose);
+	const meta = [
+		['Ngân hàng', gate.bank_name],
+		['STK', gate.account_number],
+		['Chủ TK', gate.account_holder],
+		['Tiền trong chat', chatAmt],
+		['Tiền trong QR', qrAmt && <>{qrAmt}{qrHigher && <span className={s.gateWarn}>Lệch cao hơn thỏa thuận</span>}</>],
+		['Nội dung CK', gate.purpose],
+	].filter(([, x]) => x);
 	return (
 		<section className={s.gate} data-gate={gate.action} aria-label="Cổng quyết định trước khi chuyển tiền">
 			<div className={s.gateHead}>
@@ -74,47 +97,14 @@ function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGa
 				<b>{gate.title}</b>
 			</div>
 			<p>{gate.detail}</p>
-			{hasMeta && (
+			{meta.length > 0 && (
 				<dl className={s.gateMeta}>
-					{gate.bank_name && (
-						<div>
-							<dt>Ngân hàng</dt>
-							<dd>{gate.bank_name}</dd>
+					{meta.map(([k, x]) => (
+						<div key={String(k)}>
+							<dt>{k}</dt>
+							<dd>{x}</dd>
 						</div>
-					)}
-					{gate.account_number && (
-						<div>
-							<dt>STK</dt>
-							<dd>{gate.account_number}</dd>
-						</div>
-					)}
-					{gate.account_holder && (
-						<div>
-							<dt>Chủ TK</dt>
-							<dd>{gate.account_holder}</dd>
-						</div>
-					)}
-					{chatAmt && (
-						<div>
-							<dt>Tiền trong chat</dt>
-							<dd>{chatAmt}</dd>
-						</div>
-					)}
-					{qrAmt && (
-						<div>
-							<dt>Tiền trong QR</dt>
-							<dd>
-								{qrAmt}
-								{qrHigher && <span className={s.gateWarn}>Lệch cao hơn thỏa thuận</span>}
-							</dd>
-						</div>
-					)}
-					{gate.purpose && (
-						<div>
-							<dt>Nội dung CK</dt>
-							<dd>{gate.purpose}</dd>
-						</div>
-					)}
+					))}
 				</dl>
 			)}
 			<a className={s.gateLink} href={staticReportUrl(caseId)} target="_blank" rel="noopener">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
 import { GlassIcon, Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
@@ -67,7 +67,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 	const mediaRecRef = useRef<MediaRecorder | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
-	const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const timerRef = useRef<ReturnType<typeof setInterval>>();
 	const net = !!status?.permissions?.allow_network;
 	const empty = !text.trim() && !evid.trim() && !files.length;
 
@@ -88,15 +88,13 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			document.removeEventListener('keydown', onKey);
 		};
 	}, [lib]);
-	useEffect(() => {
-		return () => {
-			if (timerRef.current) clearInterval(timerRef.current);
-			if (mediaRecRef.current) {
-				mediaRecRef.current.onstop = null;
-				if (mediaRecRef.current.state !== 'inactive') mediaRecRef.current.stop();
-			}
-			streamRef.current?.getTracks().forEach((t) => t.stop());
-		};
+	useEffect(() => () => {
+		clearInterval(timerRef.current);
+		if (mediaRecRef.current) {
+			mediaRecRef.current.onstop = null;
+			stopRec();
+		}
+		streamRef.current?.getTracks().forEach((t) => t.stop());
 	}, []);
 
 	const submit = (e?: FormEvent) => {
@@ -112,23 +110,18 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		setFiles([]);
 		setProd(new Set());
 	};
+	const enter = (e: KeyEvent<HTMLTextAreaElement>) => {
+		if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+			e.preventDefault();
+			submit();
+		}
+	};
 	const add = async (list: FileList | null) => {
-		const incoming = list ? Array.from(list) : [];
-		if (!incoming.length) return;
-		const accepted: File[] = [];
-		let skippedAudio = 0;
-		for (const f of incoming) {
-			if (!isImageFilenameOrMime(f.name, f.type) && isAudioFile(f) && f.size > MAX_AUDIO_BYTES) {
-				skippedAudio += 1;
-				continue;
-			}
-			accepted.push(f);
-		}
-		if (skippedAudio > 0) {
-			toast('Tệp ghi âm vượt quá 15MB. Vui lòng cắt ngắn hoặc nén nhỏ hơn trước khi gửi.');
-		}
+		const incoming = Array.from(list ?? []);
+		const accepted = incoming.filter((f) => isImageFilenameOrMime(f.name, f.type) || !isAudioFile(f) || f.size <= MAX_AUDIO_BYTES);
+		if (accepted.length < incoming.length) toast('Tệp ghi âm vượt quá 15MB. Vui lòng cắt ngắn hoặc nén nhỏ hơn trước khi gửi.');
 		if (!accepted.length) return;
-		const processed = await Promise.all(accepted.map((f) => compressImageIfNeeded(f)));
+		const processed = await Promise.all(accepted.map(compressImageIfNeeded));
 		setFiles((prev) => [...prev, ...processed]);
 	};
 	const setNet = async (on: boolean) => {
@@ -143,14 +136,12 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 		}
 	};
 
+	const stopRec = () => {
+		if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') mediaRecRef.current.stop();
+	};
 	const toggleRecord = async () => {
-		if (recording) {
-			if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
-				mediaRecRef.current.stop();
-			}
-			return;
-		}
-		if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+		if (recording) return stopRec();
+		if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
 			toast('Không bật được micro (hoặc bị từ chối quyền). Hãy bấm nút + để tải file ghi âm .mp3/.wav/.m4a.');
 			return;
 		}
@@ -158,22 +149,15 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
 			streamRef.current = stream;
 			chunksRef.current = [];
-			const mime = MediaRecorder.isTypeSupported?.('audio/webm')
-				? 'audio/webm'
-				: MediaRecorder.isTypeSupported?.('audio/ogg')
-					? 'audio/ogg'
-					: 'audio/mp4';
-			const ext = mime === 'audio/webm' ? 'webm' : mime === 'audio/ogg' ? 'ogg' : 'm4a';
-			const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported?.(mime) ? { mimeType: mime } : undefined);
+			const mime = ['audio/webm', 'audio/ogg'].find((m) => MediaRecorder.isTypeSupported(m)) ?? 'audio/mp4';
+			const ext = mime === 'audio/mp4' ? 'm4a' : mime.slice(6);
+			const rec = new MediaRecorder(stream, MediaRecorder.isTypeSupported(mime) ? { mimeType: mime } : undefined);
 			mediaRecRef.current = rec;
 			rec.ondataavailable = (e) => {
 				if (e.data.size > 0) chunksRef.current.push(e.data);
 			};
 			rec.onstop = () => {
-				if (timerRef.current) {
-					clearInterval(timerRef.current);
-					timerRef.current = null;
-				}
+				clearInterval(timerRef.current);
 				streamRef.current?.getTracks().forEach((t) => t.stop());
 				streamRef.current = null;
 				mediaRecRef.current = null;
@@ -198,13 +182,8 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 				elapsed += 1;
 				setRecSeconds(elapsed);
 				if (elapsed >= MAX_REC_SECONDS) {
-					if (timerRef.current) {
-						clearInterval(timerRef.current);
-						timerRef.current = null;
-					}
-					if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
-						mediaRecRef.current.stop();
-					}
+					clearInterval(timerRef.current);
+					stopRec();
 					toast(`Đã đạt giới hạn ghi âm ${formatSecs(MAX_REC_SECONDS)} và tự động dừng.`);
 				}
 			}, 1000);
@@ -257,12 +236,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 							aria-label="Bằng chứng"
 							onChange={(e) => setEvid(e.target.value)}
 							onPaste={(e) => void add(e.clipboardData.files)}
-							onKeyDown={(e) => {
-								if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-									e.preventDefault();
-									submit();
-								}
-							}}
+							onKeyDown={enter}
 						/>
 					</div>
 					{files.length > 0 && (
@@ -315,12 +289,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 						aria-label="Tin nhắn"
 						onChange={(e) => setText(e.target.value)}
 						onPaste={(e) => void add(e.clipboardData.files)}
-						onKeyDown={(e) => {
-							if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-								e.preventDefault();
-								submit();
-							}
-						}}
+						onKeyDown={enter}
 					/>
 					<div className={s.row}>
 						{net && (

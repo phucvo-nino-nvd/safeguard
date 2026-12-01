@@ -62,6 +62,10 @@ export function Shell({ children }: { children: ReactNode }) {
 		else setCollapsed((c) => !c);
 	}, []);
 	const openCallShield = useCallback(() => setShieldOpen(true), []);
+	const closeMenu = () => {
+		setMenu(null);
+		setConfirmDeleteId(null);
+	};
 	const handleRecordCta = useCallback(() => {
 		setShieldOpen(false);
 		const focusEvidence = () => {
@@ -87,16 +91,10 @@ export function Shell({ children }: { children: ReactNode }) {
 				e.preventDefault();
 				setNav(true);
 				findRef.current?.focus();
-			} else if (e.key === 'Escape') {
-				setMenu(null);
-				setConfirmDeleteId(null);
-			}
+			} else if (e.key === 'Escape') closeMenu();
 		};
 		const click = (e: MouseEvent) => {
-			if (!(e.target as Element).closest?.('[data-case-menu]')) {
-				setMenu(null);
-				setConfirmDeleteId(null);
-			}
+			if (!(e.target as Element).closest?.('[data-case-menu]')) closeMenu();
 		};
 		document.addEventListener('keydown', key);
 		document.addEventListener('click', click);
@@ -118,8 +116,7 @@ export function Shell({ children }: { children: ReactNode }) {
 		}
 	};
 	const confirmRemove = async (c: CaseSummary) => {
-		setMenu(null);
-		setConfirmDeleteId(null);
+		closeMenu();
 		try {
 			await deleteCase(c.id);
 			setCases((prev) => prev?.filter((x) => x.id !== c.id) ?? prev);
@@ -171,7 +168,7 @@ export function Shell({ children }: { children: ReactNode }) {
 														e.preventDefault();
 														void commitRename(c);
 													}}
-													style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 4px' }}
+													className={s.rename}
 												>
 													<input
 														autoFocus
@@ -184,24 +181,12 @@ export function Shell({ children }: { children: ReactNode }) {
 																setEditingId(null);
 															}
 														}}
-														style={{
-															flex: 1,
-															minWidth: 0,
-															height: 32,
-															padding: '0 8px',
-															borderRadius: 8,
-															background: '#ffffff10',
-															border: '1px solid var(--bd-3)',
-															color: 'var(--fg)',
-															fontSize: 13.5,
-														}}
 													/>
 													<button
 														type="submit"
 														aria-label="Lưu tên vụ"
 														title="Lưu"
 														disabled={!editingTitle.trim()}
-														style={{ width: 28, height: 28, display: 'grid', placeItems: 'center', borderRadius: 8, border: 0, background: 'none', color: 'var(--fg)', cursor: 'pointer' }}
 													>
 														<Icon name="check" />
 													</button>
@@ -210,7 +195,6 @@ export function Shell({ children }: { children: ReactNode }) {
 														aria-label="Huỷ đổi tên"
 														title="Huỷ"
 														onClick={() => setEditingId(null)}
-														style={{ width: 28, height: 28, display: 'grid', placeItems: 'center', borderRadius: 8, border: 0, background: 'none', color: 'var(--muted)', cursor: 'pointer' }}
 													>
 														<Icon name="x" />
 													</button>
@@ -260,8 +244,7 @@ export function Shell({ children }: { children: ReactNode }) {
 																		type="button"
 																		role="menuitem"
 																		onClick={() => {
-																			setMenu(null);
-																			setConfirmDeleteId(null);
+																			closeMenu();
 																			setEditingId(c.id);
 																			setEditingTitle(c.title);
 																		}}

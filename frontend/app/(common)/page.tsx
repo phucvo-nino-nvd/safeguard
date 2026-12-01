@@ -1,12 +1,13 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useToast } from '@/components/toast';
 import { Composer } from '@/features/composer/composer';
 import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { handOff } from '@/features/thread/handoff';
-import { cx, errorText } from '@/lib/format';
+import { Status } from '@/features/thread/markdown';
+import { errorText } from '@/lib/format';
 import { createCase } from '@/shared/api/client';
 import s from '@/features/thread/thread.module.css';
 
@@ -17,24 +18,18 @@ export default function HomePage() {
 	const toast = useToast();
 	const { upsertCase } = useShell();
 	const [busy, setBusy] = useState(false);
-	const mounted = useRef(true);
-
-	useEffect(() => () => { mounted.current = false; }, []);
 
 	const start = async (text: string, evidence: string, files: File[]) => {
 		setBusy(true);
-		let navigated = false;
 		try {
 			const c = await createCase(titleOf(text, evidence, files));
 			handOff({ caseId: c.id, text, evidence, files });
 			upsertCase(c);
-			navigated = true;
 			router.push(`/case/${encodeURIComponent(c.id)}`);
+			setTimeout(() => setBusy(false), 4000);
 		} catch (e) {
 			toast(errorText(e));
-		} finally {
-			if (mounted.current && !navigated) setBusy(false);
-			else if (navigated) setTimeout(() => mounted.current && setBusy(false), 4000);
+			setBusy(false);
 		}
 	};
 
@@ -45,12 +40,7 @@ export default function HomePage() {
 				<div className={s.home}>
 					<h1>Hôm nay bạn định mua gì?</h1>
 					<Composer busy={busy} onSend={start} placeholder="Bạn muốn hỏi gì về giao dịch này?" autoFocus />
-					{busy && (
-						<p className={s.status} role="status">
-							<span className={s.typing} />
-							Đang khởi tạo hồ sơ…
-						</p>
-					)}
+					{busy && <Status text="Đang khởi tạo hồ sơ…" />}
 				</div>
 			</Stage>
 			<Foot />

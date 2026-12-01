@@ -131,15 +131,19 @@
 	gap: 8px;
 }
 
-.questionItem {
+.questionItem,
+.scriptCard {
 	display: flex;
-	align-items: flex-start;
 	gap: 10px;
 	padding: 11px 13px;
 	border-radius: 12px;
 	background: var(--glass);
 	border: 1px solid var(--bd);
 	box-shadow: var(--gtop);
+}
+
+.questionItem {
+	align-items: flex-start;
 	font-size: 14px;
 	line-height: 1.5;
 	color: var(--fg-2);
@@ -167,15 +171,9 @@
 }
 
 .scriptCard {
-	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 11px 13px;
-	border-radius: 12px;
-	background: var(--glass);
-	border: 1px solid var(--bd);
-	box-shadow: var(--gtop);
 }
 
 .scriptCard p {

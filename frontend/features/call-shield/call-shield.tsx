@@ -28,16 +28,15 @@ type Props = {
 export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 	const toast = useToast();
 	const [copied, setCopied] = useState<number | null>(null);
-	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const timerRef = useRef<ReturnType<typeof setTimeout>>();
 	const drawerRef = useRef<HTMLDivElement>(null);
 	const closeRef = useRef<HTMLButtonElement>(null);
-	const prevFocusRef = useRef<HTMLElement | null>(null);
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 
 	useEffect(() => {
 		if (!open) return;
-		prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const prevFocus = document.activeElement as HTMLElement | null;
 		closeRef.current?.focus();
 
 		const onKey = (e: KeyboardEvent) => {
@@ -65,16 +64,11 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 		document.addEventListener('keydown', onKey);
 		return () => {
 			document.removeEventListener('keydown', onKey);
-			prevFocusRef.current?.focus?.();
-			prevFocusRef.current = null;
+			prevFocus?.focus?.();
 		};
 	}, [open]);
 
-	useEffect(() => {
-		return () => {
-			if (timerRef.current) clearTimeout(timerRef.current);
-		};
-	}, []);
+	useEffect(() => () => clearTimeout(timerRef.current), []);
 
 	if (!open) return null;
 
@@ -82,7 +76,7 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 		try {
 			await navigator.clipboard.writeText(text);
 			setCopied(idx);
-			if (timerRef.current) clearTimeout(timerRef.current);
+			clearTimeout(timerRef.current);
 			timerRef.current = setTimeout(() => setCopied(null), 1800);
 			toast('Đã chép câu thoái thác.', true);
 		} catch {

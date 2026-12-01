@@ -39,6 +39,10 @@
 .pop button:hover, .pop button:focus-visible { background: #ffffff12; }
 .pop :global(.ic) { width: 16px; height: 16px; }
 .danger { color: #ff6b6b; }
+.rename { display: flex; align-items: center; gap: 4px; padding: 2px 4px; }
+.rename input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border-radius: 8px; background: #ffffff10; border: 1px solid var(--bd-3); color: var(--fg); font-size: 13.5px; }
+.rename button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; border: 0; background: none; color: var(--fg); cursor: pointer; }
+.rename button[type='button'] { color: var(--muted); }
 .sideFoot { padding: 4px 12px 12px; flex: none; }
 .user { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 10px; }
 .user > span:last-child { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }

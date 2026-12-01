@@ -82,17 +82,14 @@ export type ChatEvent =
 	| { type: 'done'; content?: string }
 	| { type: 'error'; error: string };
 
+const fail = async (res: Response) => {
+	const detail = (await res.json().catch(() => null))?.detail || res.statusText;
+	return new Error(`${res.status} · ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
+};
+
 async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
-	const res = await fetch(`${BASE}${path}`, signal ? { ...init, signal } : init);
-	if (!res.ok) {
-		let detail: unknown = res.statusText;
-		try {
-			detail = (await res.json()).detail || detail;
-		} catch {
-			// not JSON
-		}
-		throw new Error(`${res.status} · ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
-	}
+	const res = await fetch(`${BASE}${path}`, { ...init, signal });
+	if (!res.ok) throw await fail(res);
 	return res.json() as Promise<T>;
 }
 
@@ -156,17 +153,13 @@ export type Added = { artifact_id: string; kind: string; verdict: string; score:
 export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal) =>
 	forget(caseId, request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal));
 
-
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
 export const streamChat = (caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) =>
 	forget(caseId, chat(caseId, message, onEvent, signal, editTurn));
 
 async function chat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {
 	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message, edit_turn: editTurn }), signal });
-	if (!res.ok || !res.body) {
-		const detail = (await res.json().catch(() => null))?.detail;
-		throw new Error(`${res.status} · ${detail || res.statusText}`);
-	}
+	if (!res.ok || !res.body) throw await fail(res);
 	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 	let buffer = '';
 	for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {

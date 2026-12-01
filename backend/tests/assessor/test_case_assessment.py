@@ -405,8 +405,13 @@ def test_warming_assesses_every_case_and_survives_a_broken_one(monkeypatch):
 def test_saved_verdict_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     runs = []
-    real = am.assess_case
-    monkeypatch.setattr(am, "assess_case", lambda *a: runs.append(1) or real(*a))
+    real = am.assess_steps
+
+    def counted(*a):
+        runs.append(1)
+        return (yield from real(*a))
+
+    monkeypatch.setattr(am, "assess_steps", counted)
     first = am.case_json(st, sid, cfg)
     assert am.case_json(st, sid, cfg) == first and len(runs) == 1
     st.add_attachment(sid, "e2", "f2.txt", "text", text="Chuyển cọc trước 50% nhé")
@@ -414,3 +419,16 @@ def test_saved_verdict_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
     cfg.assistant.allow_network = not cfg.assistant.allow_network
     am.case_json(st, sid, cfg)
     assert len(runs) == 3
+
+
+def test_assessment_reports_its_stages_in_order(tmp_path):
+    cfg, st, sid = _case(tmp_path)
+    steps, seen = am.assess_steps(st, sid, cfg), []
+    try:
+        while True:
+            seen.append(next(steps))
+    except StopIteration as stop:
+        assert stop.value.verdict
+    assert seen == ["detect", "lookup", "score"]
+    assert list(am.case_steps(st, sid, cfg)) == ["detect", "lookup", "score"]
+    assert list(am.case_steps(st, sid, cfg)) == []

@@ -896,11 +896,25 @@ def _timeout_bank_checks(facts: Optional[TransactionFacts], vietqrs: list[dict])
     ]
 
 
+def _drain(steps):
+    try:
+        while True:
+            next(steps)
+    except StopIteration as stop:
+        return stop.value
+
+
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
+    return _drain(assess_steps(store, session_id, config))
+
+
+def assess_steps(store: SessionStore, session_id: str, config: Config):
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
     Deterministic, no LLM call: it reads what the evidence upload and /extract stored.
+    Generator: yields each stage ("detect", "lookup", "score") as it starts, returns the CaseAssessment.
     """
+    yield "detect"
     atts = store.get_attachments(session_id)
     engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
@@ -920,6 +934,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                 product_visions=product_visions,
             )
         ]
+    yield "lookup"
     pool = ThreadPoolExecutor(max_workers=2)
     try:
         deadline = time.monotonic() + _LIVE_LOOKUP_TIMEOUT
@@ -954,6 +969,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     linked = exploration_finding(probe_nodes)
     if linked:
         tagged.append((linked, None))
+    yield "score"
     findings = _dedupe(_drop_overlaps(tagged, engine), engine)
     scored = engine.score(findings)
     if any(f.id == "IMAGE_VISUAL_MISMATCH" for f in findings):
@@ -1014,14 +1030,18 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     )
 
 
-def case_json(store: SessionStore, session_id: str, config: Config) -> str:
+def case_steps(store: SessionStore, session_id: str, config: Config):
     salt = f"{_BOOT}:{config.model_dump_json()}"
     saved = store.get_assessment(session_id)
     if saved and saved[0] == store.inputs_stamp(session_id, salt):
         return saved[1]
-    data = assess_case(store, session_id, config).model_dump_json()
+    data = (yield from assess_steps(store, session_id, config)).model_dump_json()
     store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
     return data
+
+
+def case_json(store: SessionStore, session_id: str, config: Config) -> str:
+    return _drain(case_steps(store, session_id, config))
 
 
 def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
