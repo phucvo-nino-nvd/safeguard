@@ -16,6 +16,7 @@ datalab-python-sdk>=0.5   # cloud OCR (opt-in in Settings; reads DATALAB_API_KEY
 tldextract>=5.1           # registrable domain from the bundled public-suffix list (incl. github.io-style hosts)
 opencv-python-headless>=4.8  # image size for OCR boxes, screenshot preprocess, QR decode
 dnspython>=2.4            # DNS step of the live link check (A/MX/NS records of the destination)
+clerk-backend-api>=7.1.0,<8  # verifies the Clerk session token on every API request
 
 # Optional extras (each analyzer degrades gracefully without them) — uncomment as needed:
 # Email auth revalidation: pyspf>=2.0.14 dkimpy>=1.1

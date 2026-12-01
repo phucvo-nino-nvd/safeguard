@@ -1,5 +1,6 @@
 'use client';
 
+import { UserButton, useUser } from '@clerk/nextjs';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -35,6 +36,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const path = usePathname();
 	const router = useRouter();
 	const toast = useToast();
+	const { user } = useUser();
 	const [cases, setCases] = useState<CaseSummary[] | null>(null);
 	const [status, setStatus] = useState<AssistantStatus | null>(null);
 	const [nav, setNav] = useState(false);
@@ -283,10 +285,10 @@ export function Shell({ children }: { children: ReactNode }) {
 					</nav>
 					<div className={s.sideFoot}>
 						<div className={s.user}>
-							<span className={s.av}>B</span>
+							<UserButton />
 							<span>
-								<b>Bạn</b>
-								<small>Dữ liệu lưu trên máy này</small>
+								<b>{user?.firstName || user?.username || user?.primaryEmailAddress?.emailAddress || 'Bạn'}</b>
+								<small>Chỉ bạn thấy các vụ của mình</small>
 							</span>
 						</div>
 					</div>

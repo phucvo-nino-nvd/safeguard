@@ -1,0 +1,35 @@
+from fastapi.testclient import TestClient
+
+import api.main as api_main
+import store.main as store_main
+from api.main import app
+
+
+def test_each_user_only_sees_and_opens_their_own_cases(tmp_path, monkeypatch):
+    monkeypatch.setattr(store_main, "ROOT", tmp_path)
+    monkeypatch.setenv("CLERK_SECRET_KEY", "sk_test")
+    monkeypatch.setattr(api_main, "_clerk_user", lambda r, s: {"Bearer ta": "user_a", "Bearer tb": "user_b"}.get(r.headers.get("authorization", "")))
+    c = TestClient(app)
+    a, b = {"authorization": "Bearer ta"}, {"authorization": "Bearer tb"}
+    sid = c.post("/assistant/sessions", data={"title": "vụ của A"}, headers=a).json()["id"]
+    c.post("/assistant/sessions", data={"title": "vụ của B"}, headers=b)
+    assert [s["title"] for s in c.get("/assistant/sessions", headers=a).json()["sessions"]] == ["vụ của A"]
+    assert [s["title"] for s in c.get("/assistant/sessions", headers=b).json()["sessions"]] == ["vụ của B"]
+    assert c.get(f"/assistant/session/{sid}", headers=a).status_code == 200
+    for method, path in [("get", f"/assistant/session/{sid}"), ("delete", f"/assistant/session/{sid}"),
+                         ("get", f"/assess/{sid}"), ("get", f"/assess/{sid}/report")]:
+        assert getattr(c, method)(path, headers=b).status_code == 404, path
+    assert c.post("/assistant/chat", json={"session_id": sid, "message": "hi"}, headers=b).status_code == 404
+    assert c.post("/extract", json={"session_id": sid}, headers=b).status_code == 404
+    assert c.get(f"/assistant/session/{sid}", headers=a).status_code == 200
+    assert c.get("/assistant/sessions").status_code == 401
+    assert c.get("/assistant/sessions", headers={"x-user-id": "user_a"}).status_code == 401
+    assert c.get("/healthz").status_code == 200
+
+
+def test_deployed_backend_without_clerk_key_refuses_instead_of_opening(monkeypatch):
+    monkeypatch.delenv("CLERK_SECRET_KEY", raising=False)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT", "production")
+    c = TestClient(app)
+    assert c.get("/assistant/sessions").status_code == 503
+    assert c.get("/healthz").status_code == 200

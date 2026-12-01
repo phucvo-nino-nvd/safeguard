@@ -28,6 +28,7 @@ const formatSecs = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, 
 type Props = {
 	onSend: (question: string, evidence: string, files: File[]) => void;
 	busy?: boolean;
+	disabled?: boolean;
 	onStop?: () => void;
 	placeholder?: string;
 	autoFocus?: boolean;
@@ -50,7 +51,7 @@ function Thumb({ file }: { file: File }) {
 	return url ? <img src={url} alt={file.name} /> : null;
 }
 
-export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
+export function Composer({ onSend, busy = false, disabled = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
 	const { status, reloadStatus } = useShell();
 	const toast = useToast();
 	const [text, setText] = useState('');
@@ -100,7 +101,7 @@ export function Composer({ onSend, busy = false, onStop, placeholder = 'Hỏi v�
 	const submit = (e?: FormEvent) => {
 		e?.preventDefault();
 		if (busy) return onStop?.();
-		if (empty) return;
+		if (empty || disabled) return;
 		if (status && !status.available && text.trim() && !URLISH.test(text.trim()))
 			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
 		prod.forEach((f) => productPhotos.add(f));

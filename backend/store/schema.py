@@ -3,7 +3,7 @@
 SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, title TEXT, created TEXT NOT NULL, updated TEXT NOT NULL,
-                titled INTEGER NOT NULL DEFAULT 0);
+                titled INTEGER NOT NULL DEFAULT 0, user_id TEXT);
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL, role TEXT NOT NULL,

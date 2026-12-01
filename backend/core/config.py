@@ -167,7 +167,7 @@ class AssistantConfig(BaseModel):
     # --- permissions (network-touching tools also require allow_network) ---
     allow_network: bool = True              # master egress gate for the assistant's tools
     allow_web_search: bool = True
-    allow_web_fetch: bool = False
+    allow_web_fetch: bool = True
     allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "analyze_content", "web_search",

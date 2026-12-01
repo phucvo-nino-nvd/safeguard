@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from collections import OrderedDict
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Optional
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -38,6 +39,7 @@ _IMAGE_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"GIF8"
 _DB_INIT_LOCK = threading.Lock()
 _INITIALIZED_SESSION_DBS: set[str] = set()
 _CACHE_LOCK = threading.Lock()
+CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
 
 
 def _now() -> str:
@@ -91,8 +93,12 @@ class SessionStore:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
         if "result_v" not in have:
             conn.execute("ALTER TABLE attachments ADD COLUMN result_v INTEGER")
-        if "titled" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
+        scols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
+        if "titled" not in scols:
             conn.execute("ALTER TABLE sessions ADD COLUMN titled INTEGER NOT NULL DEFAULT 0")
+        if "user_id" not in scols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sess_user ON sessions(user_id, updated)")
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
@@ -100,24 +106,29 @@ class SessionStore:
         sid, now = uuid.uuid4().hex[:16], _now()
         title = title or "New session"
         conn = self.connect()
+        user = CURRENT_USER.get()
         conn.execute(
-            "INSERT INTO sessions(id,title,created,updated,titled) VALUES(?,?,?,?,?)",
-            (sid, title, now, now, 1 if titled else 0),
+            "INSERT INTO sessions(id,title,created,updated,titled,user_id) VALUES(?,?,?,?,?,?)",
+            (sid, title, now, now, 1 if titled else 0, user),
         )
         conn.commit()
-        total = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        total = conn.execute("SELECT COUNT(*) FROM sessions WHERE user_id IS ?", (user,)).fetchone()[0]
         if total > 150:
             self.prune_old_sessions(150)
         return {"id": sid, "title": title, "created": now, "updated": now}
 
     def list_sessions(self) -> list[dict]:
+        user = CURRENT_USER.get()
         rows = self.connect().execute(
-            "SELECT id,title,created,updated FROM sessions ORDER BY updated DESC").fetchall()
+            "SELECT id,title,created,updated FROM sessions WHERE ? IS NULL OR user_id=? ORDER BY updated DESC",
+            (user, user)).fetchall()
         return [{"id": r[0], "title": r[1], "created": r[2], "updated": r[3]} for r in rows]
 
     def get_session(self, sid: str) -> Optional[dict]:
+        user = CURRENT_USER.get()
         r = self.connect().execute(
-            "SELECT id,title,created,updated FROM sessions WHERE id=?", (sid,)).fetchone()
+            "SELECT id,title,created,updated FROM sessions WHERE id=? AND (? IS NULL OR user_id=?)",
+            (sid, user, user)).fetchone()
         return {"id": r[0], "title": r[1], "created": r[2], "updated": r[3]} if r else None
 
     def delete_session(self, sid: str) -> bool:
@@ -148,8 +159,8 @@ class SessionStore:
         keep = max(0, int(max_sessions))
         conn = self.connect()
         rows = conn.execute(
-            "SELECT id FROM sessions ORDER BY updated DESC LIMIT -1 OFFSET ?",
-            (keep,),
+            "SELECT id FROM sessions WHERE user_id IS ? ORDER BY updated DESC LIMIT -1 OFFSET ?",
+            (CURRENT_USER.get(), keep),
         ).fetchall()
         deleted = 0
         for (sid,) in rows:

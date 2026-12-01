@@ -353,6 +353,9 @@ async def assistant_chat(request: Request):
     if not session_id or not message:
         raise HTTPException(status_code=400, detail="session_id and message required")
     store = open_session_store()
+    if store.get_session(session_id) is None:
+        store.close()
+        raise HTTPException(status_code=404, detail="unknown session")
     assistant = Assistant(settings_store.effective(), store, resolver=get_artifact)
     if not assistant.available():
         store.close()

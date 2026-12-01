@@ -107,7 +107,7 @@ assistant:
   memory_enabled: true
   allow_network: true       # master egress gate for the assistant's tools
   allow_web_search: true
-  allow_web_fetch: false
+  allow_web_fetch: true
   allow_cloud_ocr: true     # upload screenshots to Datalab (also needs allow_network + DATALAB_API_KEY)
   allowed_tools: [analyze_content, web_search]
   searxng_url: ""           # '' -> DuckDuckGo HTML; else a SearXNG JSON endpoint

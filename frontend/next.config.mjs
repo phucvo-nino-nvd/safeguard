@@ -2,13 +2,16 @@
 // dangerouslySetInnerHTML anywhere), and the CSP keeps every load same-origin. Next's bootstrap
 // needs inline scripts; dev mode also needs eval for fast refresh.
 const dev = process.env.NODE_ENV !== 'production';
+const clerk = `https://${atob((process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? '').split('_')[2] ?? '').replace(/\$$/, '')}`;
 const csp = [
 	"default-src 'self'",
-	`script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ''}`,
+	`script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ''} ${clerk} https://challenges.cloudflare.com`,
 	"style-src 'self' 'unsafe-inline'",
 	"font-src 'self'",
-	"img-src 'self' data: blob:",
-	"connect-src 'self'",
+	"img-src 'self' data: blob: https://img.clerk.com",
+	`connect-src 'self' ${clerk}`,
+	"worker-src 'self' blob:",
+	"frame-src https://challenges.cloudflare.com",
 	"object-src 'none'",
 	"base-uri 'none'",
 	"form-action 'none'",

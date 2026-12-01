@@ -17,7 +17,7 @@ const PRESETS: { id: 'cloud' | 'local'; title: string; desc: string; patch: Assi
 		id: 'cloud',
 		title: 'Chế độ Cloud Online (Khuyên dùng)',
 		desc: 'Dùng OpenRouter + Datalab Cloud OCR + AI Vision & tra cứu giá trực tuyến.',
-		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_cloud_ocr: true },
+		patch: { enable_assistant: true, backend: 'openrouter', model: 'openai/gpt-oss-120b', allow_network: true, allow_web_search: true, allow_web_fetch: true, allow_cloud_ocr: true },
 	},
 	{
 		id: 'local',
@@ -249,7 +249,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 							<h2>Quyền</h2>
 							{toggle('allow_network', 'Cho phép truy cập mạng', 'Cổng chung cho mọi công cụ dùng mạng: GeoIP, tìm web, đọc trang.')}
 							{toggle('allow_web_search', 'Tìm kiếm web', 'DuckDuckGo hoặc SearXNG. Cần bật truy cập mạng.', true)}
-							{toggle('allow_web_fetch', 'Đọc trang web', 'Trợ lý được tải nội dung trang, kể cả link khả nghi — chỉ bật trong môi trường cô lập.', true)}
+							{toggle('allow_web_fetch', 'Đọc trang web', 'Trợ lý được tự đọc trang web (không chạy JS, không gửi form, chặn địa chỉ nội bộ).', true)}
 							{toggle('allow_cloud_ocr', 'Đọc ảnh bằng Datalab', `Ảnh chụp được tải lên máy chủ Datalab để đọc chữ — chỉ bật nếu bạn chấp nhận gửi đoạn chat ra ngoài. Cần bật truy cập mạng.${hasKey ? '' : ' Backend chưa có DATALAB_API_KEY.'}`, true)}
 							{toggle('memory_enabled', 'Ghi nhớ hội thoại', 'Lưu tin nhắn của vụ trong SQLite trên máy.')}
 						</section>

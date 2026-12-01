@@ -12,7 +12,7 @@ import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekCase, staticReportUrl, streamChat,
+	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type CaseSummary, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
@@ -107,6 +107,8 @@ export function Thread({ caseId }: { caseId: string }) {
 	const [items, setItems] = useState<Item[] | null>(null);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const [failed, setFailed] = useState('');
+	const [assessErr, setAssessErr] = useState('');
+	const mutated = useRef(false);
 	const [loadKey, setLoadKey] = useState(0);
 	const [busy, setBusy] = useState(false);
 	const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
@@ -136,6 +138,8 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	useEffect(() => {
 		let live = true;
+		const ctl = new AbortController();
+		mutated.current = false;
 		const handoff = peekHandoff(caseId);
 		const hit = handoff ? undefined : peekCase(caseId);
 		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
@@ -160,8 +164,10 @@ export function Thread({ caseId }: { caseId: string }) {
 			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
+			setAssessErr(detail.attachments.length && !a ? (peekAssessError(caseId) ?? '') : '');
 		};
 		setFailed('');
+		setAssessErr('');
 		if (handoff) {
 			const t = setTimeout(() => {
 				if (!takeHandoff(caseId)) return;
@@ -172,9 +178,9 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 		if (hit) show(hit);
 		else setItems(null);
-		loadCase(caseId, 5000).then(
+		loadCase(caseId, 5000, ctl.signal).then(
 			(fresh) => {
-				if (live && (!hit || (peekCase(caseId) === fresh && JSON.stringify(hit) !== JSON.stringify(fresh)))) show(fresh);
+				if (live && !mutated.current && (!hit || (peekCase(caseId) === fresh && JSON.stringify(hit) !== JSON.stringify(fresh)))) show(fresh);
 			},
 			(e) => {
 				if (live && !hit && !isAbort(e)) setFailed(errorText(e));
@@ -182,6 +188,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		);
 		return () => {
 			live = false;
+			ctl.abort();
 		};
 	}, [caseId, loadKey]);
 
@@ -387,6 +394,8 @@ export function Thread({ caseId }: { caseId: string }) {
 	}
 
 	async function send(text: string, evidence: string, files: File[]) {
+		mutated.current = true;
+		setAssessErr('');
 		const uploads = files.map((f) => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
 		let message = text;
 		if (text && URLISH.test(text)) {
@@ -416,6 +425,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	}
 
 	async function resend(turn: number, text: string) {
+		mutated.current = true;
 		setEditing(null);
 		follow.current = true;
 		setItems((list) =>
@@ -440,6 +450,8 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	async function rescore(id: number, run: Run) {
 		if (busy) return;
+		mutated.current = true;
+		setAssessErr('');
 		const ctl = new AbortController();
 		abort.current = ctl;
 		setBusy(true);
@@ -454,6 +466,8 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	async function removeEvidence(attId: string, name: string) {
 		if (busy) return;
+		mutated.current = true;
+		setAssessErr('');
 		setBusy(true);
 		try {
 			await deleteEvidence(caseId, attId);
@@ -658,6 +672,15 @@ export function Thread({ caseId }: { caseId: string }) {
 							</div>
 						);
 					})}
+					{assessErr && (
+						<div className={s.errbox}>
+							<b>Chưa chấm được vụ này</b>
+							<span>{assessErr}</span>
+							<button className="btn" type="button" disabled={busy} onClick={() => setLoadKey((k) => k + 1)}>
+								Thử lại
+							</button>
+						</div>
+					)}
 					<div ref={end} />
 				</div>
 			</Stage>
@@ -670,6 +693,7 @@ export function Thread({ caseId }: { caseId: string }) {
 				<Composer
 					head={verdict && <Kpis a={verdict} />}
 					busy={busy}
+					disabled={items === null}
 					onStop={() => abort.current?.abort()}
 					onSend={(text, evidence, files) => void send(text, evidence, files)}
 					placeholder={status && !status.available ? 'Trợ lý đang tắt: chỉ thêm được bằng chứng ở hàng trên' : 'Hỏi về vụ này…'}
