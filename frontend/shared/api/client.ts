@@ -157,8 +157,27 @@ export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal
 export const streamChat = (caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) =>
 	forget(caseId, chat(caseId, message, onEvent, signal, editTurn));
 
+export const assessStream = (caseId: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal) =>
+	forget(
+		caseId,
+		fetch(`${BASE}/assess/${id(caseId)}/stream`, { signal }).then(async (res) => {
+			let a: Assessment | undefined;
+			let error = '';
+			await sse(res, (ev) => {
+				if (ev.type === 'case') a = ev.assessment;
+				else if (ev.type === 'error') error = ev.error;
+				else onEvent(ev);
+			});
+			if (!a) throw new Error(error || 'Không chấm được vụ này');
+			return a;
+		}),
+	);
+
 async function chat(caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) {
-	const res = await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message, edit_turn: editTurn }), signal });
+	return sse(await fetch(`${BASE}/assistant/chat`, { ...json('POST', { session_id: caseId, message, edit_turn: editTurn }), signal }), onEvent);
+}
+
+async function sse(res: Response, onEvent: (event: ChatEvent) => void) {
 	if (!res.ok || !res.body) throw await fail(res);
 	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 	let buffer = '';

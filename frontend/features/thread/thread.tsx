@@ -12,7 +12,7 @@ import { Kpis, VerdictCard } from '@/features/report/verdict-card';
 import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, deleteEvidence, extract, getCase, loadCase, peekCase, staticReportUrl, streamChat,
+	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekCase, staticReportUrl, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type CaseSummary, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
@@ -197,6 +197,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		const stop = () => {
 			if (run.extract.phase !== 'done') run.extract = { phase: 'done', st: 'off', note: 'đã dừng' };
 			run.scoring = 'done';
+			run.assessing = undefined;
 			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
 			return false;
 		};
@@ -214,12 +215,21 @@ export function Thread({ caseId }: { caseId: string }) {
 		run.scoring = 'run';
 		commit();
 		try {
-			run.a = await assess(caseId, signal);
+			run.a = await assessStream(
+				caseId,
+				(ev) => {
+					if (ev.type !== 'status' || ev.stage !== 'assessing') return;
+					run.assessing = ev.name;
+					commit();
+				},
+				signal,
+			);
 		} catch (e) {
 			if (isAbort(e) || signal.aborted) return stop();
 			run.failed = errorText(e);
 		}
 		run.scoring = 'done';
+		run.assessing = undefined;
 		const seconds = (performance.now() - t0) / 1000;
 		saveSecs(caseId, seconds);
 		patchCheck(cid, { run: snapshotRun(run), running: false, seconds, shown: true, stopped: false });

@@ -84,6 +84,27 @@ def test_endpoint(tmp_path, monkeypatch):
     assert api.get(f"/assess/{sid}").json()["verdict"] == "verification_required"
 
 
+def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
+    import json as _json
+
+    cfg, st, sid = _case(tmp_path)
+    st.close()
+
+    def _store():
+        s = SessionStore(cfg)
+        s.connect()
+        return s
+
+    monkeypatch.setattr(am, "open_session_store", _store)
+    api = TestClient(app)
+    events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
+    first = events()
+    assert [e.get("name") for e in first[:-1]] == ["detect", "lookup", "score"]
+    assert first[-1]["type"] == "case" and first[-1]["assessment"]["verdict"] == "verification_required"
+    assert [e["type"] for e in events()] == ["case"]
+    assert api.get("/assess/nope/stream").status_code == 404
+
+
 # -- presentation: reasons point at the evidence --------------------------------
 def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
     facts = TransactionFacts(seller_requests=[F("gửi OTP", "gửi mình mã OTP")], based_on=["e1"])

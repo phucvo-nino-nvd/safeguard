@@ -23,6 +23,7 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Optional, Union
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 
 from common.threat_feeds import ThreatIntelStore
 from core.config import Config
@@ -1069,6 +1070,29 @@ def assess(session_id: str) -> Response:
         return Response(case_json(store, session_id, settings_store.effective()), media_type="application/json")
     finally:
         store.close()
+
+
+@router.get("/assess/{session_id}/stream")
+def assess_stream(session_id: str) -> StreamingResponse:
+    store = open_session_store()
+    if store.get_session(session_id) is None:
+        store.close()
+        raise HTTPException(status_code=404, detail="unknown session")
+    steps = case_steps(store, session_id, settings_store.effective())
+
+    def gen():
+        try:
+            while True:
+                yield f"data: {json.dumps({'type': 'status', 'stage': 'assessing', 'name': next(steps)})}\n\n"
+        except StopIteration as stop:
+            yield f'data: {{"type": "case", "assessment": {stop.value}}}\n\n'
+        except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
+            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
+        finally:
+            yield "data: [DONE]\n\n"
+            store.close()
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 @router.post("/cases/{session_id}/explore")
