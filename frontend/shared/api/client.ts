@@ -156,9 +156,6 @@ export type Added = { artifact_id: string; kind: string; verdict: string; score:
 export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal) =>
 	forget(caseId, request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal));
 
-export type SeededCase = { id: string; title: string; preset: string; attachments: number };
-export const seedDemoCase = (preset: string, signal?: AbortSignal) =>
-	request<SeededCase>(`/demo/seed/${id(preset)}`, { method: 'POST' }, signal);
 
 /** POST a chat message and feed each server-sent event to `onEvent` as it arrives. */
 export const streamChat = (caseId: string, message: string, onEvent: (event: ChatEvent) => void, signal?: AbortSignal, editTurn?: number) =>

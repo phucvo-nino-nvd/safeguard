@@ -22,7 +22,6 @@ from common.main import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
 from core import settings_store
 from core.logging import get_logger
-from demo.main import router as demo_router
 from extractor.main import router as extractor_router
 from intake.main import router as intake_router
 from investigator.main import router as investigator_router
@@ -45,11 +44,11 @@ app = FastAPI(title="SafeGuard", version="0.1.0",
               lifespan=_lifespan)
 
 for r in (intake_router, extractor_router, assessor_router, feeds_router, store.router,
-          investigator_router, demo_router):
+          investigator_router):
     app.include_router(r)
 
 _rate_limiter = SlidingWindowRateLimiter()
-_RATE_LIMIT_RE = re.compile(r"^(/demo/seed/|/cases/[^/]+/evidence$|/scan/|/extract$|/assistant/chat$)")
+_RATE_LIMIT_RE = re.compile(r"^(/cases/[^/]+/evidence$|/scan/|/extract$|/assistant/chat$)")
 
 
 def warm_cases() -> None:

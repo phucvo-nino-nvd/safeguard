@@ -1,4 +1,4 @@
-type Pending = { caseId: string; text: string; evidence: string; files: File[]; seeded?: boolean };
+type Pending = { caseId: string; text: string; evidence: string; files: File[] };
 
 let pending: Pending | null = null;
 

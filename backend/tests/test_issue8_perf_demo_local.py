@@ -1,4 +1,4 @@
-"""Offline tests for Issue #8: parallel case lookups + 8s timeout, local OCR fallback, and demo presets."""
+"""Offline tests for Issue #8: parallel case lookups + 8s timeout, local OCR fallback."""
 
 from __future__ import annotations
 
@@ -14,13 +14,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import assessor.main as am
-import demo.main as dm
 import intake.main as im
 from api.main import app
 from core.config import Config
 from extractor.schema import Fact, TransactionFacts
 from intake.schema import OcrToken
-from intake.vietqr import parse_vietqr
 from store.main import SessionStore
 
 
@@ -324,81 +322,6 @@ def test_requirements_local_and_railway_split():
     assert "pytesseract" in local_req
     assert "rapidocr" not in railway_req.lower()
     assert "pytesseract" not in railway_req.lower()
-
-
-# --------------------------------------------------------------------------- #
-# 4. Demo Assets & Endpoints
-# --------------------------------------------------------------------------- #
-def test_demo_assets_exist_and_vietqr_decodes():
-    qr_path = dm.ASSETS_DIR / "thinkpad_vietqr_trap.png"
-    prod_path = dm.ASSETS_DIR / "thinkpad_product_sample.png"
-    wav_path = dm.ASSETS_DIR / "hotel_scam_call.wav"
-
-    assert qr_path.is_file()
-    assert prod_path.is_file()
-    assert wav_path.is_file()
-    assert wav_path.stat().st_size < 150 * 1024
-
-    img = cv2.imread(str(qr_path))
-    assert img is not None
-    decoded, _pts, _ = cv2.QRCodeDetector().detectAndDecode(img)
-    parsed = parse_vietqr(decoded)
-    assert parsed is not None
-    assert parsed["bank_bin"] == "970407"
-    assert parsed["account_number"] == "190000008888"
-    assert parsed["amount_vnd"] == 5000000
-
-
-def test_demo_endpoints_seed_all_presets_offline_and_404(tmp_path, monkeypatch):
-    cfg = Config()
-    cfg.assistant.db_path = str(tmp_path / "demo.sqlite")
-    cfg.assistant.allow_network = False
-    cfg.assistant.allow_cloud_ocr = False
-    cfg.assistant.backend = "openrouter"
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.delenv("DATALAB_API_KEY", raising=False)
-    monkeypatch.setattr(dm.settings_store, "effective", lambda: cfg)
-    monkeypatch.setattr(dm, "MEDIA_DIR", tmp_path / "media")
-
-    def _open_store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr(dm, "open_session_store", _open_store)
-
-    client = TestClient(app)
-
-    r_list = client.get("/demo/presets")
-    assert r_list.status_code == 200
-    presets = r_list.json()
-    assert [p["id"] for p in presets] == ["thinkpad_trap", "hotel_call", "legit_shop"]
-
-    r_404 = client.post("/demo/seed/unknown_preset")
-    assert r_404.status_code == 404
-
-    expected_counts = {"thinkpad_trap": 3, "hotel_call": 2, "legit_shop": 1}
-    for preset, exp_count in expected_counts.items():
-        r = client.post(f"/demo/seed/{preset}")
-        assert r.status_code == 200
-        body = r.json()
-        assert body["preset"] == preset
-        assert body["attachments"] == exp_count
-        assert body["id"]
-
-        st = _open_store()
-        try:
-            atts = st.get_attachments(body["id"])
-            assert len(atts) == exp_count
-        finally:
-            st.close()
-
-    # Also test run_extract=True offline (no LLM key -> still assesses cleanly)
-    r_ex = client.post("/demo/seed/thinkpad_trap?run_extract=true")
-    assert r_ex.status_code == 200
-    ex_body = r_ex.json()
-    assert ex_body["preset"] == "thinkpad_trap"
-    assert "verdict" in ex_body and "score" in ex_body
 
 
 # --------------------------------------------------------------------------- #

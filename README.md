@@ -73,7 +73,7 @@ flowchart TD
 
 | Route / Thành phần | Chức năng trên Giao diện |
 | :--- | :--- |
-| **`/`** | Trang chủ: nút **"Thử nhanh kịch bản thực tế"** (nạp 3 Demo Preset 1-chạm qua `POST /demo/seed/{preset}`), tạo vụ mới & nạp đa phương tiện (Text, URL, Ảnh chụp chat, Ảnh sản phẩm, Ảnh VietQR, Ghi âm/Mic). |
+| **`/`** | Trang chủ: tạo vụ mới & nạp đa phương tiện (Text, URL, Ảnh chụp chat, Ảnh sản phẩm, Ảnh VietQR, Ghi âm/Mic). |
 | **`/case/[id]`** | Giao diện điều tra vụ việc: **Pipeline Flow Graph** trực quan (`frontend/features/pipeline/graph.ts`), `VerdictCard` kèm Banner **Cổng quyết định trước khi chuyển tiền (`STOP` / `CAUTION` / `VERIFY_AND_CAP`)**, Bằng chứng OCR khoanh vùng tô sáng lời đáng ngờ + Transcript audio, Khung chat trợ lý đa lượt có trích dẫn bằng chứng. |
 | **Floating Top-right Button** | Nút nổi **"Đang bị gọi hối cọc!"** trên mọi trang (`CallShieldDrawer` chạy **0ms offline**): 3 câu hỏi kiểm chứng đọc ngay khi nghe máy + 3 câu thoái thác cúp máy trong 10 giây + CTA ghi âm. |
 | **`/assess/{id}/report`** | Truy cập qua nút **"Mở bản tĩnh để in hoặc lưu"**: Báo cáo tĩnh HTML an toàn (CSP `default-src 'none'`), Hồ sơ định danh giao dịch, **Quy trình 15 phút vàng nếu đã lỡ chuyển tiền** (hỗ trợ lưu PDF `Ctrl+P`), Tìm kiếm vụ (`Ctrl+K`) & Xuất báo cáo Markdown/JSON. |
@@ -82,17 +82,7 @@ flowchart TD
 
 ---
 
-## 5. 3 Kịch bản Demo Thực tế Tích hợp (`backend/demo/main.py`)
-
-| Preset ID | Kịch bản | Tín hiệu & Bằng chứng | Kết quả Kiểm chứng Live (`qwen3.5:4b`) |
-| :--- | :--- | :--- | :--- |
-| **`thinkpad_trap`** | **Demo 1: Bẫy cọc ThinkPad T14 + VietQR lệch tiền** | Nhóm FB mới lập 12 ngày, rao ThinkPad T14 `5.200.000đ` (rẻ bất thường), ép cọc `1.000.000đ` qua Techcombank STK `190000008888`, né quay clip serial, ảnh sản phẩm + ảnh VietQR nhúng sẵn **`5.000.000đ`** lệch lời rao. | **`HIGH_RISK` (`90.0`)** · Banner **`STOP — DỪNG CHUYỂN TIỀN`** |
-| **`hotel_call`** | **Demo 2: Cuộc gọi giả resort hối chuyển cọc** | SeaView Resort `2.400.000đ`, thúc cọc `1.200.000đ` vào STK cá nhân MB Bank `888800009999` kèm file audio `.wav` hối chuyển trong 10 phút, từ chối đặt qua Booking/Agoda/lễ tân. | Chứng minh **Call-Shield + Luật Đặt phòng (`lodging`) + 6 chiến thuật Social Engineering** |
-| **`legit_shop`** | **Demo 3: Cửa hàng uy tín cho test máy trực tiếp** | Cửa hàng Minh Quân Laptop (`334 Nguyễn Trãi, Hà Nội`), ThinkPad T14 `9.500.000đ`, cho test tại chỗ/COD/quay video serial đáy máy, cọc giữ máy cuối tuần `500.000đ` vào STK doanh nghiệp. | **`VERIFICATION_REQUIRED` (`14.1`)** · **Không báo oan `HIGH_RISK`**, sinh Checklist test ThinkPad chi tiết |
-
----
-
-## 6. Hướng dẫn Cài đặt & Chạy Local (Cloud Online & Local 100%)
+## 5. Hướng dẫn Cài đặt & Chạy Local (Cloud Online & Local 100%)
 
 ### Lưu ý quan trọng về Dependencies
 - **File `requirements.txt` ở thư mục gốc** được giữ gọn nhẹ để build Cloud trên **Railway**.
@@ -150,7 +140,7 @@ npm run dev
 
 ---
 
-## 7. Kiến trúc Triển khai Production & Kiểm thử
+## 6. Kiến trúc Triển khai Production & Kiểm thử
 
 ### Triển khai Vercel + Railway
 - **Frontend (`Next.js 14.2`, `React 18.3`, `TypeScript 5.6`):** Triển khai trên **Vercel** (`https://safeguard-foru.vercel.app/`), sử dụng CSS Modules và font chữ self-hosted tại `public/fonts/` để đảm bảo tải nhanh và ổn định.
@@ -167,7 +157,7 @@ npm run dev
 
 ---
 
-## 8. Thư mục Hồ sơ Nộp bài (`docs/submission/`)
+## 7. Thư mục Hồ sơ Nộp bài (`docs/submission/`)
 
 | Tài liệu | Đường dẫn | Mục đích |
 | :--- | :--- | :--- |
@@ -177,7 +167,7 @@ npm run dev
 
 ---
 
-## 9. Minh bạch Nguồn mở, Bộ dữ liệu & Công cụ AI
+## 8. Minh bạch Nguồn mở, Bộ dữ liệu & Công cụ AI
 
 ### 1. Giấy phép & Kế thừa Nguồn mở
 - **Giấy phép dự án:** Phát hành theo **Apache License 2.0** ([`LICENSE`](LICENSE)).

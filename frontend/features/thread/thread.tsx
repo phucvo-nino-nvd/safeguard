@@ -114,7 +114,6 @@ export function Thread({ caseId }: { caseId: string }) {
 	const [failed, setFailed] = useState('');
 	const [loadKey, setLoadKey] = useState(0);
 	const [busy, setBusy] = useState(false);
-	const [speaking, setSpeaking] = useState<number | null>(null);
 	const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
 	const turns = useRef(0);
 	const nextId = useRef(0);
@@ -147,16 +146,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
 			sessionRef.current = detail.session;
 			if (handoff) takeHandoff(caseId);
-			if (handoff?.seeded) {
-				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
-				const ask = handoff.text && statusRef.current?.available ? handoff.text : '';
-				const list: Item[] = [{ kind: 'me', id: newId(), text: ask || undefined, evidence, turn: ask ? 0 : undefined }];
-				turns.current = ask ? 1 : 0;
-				setAttachments(detail.attachments);
-				setItems(list);
-				void runSeeded(detail.attachments, ask || undefined);
-				return;
-			}
 			const a = detail.attachments.length > 0 ? assessed : null;
 			const list: Item[] = [];
 			const messages = [...detail.messages];
@@ -306,32 +295,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		return runExtractAndScore(cid, run, t0, commit, signal);
 	}
 
-	async function runSeeded(atts: Attachment[], message?: string) {
-		const ctl = new AbortController();
-		abort.current = ctl;
-		setBusy(true);
-		try {
-			const t0 = performance.now();
-			const run: Run = {
-				inputs: atts.map(seedInput),
-				extract: { phase: 'wait' },
-				scoring: 'wait',
-			};
-			const cid = newId();
-			const commit = () => patchCheck(cid, { run: snapshotRun(run) });
-			add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, folded: false });
-
-			const ok = await runExtractAndScore(cid, run, t0, commit, ctl.signal);
-			if (ok && !ctl.signal.aborted && message && statusRef.current?.available) {
-				await chat(message, undefined, ctl.signal);
-			}
-		} finally {
-			if (abort.current === ctl) abort.current = null;
-			setBusy(false);
-			if (!ctl.signal.aborted) bumpCaseUpdated();
-		}
-	}
-
 	async function chat(message: string, edit?: number, externalSignal?: AbortSignal, replay = false) {
 		const bid = newId();
 		const turn = edit ?? turns.current;
@@ -451,8 +414,6 @@ export function Thread({ caseId }: { caseId: string }) {
 	}
 
 	async function resend(turn: number, text: string) {
-		if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
-		setSpeaking(null);
 		setEditing(null);
 		follow.current = true;
 		setItems((list) =>
@@ -547,20 +508,9 @@ export function Thread({ caseId }: { caseId: string }) {
 	useEffect(
 		() => () => {
 			abort.current?.abort();
-			if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
 		},
 		[],
 	);
-
-	function speak(id: number, text: string) {
-		speechSynthesis.cancel();
-		if (speaking === id) return setSpeaking(null);
-		const u = new SpeechSynthesisUtterance(text.replace(/[*#`|>]/g, ''));
-		u.lang = 'vi-VN';
-		u.onend = u.onerror = () => setSpeaking((v) => (v === id ? null : v));
-		setSpeaking(id);
-		speechSynthesis.speak(u);
-	}
 
 	async function copy(text: string) {
 		try {
@@ -742,11 +692,6 @@ export function Thread({ caseId }: { caseId: string }) {
 										<button type="button" aria-label="Sao chép" title="Sao chép" onClick={() => copy(it.text)}>
 											<Icon name="copy" />
 										</button>
-										{typeof speechSynthesis !== 'undefined' && (
-											<button type="button" aria-label={speaking === it.id ? 'Dừng đọc' : 'Đọc to'} title={speaking === it.id ? 'Dừng đọc' : 'Đọc to'} aria-pressed={speaking === it.id} onClick={() => speak(it.id, it.text)}>
-												<Icon name={speaking === it.id ? 'stop-fill' : 'speaker-high'} />
-											</button>
-										)}
 										{it.ask && it.turn != null && it.id === lastBot && (
 											<button type="button" aria-label="Hỏi lại" title={offline ? OFFLINE : 'Hỏi lại'} disabled={busy || offline} onClick={() => resend(it.turn!, it.ask!)}>
 												<Icon name="arrows-clockwise" />
