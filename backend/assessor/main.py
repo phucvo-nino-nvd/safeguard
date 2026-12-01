@@ -315,6 +315,19 @@ def _evidence_intel_stale(session_id: str, artifact_id: str, hit_res: AnalysisRe
 
 
 _NET_OFF_ANALYZERS = {"web_live", "url_analyzer", "threat_intel"}
+_ATT_ANALYZERS = frozenset({"attachment_analyzer", "attachment"})
+_CONSUMED_RESULTS = threading.local()
+
+
+def _record_consumed(aid: str, result_obj_or_json: Union[str, AnalysisResult]) -> None:
+    cmap = getattr(_CONSUMED_RESULTS, "map", None)
+    if cmap is not None:
+        raw_json = (
+            result_obj_or_json
+            if isinstance(result_obj_or_json, str)
+            else result_obj_or_json.model_dump_json()
+        )
+        cmap[aid] = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
 
 
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
@@ -323,7 +336,9 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     from intake.main import ingest_text, refresh_entities  # local: intake.main imports this module
 
     hit = get_artifact(att["artifact_id"], session_id)
+    saved_sql: Optional[str] = None
     if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
+        saved_sql = saved
         hit = (None, AnalysisResult.model_validate_json(saved))
     net_on = config.assistant.allow_network or config.web_live.allow_network
     live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in (
@@ -338,6 +353,12 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     )
     intel_stale = hit is not None and _evidence_intel_stale(session_id, att["artifact_id"], hit[1], config)
     if hit is not None and not intel_stale and not (net_on and (live_skipped or stale_offline)):
+        if getattr(_CONSUMED_RESULTS, "map", None) is not None:
+            if saved_sql is not None:
+                _record_consumed(att["artifact_id"], saved_sql)
+            else:
+                saved_now = store.get_result_json(session_id, att["artifact_id"])
+                _record_consumed(att["artifact_id"], saved_now if saved_now is not None else hit[1])
         return hit[1]
     prev_result = hit[1] if hit is not None else None
     raw = store.get_artifact_json(session_id, att["artifact_id"])
@@ -350,22 +371,18 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     else:
         return None
     result = analyze_artifact(artifact, config)
-    missing_att_bytes = any(
-        getattr(a, "size", 0) > 0 and not getattr(a, "data", None)
-        for a in (artifact.attachments or [])
-    )
-    if prev_result is not None and missing_att_bytes:
-        prev_att_findings = [
-            f for f in prev_result.findings
-            if f.analyzer == "attachment" and f.id != "ATTACH_EMPTY_OR_TRUNCATED"
-        ]
+    stripped_atts = [
+        a for a in (artifact.attachments or [])
+        if getattr(a, "size", 0) > 0 and not getattr(a, "data", None)
+    ]
+    if prev_result is not None and stripped_atts:
+        prev_att_findings = [f for f in prev_result.findings if f.analyzer in _ATT_ANALYZERS]
         if prev_att_findings:
-            merged_findings = [f for f in result.findings if f.analyzer != "attachment"] + prev_att_findings
-            merged_status = {
-                **result.analyzer_status,
-                **({"attachment": prev_result.analyzer_status["attachment"]}
-                   if "attachment" in prev_result.analyzer_status else {}),
-            }
+            merged_findings = [f for f in result.findings if f.analyzer not in _ATT_ANALYZERS] + prev_att_findings
+            merged_status = dict(result.analyzer_status)
+            for k in _ATT_ANALYZERS:
+                if k in prev_result.analyzer_status:
+                    merged_status[k] = prev_result.analyzer_status[k]
             rescored = RiskEngine(config).score(
                 merged_findings,
                 artifact=artifact,
@@ -377,7 +394,9 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
             rescored.iocs = _extract_iocs(artifact, merged_findings)
             result = rescored
     remember(artifact, result, session_id)
-    store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
+    dumped = result.model_dump_json()
+    store.set_result_json(session_id, att["artifact_id"], dumped)
+    _record_consumed(att["artifact_id"], dumped)
     record_evidence_intel(session_id, att["artifact_id"], config)
     return result
 
@@ -1094,7 +1113,10 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     pay_after_inspection = bool(
         facts
         and facts.payment_method
-        and is_safe_payment_fact(facts.payment_method)
+        and is_safe_payment_fact(
+            facts.payment_method,
+            evidence_texts={a["artifact_id"]: (a.get("text") or "") for a in atts},
+        )
     )
     if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
@@ -1134,16 +1156,26 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
 
 
 def _case_basis(store: SessionStore, session_id: str) -> tuple:
-    att_sig = []
-    for a in store.get_attachments(session_id):
-        art_raw = store.get_artifact_json(session_id, a["artifact_id"]) or ""
-        att_sig.append((
-            a["id"],
-            a["artifact_id"],
-            hashlib.sha256((a.get("text") or "").encode("utf-8")).hexdigest(),
-            hashlib.sha256(art_raw.encode("utf-8")).hexdigest(),
-        ))
-    return (tuple(att_sig), len(store.get_facts(session_id)), store.get_exploration(session_id))
+    rows = store.connect().execute(
+        "SELECT id, artifact_id, COALESCE(text, ''), COALESCE(artifact, ''), COALESCE(result, '') "
+        "FROM attachments WHERE session_id=? ORDER BY rowid",
+        (session_id,),
+    ).fetchall()
+    input_sig = tuple(
+        (
+            r[0],
+            r[1],
+            hashlib.sha256(r[2].encode("utf-8")).hexdigest(),
+            hashlib.sha256(r[3].encode("utf-8")).hexdigest(),
+        )
+        for r in rows
+    )
+    result_digests = {
+        r[1]: hashlib.sha256(r[4].encode("utf-8")).hexdigest()
+        for r in rows
+        if r[4]
+    }
+    return (input_sig, result_digests, len(store.get_facts(session_id)), store.get_exploration(session_id))
 
 
 def case_json(store: SessionStore, session_id: str, config: Config) -> str:
@@ -1158,18 +1190,34 @@ def case_json(store: SessionStore, session_id: str, config: Config) -> str:
         f"{intel_version(config.threat_intel.db_path)}:{config.model_dump_json()}"
     )
     pre_stamp = store.inputs_stamp(session_id, salt)
-    pre_basis = _case_basis(store, session_id)
     saved = store.get_assessment(session_id)
     if saved and saved[0] == pre_stamp:
         return saved[1]
     err_cached = _ERR_CASE_CACHE.get((session_id, pre_stamp))
     if isinstance(err_cached, str):
         return err_cached
-    assessed = assess_case(store, session_id, config)
+    pre_basis = _case_basis(store, session_id)
+    prev_map = getattr(_CONSUMED_RESULTS, "map", None)
+    _CONSUMED_RESULTS.map = {}
+    try:
+        assessed = assess_case(store, session_id, config)
+        consumed = dict(_CONSUMED_RESULTS.map)
+    finally:
+        _CONSUMED_RESULTS.map = prev_map
     data = assessed.model_dump_json()
     post_stamp = store.inputs_stamp(session_id, salt)
-    post_basis = _case_basis(store, session_id)
-    if post_basis == pre_basis:
+    (pre_in, pre_res, pre_facts, pre_exp) = pre_basis
+    (post_in, post_res, post_facts, post_exp) = _case_basis(store, session_id)
+    inputs_ok = (post_in == pre_in and post_facts == pre_facts and post_exp == pre_exp)
+    if consumed:
+        results_ok = (
+            all(post_res.get(aid) == dig for aid, dig in consumed.items())
+            and all(post_res.get(aid) == dig for aid, dig in pre_res.items() if aid not in consumed)
+            and set(post_res).issubset(set(pre_res) | set(consumed))
+        )
+    else:
+        results_ok = (post_res == pre_res)
+    if inputs_ok and results_ok:
         if all_unchecked_exp or any(c.status == "tool_error" for c in assessed.checks):
             _ERR_CASE_CACHE.set((session_id, post_stamp), data, ttl_seconds=60.0)
         else:

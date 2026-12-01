@@ -42,7 +42,9 @@ from starlette.concurrency import run_in_threadpool
 
 from assessor.main import analyze_artifact, analyze_bytes, record_evidence_intel
 from assessor.schema import AnalysisResult
-from common.runtime import cache_get, cache_set, http_post
+from common.runtime import cache_get, cache_set, http_post, http_post_local
+
+_ORIG_HTTP_POST = http_post
 from core import settings_store
 from core.config import Config
 from core.domains import registered_domain
@@ -617,7 +619,12 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
         }
         if config.assistant.vision_model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
             payload["think"] = False
-        resp = http_post(
+        post_fn = (
+            http_post_local
+            if (not config.assistant.allow_network and http_post is _ORIG_HTTP_POST)
+            else http_post
+        )
+        resp = post_fn(
             url,
             json=payload,
             timeout=(3.0, 45.0),

@@ -75,10 +75,13 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         return None
     safe_url = re.sub(r"[\r\n<>]", " ", (url or "")[:500])
     safe_text = re.sub(r"</?page_content\b[^>]*>", "", text[:MAX_REVIEW_CHARS], flags=re.IGNORECASE)
-    body_budget = MAX_REVIEW_CHARS - 40
+    user_prefix = f"<page_url>{safe_url}</page_url>\n\n<page_content>\n"
+    user_suffix = "\n</page_content>"
+    body_budget = max(0, MAX_REVIEW_CHARS - len(user_prefix) - len(user_suffix))
+    user_content = f"{user_prefix}{safe_text[:body_budget]}{user_suffix}"
     res = client.chat(
         [{"role": "system", "content": _REVIEW_PROMPT},
-         {"role": "user", "content": f"URL: {safe_url}\n\n<page_content>\n{safe_text[:body_budget]}\n</page_content>"}],
+         {"role": "user", "content": user_content}],
         json_schema=_REVIEW_SCHEMA, max_tokens=900,
     )
     if res.error or not res.content:
@@ -89,6 +92,8 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         return None
     if not isinstance(data, dict) or not isinstance(data.get("category"), str) or data.get("category") not in CATEGORY_VI:
         return None
+    raw_risk = data.get("risk")
+    data["risk"] = raw_risk if isinstance(raw_risk, str) and raw_risk in ("low", "medium", "high") else "low"
     summary = data.get("summary")
     data["summary"] = summary if isinstance(summary, str) and not _garbled(summary) else ""
     raw_flags = data.get("red_flags")
@@ -104,14 +109,14 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         else []
     )
     raw_complaints = data.get("complaints")
-    if (
-        isinstance(raw_complaints, (int, float))
-        and not isinstance(raw_complaints, bool)
-        and math.isfinite(raw_complaints)
-    ):
-        data["complaints"] = max(0, int(raw_complaints))
-    else:
-        data["complaints"] = 0
+    complaints = 0
+    if isinstance(raw_complaints, (int, float)) and not isinstance(raw_complaints, bool):
+        if not (isinstance(raw_complaints, float) and not math.isfinite(raw_complaints)):
+            try:
+                complaints = max(0, min(100_000, int(raw_complaints)))
+            except (ValueError, OverflowError):
+                complaints = 0
+    data["complaints"] = complaints
     return data
 
 

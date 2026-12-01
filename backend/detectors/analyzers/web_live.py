@@ -255,7 +255,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         cfg = config.web_live
-        if not (cfg.allow_network or config.assistant.allow_network):
+        if not config.assistant.allow_network:
             return [self._skip(
                 id="WEB_LIVE_SKIPPED",
                 title="Bỏ qua kiểm tra trực tuyến (đang tắt mạng)",
@@ -873,7 +873,7 @@ def _is_policy_denied(err: Optional[str]) -> bool:
 
 def _web_fetch_allowed(config: Config) -> bool:
     return bool(
-        (config.web_live.allow_network or config.assistant.allow_network)
+        config.assistant.allow_network
         and config.assistant.allow_web_fetch
         and config.web_live.enable_fetch
     )

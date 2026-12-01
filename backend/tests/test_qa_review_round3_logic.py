@@ -245,3 +245,138 @@ def test_p1_08_offline_non_loopback_ollama_blocked(monkeypatch):
     cfg.assistant.base_url = "http://127.0.0.1:11434"
     assert client_mod.LlmClient(cfg).available() is True
 
+
+# --------------------------------------------------------------------------- #
+# Round-4 surgical fixes
+# --------------------------------------------------------------------------- #
+def test_round4_p1_01_post_neg_and_multi_aux_negations():
+    for neg in (
+        "COD thì không nhận",
+        "Shop không có ship COD",
+        "COD nhưng không được kiểm hàng",
+        "COD không cho kiểm hàng",
+        "COD không hỗ trợ",
+        "gặp trực tiếp không được",
+    ):
+        assert has_unnegated_safe_payment(neg) is False, neg
+
+    for pos in (
+        "COD có kiểm hàng",
+        "nhận hàng rồi thanh toán",
+        "dùng COD",
+        "gặp trực tiếp kiểm tra máy",
+    ):
+        assert has_unnegated_safe_payment(pos) is True, pos
+
+    # Clipped quote checked against seller evidence clauses
+    assert is_safe_payment_fact(
+        F("COD", "COD", source="e1"),
+        evidence_texts={"e1": "Shop mình không nhận COD"},
+    ) is False
+    assert is_safe_payment_fact(
+        F("COD", "COD", source="e1"),
+        evidence_texts={"e1": "Ship COD toàn quốc"},
+    ) is True
+    assert is_safe_payment_fact(
+        F("COD", "COD", source="e1"),
+        evidence_texts={"e1": "[right] Có ship COD không?\n[left] Không nhận COD, ck trước"},
+    ) is False
+
+
+def test_round4_p2_02_extract_drops_negated_deposit():
+    evidence = {"e1": "Bán iPhone 13 giá 10tr. Không cần đặt cọc 5tr."}
+    reply = {
+        "asking_price": {"value": "10tr", "source": "e1", "quote": "giá 10tr"},
+        "deposit": {"value": "5tr", "source": "e1", "quote": "Không cần đặt cọc 5tr"},
+    }
+    mock = client_mod.MockLlmClient(load_config(), [ChatResult(content=json.dumps(reply, ensure_ascii=False))])
+    facts = ex.extract(evidence, mock)
+    assert facts.deposit is None
+    assert facts.deposit_vnd is None
+
+
+def test_round4_p1_07_vision_inspect_ollama_local(monkeypatch):
+    from detectors import vision_inspect as vi
+
+    vi._cache.clear()
+    cfg = load_config()
+    cfg.assistant.backend = "ollama"
+    cfg.assistant.allow_network = False
+    cfg.assistant.allow_vision = True
+    cfg.assistant.vision_model = "qwen3.5:4b"
+    cfg.assistant.base_url = "http://127.0.0.1:11434"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "should-not-be-used")
+
+    calls = []
+
+    class _Resp:
+        status_code = 200
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "message": {
+                    "content": json.dumps({
+                        "item_detected": "iPhone 13",
+                        "visible_defects": [],
+                        "angles_covered": ["mặt lưng"],
+                        "missing_angles": [],
+                        "authenticity_flags": [],
+                        "condition_summary": "Máy đẹp",
+                    }, ensure_ascii=False)
+                }
+            }
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return _Resp()
+
+    monkeypatch.setattr(vi, "http_post", fake_post)
+    raw = b"\x89PNG\r\n\x1a\nfakepng"
+    res = vi.inspect_product_image(raw, "sha_ollama_test", cfg)
+    vi._cache.clear()
+
+    assert res["status"] == "ok"
+    assert res["model"] == "qwen3.5:4b"
+    assert len(calls) == 1
+    assert calls[0][0] == "http://127.0.0.1:11434/api/chat"
+    assert "openrouter.ai" not in calls[0][0]
+    assert calls[0][1]["json"]["think"] is False
+
+
+def test_round4_p1_08_http_post_local_trust_env_and_no_redirects(monkeypatch):
+    import common.runtime as rt
+
+    rt._LOCAL_SESSION = None
+    sess = rt._local_http_session()
+    assert sess.trust_env is False
+
+    seen = []
+
+    def fake_sess_post(url, **kwargs):
+        seen.append((url, kwargs))
+        return "ok"
+
+    monkeypatch.setattr(sess, "post", fake_sess_post)
+    out = rt.http_post_local("http://127.0.0.1:11434/api/chat", json={"a": 1}, allow_redirects=True)
+    assert out == "ok"
+    assert seen == [("http://127.0.0.1:11434/api/chat", {"json": {"a": 1}, "allow_redirects": False})]
+
+
+def test_round4_p1_04_assistant_status_syncs_allow_web_fetch(monkeypatch):
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from core import settings_store
+
+    cfg = load_config()
+    cfg.assistant.allow_network = False
+    cfg.web_live.allow_network = False
+    cfg.assistant.allow_web_fetch = True
+    monkeypatch.setattr(settings_store, "effective", lambda: cfg)
+
+    resp = TestClient(app).get("/assistant/status")
+    assert resp.status_code == 200
+    assert resp.json()["permissions"]["allow_web_fetch"] is False
+

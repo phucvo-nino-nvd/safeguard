@@ -1,4 +1,4 @@
-"""OpenRouter multimodal VLM inspector strictly for seller product photos."""
+"""Multimodal VLM inspector (Ollama local or OpenRouter) strictly for seller product photos."""
 
 from __future__ import annotations
 
@@ -9,8 +9,11 @@ import re
 import requests
 from pydantic import BaseModel, Field
 
-from common.runtime import TTLCache, http_post, prepare_vision_image
+from common.runtime import TTLCache, http_post, http_post_local, prepare_vision_image
 from core.config import Config
+from core.settings_store import is_loopback_url
+
+_ORIG_HTTP_POST = http_post
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
 
@@ -58,8 +61,71 @@ def _parse_json_reply(content: str) -> ProductVisionReport:
 
 
 def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
-    """Inspect a product photo via OpenRouter multimodal VLM with sha256 TTL caching."""
-    if not (config.assistant.allow_network and config.assistant.allow_vision):
+    """Inspect a product photo via Ollama local VLM or OpenRouter multimodal VLM with TTL caching."""
+    if not config.assistant.allow_vision:
+        return {"status": "not_checked", "detail": "AI Vision đang tắt trong Cài đặt"}
+
+    if config.assistant.backend == "ollama":
+        if not (config.assistant.allow_network or is_loopback_url(config.assistant.base_url)):
+            return {"status": "not_checked", "detail": "Mạng đang tắt và Ollama không trỏ loopback"}
+        model = (config.assistant.vision_model or "").strip()
+        base_url = (config.assistant.base_url or "").strip().rstrip("/")
+        if not model or not base_url:
+            return {"status": "not_checked", "detail": "chưa cấu hình mô hình vision Ollama"}
+
+        cache_key = f"ollama:{model}:{sha256}" if sha256 else ""
+        if cache_key:
+            hit = _cache.get(cache_key)
+            if hit is not None:
+                return hit
+
+        img_bytes, _ = _prepare_image_bytes(data)
+        payload: dict = {
+            "model": model,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0.1},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": _PROMPT,
+                    "images": [base64.b64encode(img_bytes).decode("ascii")],
+                }
+            ],
+        }
+        if model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
+            payload["think"] = False
+
+        post_fn = (
+            http_post_local
+            if (not config.assistant.allow_network and http_post is _ORIG_HTTP_POST)
+            else http_post
+        )
+        try:
+            r = post_fn(
+                f"{base_url}/api/chat",
+                json=payload,
+                timeout=(5.0, 45.0),
+            )
+            r.raise_for_status()
+            raw_content = r.json()["message"]["content"]
+            if isinstance(raw_content, list):
+                raw_content = "".join(
+                    part.get("text", "") for part in raw_content if isinstance(part, dict)
+                )
+            report = _parse_json_reply(str(raw_content))
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "tool_error",
+                "detail": f"{type(exc).__name__}: {exc}"[:160],
+            }
+
+        result = {"status": "ok", "model": model, **report.model_dump()}
+        if cache_key:
+            _cache.set(cache_key, result)
+        return result
+
+    if not config.assistant.allow_network:
         return {"status": "not_checked", "detail": "AI Vision đang tắt trong Cài đặt"}
 
     key = os.environ.get("OPENROUTER_API_KEY")

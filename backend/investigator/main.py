@@ -389,17 +389,20 @@ def _vision_attachments(store: SessionStore, session_id: str, user_msg: str = ""
 
 @router.get("/assistant/status")
 def assistant_status() -> JSONResponse:
+    from detectors.analyzers.web_live import _web_fetch_allowed
+
     cfg = settings_store.effective()
     ac = cfg.assistant
     try:
         available = Assistant(cfg, SessionStore(cfg)).available()
     except Exception:  # noqa: BLE001
         available = False
+    eff_fetch = _web_fetch_allowed(cfg)
     return JSONResponse({
         "enabled": ac.enable_assistant, "available": available,
         "backend": ac.backend, "model": ac.model, "vision_model": ac.vision_model,
         "permissions": {"allow_network": ac.allow_network, "allow_web_search": ac.allow_web_search,
-                        "allow_web_fetch": ac.allow_web_fetch, "allow_vision": ac.allow_vision,
+                        "allow_web_fetch": eff_fetch, "allow_vision": ac.allow_vision,
                         "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},
         "datalab_key": bool(os.environ.get("DATALAB_API_KEY")),
         "settings_locked": is_demo_settings_locked(),

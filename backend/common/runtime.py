@@ -28,6 +28,8 @@ _ORIG_HEAD = requests.head
 
 _SESSION_LOCK = threading.Lock()
 _SHARED_SESSION: Optional[requests.Session] = None
+_LOCAL_SESSION_LOCK = threading.Lock()
+_LOCAL_SESSION: Optional[requests.Session] = None
 
 _CACHE_INIT_LOCK = threading.Lock()
 _INITIALIZED_CACHE_DBS: set[str] = set()
@@ -88,6 +90,30 @@ def http_post(url: str, **kwargs: Any) -> requests.Response:
     if requests.post is not _ORIG_POST:
         return requests.post(url, **kwargs)
     return http_session().post(url, **kwargs)
+
+
+def _local_http_session() -> requests.Session:
+    """Return a pooled requests.Session with trust_env=False for local loopback calls."""
+    global _LOCAL_SESSION
+    if _LOCAL_SESSION is not None:
+        return _LOCAL_SESSION
+    with _LOCAL_SESSION_LOCK:
+        if _LOCAL_SESSION is None:
+            s = requests.Session()
+            s.trust_env = False
+            adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+            s.mount("https://", adapter)
+            s.mount("http://", adapter)
+            _LOCAL_SESSION = s
+    return _LOCAL_SESSION
+
+
+def http_post_local(url: str, **kwargs: Any) -> requests.Response:
+    """Pooled POST for local Ollama calls (trust_env=False, allow_redirects=False)."""
+    kwargs["allow_redirects"] = False
+    if requests.post is not _ORIG_POST:
+        return requests.post(url, **kwargs)
+    return _local_http_session().post(url, **kwargs)
 
 
 def http_head(url: str, **kwargs: Any) -> requests.Response:

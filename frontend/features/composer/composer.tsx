@@ -131,13 +131,20 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 			else productPhotos.delete(f);
 		}
 		submittingRef.current = true;
+		const sentText = text;
+		const sentEvid = evid;
+		const sentFiles = new Set(fs);
 		try {
 			const res = await onSend(t, ev, fs);
 			if (res !== false) {
-				setText('');
-				setEvid('');
-				setFiles([]);
-				setProd(new Set());
+				setText((cur) => (cur === sentText ? '' : cur));
+				setEvid((cur) => (cur === sentEvid ? '' : cur));
+				setFiles((cur) => cur.filter((f) => !sentFiles.has(f)));
+				setProd((cur) => {
+					const next = new Set(cur);
+					sentFiles.forEach((f) => next.delete(f));
+					return next;
+				});
 			}
 		} catch {
 			// keep draft when onSend fails

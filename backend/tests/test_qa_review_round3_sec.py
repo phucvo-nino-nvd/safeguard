@@ -27,7 +27,7 @@ def _mini_png(w: int = 8, h: int = 8) -> bytes:
 
 
 # --------------------------------------------------------------------------- #
-# P1-01: Negated COD quote must not yield LOW_RISK
+# P1-01: Negated COD quote (including clipped quote) must not yield LOW_RISK
 # --------------------------------------------------------------------------- #
 def test_p1_01_negated_cod_quote_not_low_risk(tmp_path):
     import assessor.main as am
@@ -54,6 +54,19 @@ def test_p1_01_negated_cod_quote_not_low_risk(tmp_path):
         st.add_facts(sid, ["e1"], facts.model_dump_json(), "m")
         assessed = am.assess_case(st, sid, cfg)
         assert assessed.verdict != CaseVerdict.LOW_RISK
+
+        # Clipped quote "COD" inside negated evidence text "Không nhận COD"
+        facts_clipped = TransactionFacts(
+            product=Fact(value="iPhone 14", source="e1", quote="iPhone 14"),
+            asking_price=Fact(value="12tr", source="e1", quote="12tr"),
+            asking_price_vnd=12_000_000,
+            payment_method=Fact(value="COD", source="e1", quote="COD"),
+            seller_name=Fact(value="Minh", source="e1", quote="Minh"),
+            based_on=["e1"],
+        )
+        st.add_facts(sid, ["e1"], facts_clipped.model_dump_json(), "m")
+        assessed_clipped = am.assess_case(st, sid, cfg)
+        assert assessed_clipped.verdict != CaseVerdict.LOW_RISK
     finally:
         st.close()
 
@@ -63,8 +76,7 @@ def test_p1_01_negated_cod_quote_not_low_risk(tmp_path):
 # --------------------------------------------------------------------------- #
 def test_p1_02_evidence_result_preserves_attachment_findings_when_bytes_missing(tmp_path):
     import assessor.main as am
-    from assessor.schema import AnalysisResult, Verdict
-    from detectors.schema import Category, Finding, Severity
+    from assessor.schema import AnalysisResult
     from intake.schema import Attachment, EmailArtifact, SourceType
     from store import main as sm
     from store.main import SessionStore
@@ -80,23 +92,20 @@ def test_p1_02_evidence_result_preserves_attachment_findings_when_bytes_missing(
         source_format="eml",
         source_type=SourceType.EMAIL,
         body_text="Gửi bạn hóa đơn đính kèm",
-        attachments=[Attachment(filename="sample.exe", content_type="application/octet-stream", size=128, data=b"MZ" + b"\x00" * 126)],
+        attachments=[
+            Attachment(filename="sample.exe", content_type="application/octet-stream", size=5, data=b"MZ123"),
+            Attachment(filename="empty.txt", content_type="text/plain", size=0, data=b""),
+        ],
     )
     orig_result = am.analyze_artifact(art_with_bytes, cfg)
-    # Ensure there is a real attachment finding (add one explicitly if needed)
-    if not any(f.analyzer == "attachment" and f.id != "ATTACH_EMPTY_OR_TRUNCATED" for f in orig_result.findings):
-        orig_result.findings.append(
-            Finding(
-                id="ATTACH_EXECUTABLE",
-                analyzer="attachment",
-                category=Category.ATTACHMENT,
-                severity=Severity.HIGH,
-                title="sample.exe là tệp thực thi",
-                description="Tệp đính kèm có mã thực thi.",
-                confidence=0.95,
-            )
-        )
-        orig_result.analyzer_status["attachment"] = "ok"
+    assert any(
+        f.id == "ATTACH_EXECUTABLE_EXTENSION" and f.analyzer == "attachment_analyzer"
+        for f in orig_result.findings
+    )
+    assert any(
+        f.id == "ATTACH_EMPTY_OR_TRUNCATED" and (f.evidence or {}).get("filename") == "empty.txt"
+        for f in orig_result.findings
+    )
 
     st = SessionStore(cfg)
     st.connect()
@@ -112,33 +121,51 @@ def test_p1_02_evidence_result_preserves_attachment_findings_when_bytes_missing(
             artifact_json=stripped_json,
             result_json=orig_result.model_dump_json(),
         )
-        # Simulate network turned ON so _evidence_result re-runs analyze_artifact on the stripped artifact
+        sm._cache.clear()
         cfg_net = cfg.model_copy(deep=True)
         cfg_net.assistant.allow_network = True
         att_row = st.get_attachments(sid)[0]
         res = am._evidence_result(st, sid, att_row, cfg_net)
         assert res is not None
-        att_ids = [f.id for f in res.findings if f.analyzer == "attachment"]
-        assert "ATTACH_EMPTY_OR_TRUNCATED" not in att_ids
-        assert any(fid != "ATTACH_EMPTY_OR_TRUNCATED" for fid in att_ids)
-        assert res.analyzer_status.get("attachment") == orig_result.analyzer_status.get("attachment")
-        assert res.score > 0
+        assert any(
+            f.id == "ATTACH_EXECUTABLE_EXTENSION" and f.analyzer == "attachment_analyzer"
+            for f in res.findings
+        )
+        assert any(
+            f.id == "ATTACH_EMPTY_OR_TRUNCATED" and (f.evidence or {}).get("filename") == "empty.txt"
+            for f in res.findings
+        )
+        assert not any(
+            f.id == "ATTACH_EMPTY_OR_TRUNCATED" and (f.evidence or {}).get("filename") == "sample.exe"
+            for f in res.findings
+        )
+        assert res.score > 20
+
+        persisted_raw = st.get_result_json(sid, "eml_att1")
+        assert persisted_raw is not None
+        persisted = AnalysisResult.model_validate_json(persisted_raw)
+        assert any(
+            f.id == "ATTACH_EXECUTABLE_EXTENSION" and f.analyzer == "attachment_analyzer"
+            for f in persisted.findings
+        )
     finally:
         sm._cache.clear()
         st.close()
 
 
 # --------------------------------------------------------------------------- #
-# P1-03: _case_basis detects in-place set_evidence mutations
+# P1-03 & P2-26: _case_basis detects set_evidence & result races; warm hit skips extra reads
 # --------------------------------------------------------------------------- #
 def test_p1_03_case_basis_detects_in_place_set_evidence(tmp_path, monkeypatch):
     import assessor.main as am
-    from assessor.schema import CaseAssessment, CaseVerdict
+    from assessor.schema import AnalysisResult, CaseAssessment, CaseVerdict, Verdict
+    from store import main as sm
     from store.main import SessionStore
 
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "p1_03.sqlite")
     cfg.threat_intel.db_path = str(tmp_path / "p1_03_intel.sqlite")
+    cfg.assistant.allow_network = False
     st = SessionStore(cfg)
     st.connect()
     try:
@@ -163,8 +190,46 @@ def test_p1_03_case_basis_detects_in_place_set_evidence(tmp_path, monkeypatch):
         monkeypatch.setattr(am, "assess_case", mutating_assess)
         am.case_json(st, sid, cfg)
         assert st.get_assessment(sid) is None
+
+        # P1-03 result-only race: set_result_json during assess_case blocks stale persistence
+        sid_r = st.create_session()["id"]
+        sm._cache.clear()
+        init_res = AnalysisResult(artifact_ref="r1", score=1.0, verdict=Verdict.BENIGN)
+        st.add_attachment(
+            sid_r,
+            "r1",
+            "r.txt",
+            "text",
+            text="Xin chào bạn",
+            artifact_json='{"artifact_id":"r1","source_type":"chat","body_text":"Xin chào bạn"}',
+            result_json=init_res.model_dump_json(),
+        )
+        orig_assess = am.assess_case
+        monkeypatch.undo()
+
+        def result_racing_assess(store, session_id, c):
+            out = orig_assess(store, session_id, c)
+            raced = AnalysisResult(artifact_ref="r1", score=88.0, verdict=Verdict.LIKELY_PHISHING)
+            store.set_result_json(session_id, "r1", raced.model_dump_json())
+            return out
+
+        monkeypatch.setattr(am, "assess_case", result_racing_assess)
+        am.case_json(st, sid_r, cfg)
+        assert st.get_assessment(sid_r) is None
+
+        # Clean run persists, and warm cache hit executes zero get_artifact_json calls (P2-26)
+        monkeypatch.undo()
+        am.case_json(st, sid_r, cfg)
+        assert st.get_assessment(sid_r) is not None
+
+        art_calls = []
+        orig_get_art = st.get_artifact_json
+        monkeypatch.setattr(st, "get_artifact_json", lambda s, a: art_calls.append(a) or orig_get_art(s, a))
+        am.case_json(st, sid_r, cfg)
+        assert art_calls == []
     finally:
         am._ERR_CASE_CACHE.clear()
+        sm._cache.clear()
         st.close()
 
 
@@ -197,6 +262,19 @@ def test_p1_04_web_fetch_gates_analyzer_and_explore_endpoint(tmp_path, monkeypat
     cfg.web_live.enable_fetch = False
     wl.WebLiveAnalyzer().analyze(ingest_url("https://example.com/"), cfg)
     assert "_fetch_findings" not in calls
+
+    # Offline master switch: assistant.allow_network=False cannot be bypassed by web_live.allow_network=True
+    calls.clear()
+    cfg_master_off = Config()
+    cfg_master_off.assistant.allow_network = False
+    cfg_master_off.web_live.allow_network = True
+    cfg_master_off.assistant.allow_web_fetch = True
+    cfg_master_off.web_live.enable_fetch = True
+    assert wl._web_fetch_allowed(cfg_master_off) is False
+    off_findings = wl.WebLiveAnalyzer().analyze(ingest_url("https://example.com/"), cfg_master_off)
+    assert [f.id for f in off_findings] == ["WEB_LIVE_SKIPPED"]
+    assert calls == []
+    assert wl.read_page("https://example.com/", cfg_master_off) is None
 
     # POST /cases/{sid}/explore respects _web_fetch_allowed
     import assessor.main as am
@@ -451,6 +529,15 @@ def test_p2_20_explore_malformed_review_and_probe_url_resilience(monkeypatch):
     assert out3 is not None
     assert out3["red_flags"] == []
     assert out3["complaints"] == 0
+
+    # List-valued risk -> normalized to "low", huge complaints -> clamped to 100_000, user_content <= MAX_REVIEW_CHARS
+    fc4 = make_fake_client('{"category":"shop","summary":"Shop bán hàng","red_flags":[],"complaints":999999999999,"one_star":[],"risk":["high"]}')
+    monkeypatch.setattr(client_mod, "make_client", lambda cfg: fc4)
+    out4 = E._review("https://shop.vn/" + ("q" * 600), "x" * (E.MAX_REVIEW_CHARS + 5000), Config())
+    assert out4 is not None
+    assert out4["risk"] == "low"
+    assert out4["complaints"] == 100_000
+    assert len(fc4.last_user) <= E.MAX_REVIEW_CHARS
 
     # _probe_url survives _review raising an exception and keeps static findings
     monkeypatch.setattr(

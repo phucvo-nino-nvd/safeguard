@@ -264,6 +264,12 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
     if kept.get("seller_verification_response") is None:
         kept["seller_verification_response"] = _verification_response_by_rule(evidence)
     price, deposit = kept.get("asking_price"), kept.get("deposit")
+    if deposit is not None:
+        from detectors.main import _is_negated_deposit
+
+        if _is_negated_deposit(deposit):
+            kept["deposit"] = None
+            deposit = None
     return TransactionFacts(
         **kept,
         asking_price_vnd=parse_vnd(price.quote) if price else None,

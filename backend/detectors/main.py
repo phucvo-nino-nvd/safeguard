@@ -206,11 +206,21 @@ def _lift_authorship(findings) -> Optional[AuthorshipResult]:
 # --------------------------------------------------------------------------- #
 _NEG_WINDOW = re.compile(
     r"(?:^|[\s,;:.!?/\-(])(?:khong|ko|k|chua|khoi|"
-    r"(?:khong|ko|k)\s+(?:can|nhan|co|ho\s+tro|cho|ship|the|chap\s+nhan|gui|giao|dong\s+y|lam|duoc)|"
+    r"(?:khong|ko|k)(?:\s+(?:co|the|can|nhan|ho\s+tro|cho|ship|chap\s+nhan|gui|giao|dong\s+y|lam|duoc)){1,3}|"
     r"mien|not|no|never|without)\s*$",
     re.IGNORECASE,
 )
 _NFC_NEG_WINDOW = re.compile(r"(?:^|[\s,;:.!?/\-(])đừng\s*$", re.IGNORECASE)
+_POST_TERMINATOR = re.compile(r"[.!?\n;]")
+_POST_NEG_WINDOW = re.compile(
+    r"^(?:\s*(?:[,:\-(]|\b(?:thi|nhung|ma|va|la|cung)\b))*\s*"
+    r"(?:khong|ko|k|chua)\s+"
+    r"(?:nhan|cho|co|duoc|the|ho\s+tro|chap\s+nhan|ship|ap\s+dung|"
+    r"dong\s+kiem|kiem(?:\s+(?:hang|tra))?|xem(?:\s+(?:hang|may))?|test|gap)\b",
+    re.IGNORECASE,
+)
+_HAS_SIDE_TAG = re.compile(r"^\s*\[(?:left|right|seller|buyer|center)\]", re.IGNORECASE | re.MULTILINE)
+_SIDE_TAG = re.compile(r"^\s*\[(?:left|center|seller)\]\s*", re.IGNORECASE)
 _DEPOSIT_PHRASE = _rx(
     r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|"
     r"chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc)|"
@@ -218,24 +228,55 @@ _DEPOSIT_PHRASE = _rx(
 )
 
 
-def _has_unnegated_match(text: str, patterns) -> bool:
+def _has_unnegated_match(text: str, patterns, *, check_post_neg: Optional[bool] = None) -> bool:
     folded, nfc = fold_vi(text or "")
+    if check_post_neg is None:
+        check_post_neg = patterns is _SAFE_PAYMENT
     for rx in patterns:
         for m in rx.finditer(folded):
             start = max(0, m.start() - 30)
-            if not _NEG_WINDOW.search(folded[start:m.start()]) and not _NFC_NEG_WINDOW.search(nfc[start:m.start()]):
-                return True
+            if _NEG_WINDOW.search(folded[start:m.start()]) or _NFC_NEG_WINDOW.search(nfc[start:m.start()]):
+                continue
+            if check_post_neg:
+                post = folded[m.end():min(len(folded), m.end() + 45)]
+                post = _POST_TERMINATOR.split(post, maxsplit=1)[0]
+                if _POST_NEG_WINDOW.match(post):
+                    continue
+            return True
     return False
 
 
 def has_unnegated_safe_payment(text: str) -> bool:
-    """Return True if ``text`` contains a safe-payment cue not preceded by a negation."""
-    return _has_unnegated_match(text, _SAFE_PAYMENT)
+    """Return True if ``text`` contains a safe-payment cue not preceded or followed by a negation."""
+    return _has_unnegated_match(text, _SAFE_PAYMENT, check_post_neg=True)
 
 
-def is_safe_payment_fact(fact: Optional[Fact]) -> bool:
-    """Return True if ``fact`` contains an unnegated safe-payment cue (quote-first)."""
-    return bool(_unnegated_hits([fact], _SAFE_PAYMENT))
+def is_safe_payment_fact(fact: Optional[Fact], evidence_texts: Optional[dict[str, str]] = None) -> bool:
+    """Return True if ``fact`` contains an unnegated safe-payment cue (quote-first + optional evidence context)."""
+    if not _unnegated_hits([fact], _SAFE_PAYMENT):
+        return False
+    if evidence_texts and fact is not None:
+        src_text = evidence_texts.get(fact.source or "")
+        if src_text:
+            if _HAS_SIDE_TAG.search(src_text):
+                seller_text = "\n".join(
+                    _SIDE_TAG.sub("", ln)
+                    for ln in src_text.splitlines()
+                    if not ln.lstrip().lower().startswith(("[right]", "[buyer]"))
+                )
+            else:
+                seller_text = src_text
+            q_raw = _SIDE_TAG.sub("", (fact.quote or "").strip())
+            q_norm = " ".join(fold_vi(q_raw)[0].lower().split())
+            if q_norm:
+                clauses = [c.strip() for c in re.split(r"[.!?\n;]+", seller_text) if c.strip()]
+                matching = [
+                    c for c in clauses
+                    if q_norm in " ".join(fold_vi(c)[0].lower().split())
+                ]
+                if matching and not any(has_unnegated_safe_payment(c) for c in matching):
+                    return False
+    return True
 
 
 def _is_negated_deposit(fact: Fact) -> bool:
@@ -250,14 +291,15 @@ def _is_negated_deposit(fact: Fact) -> bool:
 
 def _unnegated_hits(facts: list[Optional[Fact]], patterns: list[re.Pattern[str]]) -> list[Fact]:
     out: list[Fact] = []
+    post_neg = patterns is _SAFE_PAYMENT
     for f in facts:
         if f is None:
             continue
         q_folded = fold_vi(f.quote or "")[0]
         if any(rx.search(q_folded) for rx in patterns):
-            if _has_unnegated_match(f.quote, patterns):
+            if _has_unnegated_match(f.quote, patterns, check_post_neg=post_neg):
                 out.append(f)
-        elif _has_unnegated_match(f.value, patterns):
+        elif _has_unnegated_match(f.value, patterns, check_post_neg=post_neg):
             out.append(f)
     return out
 

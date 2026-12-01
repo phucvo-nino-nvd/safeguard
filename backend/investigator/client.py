@@ -19,7 +19,9 @@ from typing import Any, Iterator, Optional
 
 import requests
 
-from common.runtime import detect_image_mime, http_post
+from common.runtime import detect_image_mime, http_post, http_post_local
+
+_ORIG_HTTP_POST = http_post
 from core.config import Config
 from core.logging import get_logger
 from core.masking import Masker
@@ -189,13 +191,20 @@ class LlmClient:
             payload["format"] = json_schema  # Ollama structured outputs
         return payload
 
+    def _post_for_local(self, url: str, **kwargs: Any) -> requests.Response:
+        if not self.ac.allow_network and http_post is _ORIG_HTTP_POST:
+            return http_post_local(url, **kwargs)
+        return http_post(url, **kwargs)
+
     def _ollama_chat(self, messages, images, tools, json_schema=None,
                      *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
-        r = http_post(f"{self.ac.base_url}/api/chat",
-                      json=self._ollama_payload(messages, images, tools, stream=False,
-                                                json_schema=json_schema,
-                                                model_override=model_override, max_tokens=max_tokens),
-                      timeout=self.ac.timeout)
+        r = self._post_for_local(
+            f"{self.ac.base_url}/api/chat",
+            json=self._ollama_payload(messages, images, tools, stream=False,
+                                      json_schema=json_schema,
+                                      model_override=model_override, max_tokens=max_tokens),
+            timeout=self.ac.timeout,
+        )
         r.raise_for_status()
         data = r.json()
         msg = data.get("message", {}) or {}
@@ -206,10 +215,13 @@ class LlmClient:
                        *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
         saw_done = False
-        with http_post(f"{self.ac.base_url}/api/chat",
-                       json=self._ollama_payload(messages, images, None, stream=True,
-                                                 model_override=model_override, max_tokens=max_tokens),
-                       timeout=self.ac.timeout, stream=True) as r:
+        with self._post_for_local(
+            f"{self.ac.base_url}/api/chat",
+            json=self._ollama_payload(messages, images, None, stream=True,
+                                      model_override=model_override, max_tokens=max_tokens),
+            timeout=self.ac.timeout,
+            stream=True,
+        ) as r:
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line:
