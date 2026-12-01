@@ -6,6 +6,7 @@
 .sum > :global(.ic) { width: 15px; height: 15px; color: #d4d7dd; }
 .sum.bad > :global(.ic) { color: #f5a524; }
 .sum b { font-weight: 500; color: var(--fg); }
+.live { display: flex; align-items: center; gap: 8px; color: var(--fg); }
 .dot { width: 9px; height: 9px; flex: none; margin: 0 3px; border-radius: 50%; background: var(--fg); animation: dot 1s ease-in-out infinite; }
 @keyframes dot { 50% { transform: scale(.7); opacity: .6; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }

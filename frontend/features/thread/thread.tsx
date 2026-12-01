@@ -33,7 +33,7 @@ const MAX_UPLOAD_CONCURRENCY = 3;
 
 type Evidence = { name: string; kind: InputKind; id?: string };
 type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
-type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; seconds: number | null; shown: boolean; folded: boolean; stopped?: boolean; turn?: number };
+type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; seconds: number | null; shown: boolean; folded: boolean; stopped?: boolean };
 type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; turn?: number; status?: string; tools: string[]; error?: string; stopped?: boolean; done: boolean };
 type Item = MeItem | CheckItem | BotItem;
 type Upload = { label: Evidence; form: FormData };
@@ -119,7 +119,6 @@ export function Thread({ caseId }: { caseId: string }) {
 	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
-	const host = useRef<number | null>(null);
 	const sessionRef = useRef<CaseSummary | null>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
@@ -133,11 +132,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		setItems((list) => list?.map((it) => (it.id === id && it.kind === 'check' ? { ...it, ...patch } : it)) ?? list);
 	const patchBot = (id: number, fn: (b: BotItem) => Partial<BotItem>) =>
 		setItems((list) => list?.map((it) => (it.id === id && it.kind === 'bot' ? { ...it, ...fn(it) } : it)) ?? list);
-	const applyCase = (a: Assessment) =>
-		setItems((list) => {
-			const last = list?.findLast((it): it is CheckItem => it.kind === 'check');
-			return last ? list!.map((it) => (it === last ? { ...last, run: { ...last.run, a, scoring: 'done', failed: undefined } } : it)) : list;
-		});
 	const reveal = (id: number) => {
 		setItems((list) => list?.map((it) => (it.kind === 'check' ? { ...it, shown: it.id === id } : it)) ?? list);
 	};
@@ -263,7 +257,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		const cid = newId();
 		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 		add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, folded: false });
-		host.current = cid;
 
 		let nextIdx = 0;
 		await Promise.all(
@@ -327,7 +320,6 @@ export function Thread({ caseId }: { caseId: string }) {
 			const cid = newId();
 			const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 			add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, folded: false });
-			host.current = cid;
 
 			const ok = await runExtractAndScore(cid, run, t0, commit, ctl.signal);
 			if (ok && !ctl.signal.aborted && message && statusRef.current?.available) {
@@ -340,34 +332,31 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 	}
 
-	async function chat(message: string, edit?: number, externalSignal?: AbortSignal, graph = false) {
+	async function chat(message: string, edit?: number, externalSignal?: AbortSignal, replay = false) {
 		const bid = newId();
 		const turn = edit ?? turns.current;
 		turns.current = turn + 1;
-		const t0 = performance.now();
-		const cid = newId();
-		const run: Run | null = graph && attachments.length ? { inputs: attachments.map(seedInput), extract: { phase: 'run' }, scoring: 'wait' } : null;
-		let scored = false;
 		const args: Record<string, Record<string, unknown>> = {};
-		if (run) add({ kind: 'check', id: cid, run: snapshotRun(run), running: true, seconds: null, shown: false, folded: true, turn });
-		const hostId = run ? null : host.current;
 		let lit = false;
-		const touch = (fn: (r: Run) => void) => {
-			if (run) {
-				fn(run);
-				return patchCheck(cid, { run: snapshotRun(run) });
-			}
-			if (hostId == null) return;
+		let answering = false;
+		const touch = (fn: (r: Run) => void, running = true) => {
 			lit = true;
-			setItems((list) =>
-				list?.map((it) => {
-					if (it.kind !== 'check' || it.id !== hostId) return it;
+			setItems((list) => {
+				const last = list?.findLast((it): it is CheckItem => it.kind === 'check');
+				if (!last) return list;
+				return list!.map((it) => {
+					if (it !== last) return it;
 					const r = snapshotRun(it.run);
 					fn(r);
-					return { ...it, run: r, running: true };
-				}) ?? list,
-			);
+					return { ...it, run: r, running };
+				});
+			});
 		};
+		const say = (text: string) => {
+			patchBot(bid, () => ({ status: text }));
+			touch((r) => void (r.live = text));
+		};
+		if (replay) touch((r) => Object.assign(r, { extract: { phase: 'run' }, scoring: 'wait', tools: [], live: STAGE.thinking }));
 		add({ kind: 'bot', id: bid, text: '', ask: message, turn, status: STAGE.thinking, tools: [], done: false });
 		const ownCtl = externalSignal ? null : new AbortController();
 		const signal = externalSignal ?? ownCtl!.signal;
@@ -375,38 +364,41 @@ export function Thread({ caseId }: { caseId: string }) {
 		let heard = false;
 		const handle = (ev: ChatEvent) => {
 			heard = true;
-			if (ev.type === 'case') {
-				if (!run) return applyCase(ev.assessment);
-				if (run.extract.phase !== 'done') run.extract = { phase: 'done', st: 'ok', note: EXTRACTED };
-				run.scoring = 'done';
-				run.a = ev.assessment;
-				scored = true;
-				return patchCheck(cid, { run: snapshotRun(run) });
-			}
+			if (ev.type === 'case')
+				return touch((r) => {
+					if (r.extract.phase !== 'done') r.extract = { phase: 'done', st: 'ok', note: EXTRACTED };
+					Object.assign(r, { scoring: 'done', a: ev.assessment, failed: undefined });
+				});
 			if (ev.type === 'tool_call') {
 				args[ev.name] = ev.arguments ?? {};
-				patchBot(bid, () => ({ status: `${toolLabel(ev.name, args[ev.name])}…` }));
 				const label = toolLabel(ev.name, args[ev.name]);
-				return touch((r) => void (r.tools = [...(r.tools ?? []), { name: ev.name, label, phase: 'run' }]));
+				patchBot(bid, () => ({ status: `${label}…` }));
+				return touch((r) => Object.assign(r, { tools: [...(r.tools ?? []), { name: ev.name, label, phase: 'run' }], live: `${label}…` }));
 			}
 			if (ev.type === 'tool_result') {
 				const label = toolLabel(ev.name, args[ev.name], ev.result ?? null);
 				touch((r) => {
 					const live = r.tools?.findLast((x) => x.name === ev.name && x.phase === 'run');
 					if (live) Object.assign(live, { label, phase: 'done' });
+					r.live = STAGE.thinking;
 				});
 				return patchBot(bid, (b) => ({ tools: [...b.tools, label], status: STAGE.thinking }));
 			}
-			if (run && ev.type === 'status' && ev.stage === 'extract_failed') {
-				run.extract = { phase: 'done', st: 'err', note: ev.detail ?? '' };
-				patchCheck(cid, { run: snapshotRun(run) });
-			}
 			if (ev.type === 'status') {
+				if (ev.stage === 'extracting') touch((r) => void (r.extract = { phase: 'run' }));
+				if (ev.stage === 'extract_failed') touch((r) => void (r.extract = { phase: 'done', st: 'err', note: ev.detail ?? '' }));
 				const text = ev.stage === 'tool' ? `Đang dùng công cụ ${ev.name ?? ''}…` : ev.stage === 'extract_failed' ? `Trích dữ kiện thất bại: ${ev.detail ?? ''}` : STAGE[ev.stage];
-				if (text) patchBot(bid, () => ({ status: text }));
+				if (text) say(text);
 				return;
 			}
-			if (ev.type === 'token') return ev.text ? patchBot(bid, (b) => ({ text: b.text + ev.text, status: undefined })) : undefined;
+			if (ev.type === 'token') {
+				if (!ev.text) return;
+				if (!answering) {
+					answering = true;
+					touch((r) => void (r.live = STAGE.answering));
+				}
+				return patchBot(bid, (b) => ({ text: b.text + ev.text, status: undefined }));
+			}
 			if (ev.type === 'done') return patchBot(bid, (b) => ({ text: ev.content || b.text, status: undefined }));
 			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
 		};
@@ -419,9 +411,13 @@ export function Thread({ caseId }: { caseId: string }) {
 		} finally {
 			if (ownCtl && abort.current === ownCtl) abort.current = null;
 			patchBot(bid, () => ({ done: true, status: undefined }));
-			if (run && scored) patchCheck(cid, { run: snapshotRun(run), running: false, seconds: (performance.now() - t0) / 1000 });
-			else if (run) setItems((list) => list?.filter((it) => it.id !== cid) ?? list);
-			if (lit) patchCheck(hostId!, { running: false });
+			if (lit)
+				touch((r) => {
+					if (r.extract.phase !== 'done') r.extract = { phase: 'done', st: 'off', note: 'đã dừng' };
+					r.scoring = 'done';
+					r.live = undefined;
+					for (const x of r.tools ?? []) x.phase = 'done';
+				}, false);
 		}
 	}
 
@@ -461,7 +457,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		follow.current = true;
 		setItems((list) =>
 			(list ?? []).flatMap((x): Item[] => {
-				if ((x.kind === 'bot' || x.kind === 'check') && x.turn != null && x.turn >= turn) return [];
+				if (x.kind === 'bot' && x.turn != null && x.turn >= turn) return [];
 				if (x.kind !== 'me' || x.turn == null || x.turn < turn) return [x];
 				if (x.turn === turn) return [{ ...x, text }];
 				return x.evidence.length ? [{ ...x, text: undefined, turn: undefined }] : [];
@@ -689,7 +685,7 @@ export function Thread({ caseId }: { caseId: string }) {
 						if (it.kind === 'check')
 							return (
 								<div key={it.id} className={s.check}>
-									<Pipeline nodes={buildGraph(it.run)} tree={buildTree(it.run)} a={it.run.a} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.folded} onSettled={() => reveal(it.id)} />
+									<Pipeline nodes={buildGraph(it.run)} tree={buildTree(it.run)} a={it.run.a} title={caseTitle} running={it.running} live={it.run.live} seconds={it.seconds} startFolded={it.folded} onSettled={() => reveal(it.id)} />
 									{it.running && it.run.extract.phase === 'run' && status?.backend === 'ollama' && (
 										<div className={s.status} role="status">
 											<span className={s.typing} />

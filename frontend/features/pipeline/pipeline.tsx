@@ -18,8 +18,8 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 type Box = { x: number; y: number; w: number; h: number };
 type Edge = { key: string; d: string; on: boolean; delay: number; lit?: boolean; end?: [number, number]; color?: string };
-type Pick = { tree: Branch[]; sel?: Branch; leaf?: Leaf; onPick: (id: string) => void; onLeaf: (id: string | null) => void };
-type Props = { nodes: FlowNode[]; tree: Branch[]; a?: Assessment; title?: string; running: boolean; seconds: number | null; startFolded?: boolean; onSettled?: () => void };
+type Pick = { tree: Branch[]; sel?: Branch; leaf?: Leaf; onPick: (id: string) => void; onLeaf: (id: string | null) => void; live?: string };
+type Props = { nodes: FlowNode[]; tree: Branch[]; a?: Assessment; title?: string; running: boolean; live?: string; seconds: number | null; startFolded?: boolean; onSettled?: () => void };
 
 const count = (b: Branch) => (b.phase === 'done' || b.leaves.length ? b.leaves.length : '··');
 const vars = (v: Record<string, string | number>) => v as CSSProperties;
@@ -281,7 +281,7 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, nodes, title, zoom = 1, wide = 
 	);
 }
 
-function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; score?: FlowNode }) {
+function Pane({ tree, sel, leaf, onPick, a, score, live }: Pick & { a?: Assessment; score?: FlowNode }) {
 	const all = tree.flatMap((b) => b.leaves);
 	const st = leaf?.st ?? sel?.st;
 	const stats = STATS.map((id) => tree.find((b) => b.id === id)).filter((b): b is Branch => !!b).slice(0, 4);
@@ -337,7 +337,14 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 					<StageArt id="analysis" />
 					Phân tích
 				</small>
-				<p>{leaf?.note || a?.summary || 'Đang phân tích…'}</p>
+				{live ? (
+					<p className={s.live}>
+						<i className={s.dot} />
+						{live}
+					</p>
+				) : (
+					<p>{leaf?.note || a?.summary || 'Đang phân tích…'}</p>
+				)}
 			</section>
 		</>
 	);
@@ -391,12 +398,14 @@ function ElapsedTimer({ running, seconds }: { running: boolean; seconds: number 
 	return <>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</>;
 }
 
-export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded = false, onSettled }: Props) {
+export function Pipeline({ nodes, tree, a, title, running, live, seconds, startFolded = false, onSettled }: Props) {
 	const [folded, setFolded] = useState(startFolded);
 	const [replays, setReplays] = useState(0);
 	const [pick, setPick] = useState<string | null>(null);
 	const [leafId, setLeafId] = useState<string | null>(null);
 	const [open, setOpen] = useState(false);
+	const openRef = useRef(open);
+	openRef.current = open;
 	const settled = useRef(onSettled);
 	const was = useRef(running);
 	settled.current = onSettled;
@@ -404,6 +413,7 @@ export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded 
 	const sel = tree.find((b) => b.id === pick) ?? tree.find((b) => b.st === 'hit') ?? tree.find((b) => b.phase === 'run') ?? tree[0];
 	const leaf = sel?.leaves.find((l) => l.id === leafId);
 	const picks: Pick = {
+		live,
 		tree,
 		sel,
 		leaf,
@@ -420,7 +430,7 @@ export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded 
 		if (!ended) return;
 		const t = setTimeout(
 			() => {
-				setFolded(true);
+				if (!openRef.current) setFolded(true);
 				settled.current?.();
 			},
 			reduced() ? 0 : 1300,

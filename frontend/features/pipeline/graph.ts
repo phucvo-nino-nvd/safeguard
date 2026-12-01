@@ -23,7 +23,7 @@ export type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
 export type Input = { key: string; kind: InputKind; name: string; phase: Phase; artifactId?: string; error?: string; blocks?: number };
 export type Step = { phase: Phase; st?: Status; note?: string };
 export type AssistTool = { name: string; label: string; phase: Phase };
-export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string; tools?: AssistTool[] };
+export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string; tools?: AssistTool[]; live?: string };
 
 const INPUT: Record<InputKind, { icon: IconName; sub: string; many: string }> = {
 	image: { icon: 'image', sub: 'Ảnh chụp', many: 'ảnh chụp' },
