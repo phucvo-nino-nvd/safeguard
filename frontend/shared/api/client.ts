@@ -42,8 +42,6 @@ export type TransferGate = {
 	qr_amount_vnd?: number | null;
 	purpose?: string | null;
 };
-export type VerificationMessage = { label: string; text: string; why: string };
-export type VerificationKit = { category_label: string; messages: VerificationMessage[]; checklist: string[] };
 export type Assessment = {
 	verdict: Verdict;
 	score: number;
@@ -56,7 +54,7 @@ export type Assessment = {
 	not_checked: string[];
 	checks?: Check[];
 	transfer_gate?: TransferGate | null;
-	verification_kit?: VerificationKit | null;
+	findings?: { analyzer: string; title: string; severity: Severity }[];
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };
@@ -78,6 +76,7 @@ export type OllamaModelsInfo = {
 export type ChatEvent =
 	| { type: 'case'; assessment: Assessment }
 	| { type: 'status'; stage: string; name?: string; detail?: string }
+	| { type: 'tool_call'; name: string; arguments?: Record<string, unknown> }
 	| { type: 'tool_result'; name: string; result: unknown }
 	| { type: 'token'; text: string }
 	| { type: 'done'; content?: string }
@@ -137,7 +136,6 @@ export const renameCase = (caseId: string, title: string) => forget(caseId, requ
 export const deleteEvidence = (caseId: string, attachmentId: string) =>
 	forget(caseId, request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' }));
 export const explore = (caseId: string) => forget(caseId, request<{ nodes: Probe[] }>(`/cases/${id(caseId)}/explore`, { method: 'POST' }));
-export const getExplore = (caseId: string) => request<{ nodes: Probe[]; fresh: boolean }>(`/cases/${id(caseId)}/explore`);
 export const confirmProduct = (caseId: string, artifactId: string) =>
 	forget(caseId, request<unknown>(`/cases/${id(caseId)}/evidence/${id(artifactId)}/product`, { method: 'POST' }));
 export const assess = (caseId: string, signal?: AbortSignal) => request<Assessment>(`/assess/${id(caseId)}`, undefined, signal);

@@ -22,7 +22,8 @@ export type FlowNode = {
 export type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
 export type Input = { key: string; kind: InputKind; name: string; phase: Phase; artifactId?: string; error?: string; blocks?: number };
 export type Step = { phase: Phase; st?: Status; note?: string };
-export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string };
+export type AssistTool = { name: string; label: string; phase: Phase };
+export type Run = { inputs: Input[]; extract: Step; scoring: Phase; a?: Assessment; failed?: string; tools?: AssistTool[] };
 
 const INPUT: Record<InputKind, { icon: IconName; sub: string; many: string }> = {
 	image: { icon: 'image', sub: 'Ảnh chụp', many: 'ảnh chụp' },
@@ -172,7 +173,11 @@ const LOGO: Record<string, LogoKey> = {
 	geocode: 'maps', same_area: 'maps', place_reviews: 'maps', vietqr: 'vietqr', product_vision: 'agent', deep_probe: 'agent', ai_authorship: 'agent', scam_patterns: 'agent',
 	web_live: 'reader', header_forensics: 'mail', attachment_analyzer: 'mail',
 };
+const ASSIST_LOGO: Record<string, LogoKey> = { web_search: 'search', fetch_page: 'reader', analyze_content: 'agent' };
 const INPUT_LOGO: Record<InputKind, LogoKey | undefined> = { image: 'ocr', audio: 'stt', url: 'link', text: undefined, eml: 'mail' };
+
+export const checkArt = (c: Check) => ({ icon: CHECK[c.check]?.icon ?? KIND_ICON[c.kind], logo: LOGO[c.check] });
+export const toolArt = (name: string) => ({ icon: 'shield-check' as IconName, logo: LOGO[name] });
 
 const checkLeaf = (c: Check, i: number): Leaf => {
 	const chip = checkChip(c);
@@ -209,7 +214,7 @@ function toolLeaves(a: Assessment, email: boolean): Leaf[] {
 	});
 }
 
-export function buildTree({ inputs, extract, scoring, a, failed }: Run): Branch[] {
+export function buildTree({ inputs, extract, scoring, a, failed, tools = [] }: Run): Branch[] {
 	const done = scoring === 'done' ? a : undefined;
 	const checks = done?.checks ?? [];
 	const ran = checks.map(checkLeaf);
@@ -226,8 +231,9 @@ export function buildTree({ inputs, extract, scoring, a, failed }: Run): Branch[
 		},
 		{ id: 'detect', icon: 'shield-check', title: 'Bộ phát hiện', phase: scoring, leaves: done ? toolLeaves(done, inputs.some((x) => x.kind === 'eml')) : [] },
 		{
-			id: 'lookup', icon: 'list-magnifying-glass', title: 'Tra cứu ngoài', phase: scoring,
+			id: 'lookup', icon: 'list-magnifying-glass', title: 'Tra cứu ngoài', phase: tools.some((t) => t.phase === 'run') ? 'run' : scoring,
 			leaves: [
+				...tools.map((t, i) => ({ id: `a${i}-${t.name}`, icon: 'globe' as const, logo: ASSIST_LOGO[t.name] ?? ('agent' as const), title: t.label, sub: 'Trợ lý', st: t.phase === 'done' ? ('ok' as const) : ('off' as const), note: t.label })),
 				...pick((c) => c.check !== 'deep_probe'),
 				...skipped.map((n) => ({ id: `n-${n}`, icon: CHECK[n]?.icon ?? 'list-magnifying-glass', logo: LOGO[n], title: CHECK[n]?.title ?? n, sub: NOT_CHECKED[n]?.short, st: 'off' as const, note: NOT_CHECKED[n]?.long })),
 			],

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icon';
+import { StageArt } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { cx } from '@/lib/format';
 import s from './call-shield.module.css';
@@ -102,7 +103,7 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 			<div ref={drawerRef} className={s.drawer}>
 				<div className={s.banner}>
 					<span className={s.bannerIcon}>
-						<Icon name="shield-warning" />
+						<StageArt id="shield" />
 					</span>
 					<div className={s.bannerText}>
 						<b id="call-shield-title">Lá chắn cuộc gọi khẩn cấp · Không cần mạng</b>

@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { GlassIcon, Icon } from '@/components/icon';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { GlassIcon, Icon, type IconName } from '@/components/icon';
+import { checkArt, toolArt } from '@/features/pipeline/graph';
+import { Art, Logo, StageArt, type LogoKey } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
-import { EMAIL_ONLY, FACTS, MISSING, NOT_CHECKED, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
+import { EMAIL_ONLY, FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
 	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
-	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type VerificationKit,
+	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate,
 } from '@/shared/api/client';
-import { DeepProbe } from './deep-probe';
+import { useDeepProbe } from './deep-probe';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Transcript } from './transcript';
@@ -16,27 +18,31 @@ import s from './report.module.css';
 
 const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán', product: 'Sản phẩm' };
 
-type Chip = { key: string; st: string; name: string; state: string };
+type Chip = { key: string; st: string; name: string; state: string; icon: IconName; logo?: LogoKey; art?: string; title?: string };
 
-function toolChips(att: Attachment, tools: ToolRun[]): Chip[] {
+function toolChips(att: Attachment, tools: ToolRun[], findings: Assessment['findings'] = []): Chip[] {
 	return tools
 		.filter((t) => !EMAIL_ONLY.has(t.name) || att.kind === 'eml')
 		.flatMap((t) => {
-			const name = TOOL[t.name] ?? t.name;
-			if (t.status === 'error') return [{ key: t.name, st: 'tool_error', name, state: 'lỗi khi chạy' }];
-			if (t.status !== 'ok') return [{ key: t.name, st: 'not_checked', name, state: t.status === 'skipped' ? 'đang tắt' : 'bỏ qua' }];
-			if (!t.found.length) return [{ key: t.name, st: 'no_match', name, state: 'không thấy dấu hiệu' }];
-			return t.found.map((f) => ({ key: `${t.name}|${f}`, st: 'hit', name, state: f }));
+			const base = { name: TOOL[t.name] ?? t.name, ...toolArt(t.name) };
+			if (t.status === 'error') return [{ ...base, key: t.name, st: 'tool_error', state: 'lỗi khi chạy' }];
+			if (t.status !== 'ok') return [{ ...base, key: t.name, st: 'not_checked', state: t.status === 'skipped' ? 'đang tắt' : 'bỏ qua' }];
+			if (!t.found.length) return [{ ...base, key: t.name, st: 'no_match', state: 'không thấy dấu hiệu' }];
+			return t.found.map((f) => ({ ...base, key: `${t.name}|${f}`, st: findings.find((x) => x.analyzer === t.name && x.title === f)?.severity ?? 'medium', state: f }));
 		});
 }
 
-function Chips({ list }: { list: Chip[] }) {
+const checkRow = (c: Check): Chip => ({ key: `${c.target}|${c.check}`, st: c.status, ...checkChip(c), ...checkArt(c), title: checkText(c) });
+
+function Rows({ list }: { list: Chip[] }) {
 	return (
-		<div className={s.chips}>
+		<div className={s.rows}>
 			{list.map((c) => (
-				<span key={c.key} className={s.chip} data-st={c.st}>
-					<b>{c.name}</b> {c.state}
-				</span>
+				<div key={c.key} className={s.row} data-st={c.st} title={c.title}>
+					<span className={s.tile}>{c.art ? <StageArt id={c.art} /> : c.logo ? <Logo k={c.logo} /> : <Art icon={c.icon} />}</span>
+					<b>{c.name}</b>
+					<em>{c.state}</em>
+				</div>
 			))}
 		</div>
 	);
@@ -50,16 +56,7 @@ function Targets({ checks }: { checks: Check[] }) {
 				<span>
 					<i>{KIND[cs[0].kind]}</i> <b className={s.tgt}>{t}</b>
 				</span>
-				<div className={s.chips}>
-					{cs.map((c) => {
-						const { name, state } = checkChip(c);
-						return (
-							<span key={c.check} className={s.chip} data-st={c.status} title={checkText(c)}>
-								<b>{name}</b> {state}
-							</span>
-						);
-					})}
-				</div>
+				<Rows list={cs.map(checkRow)} />
 			</div>
 		);
 	});
@@ -127,125 +124,34 @@ function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGa
 	);
 }
 
-function VerificationKitCard({ kit }: { kit: VerificationKit }) {
-	const toast = useToast();
-	const [copied, setCopied] = useState<number | null>(null);
-	const [checked, setChecked] = useState<Set<number>>(() => new Set());
-	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-	useEffect(() => {
-		return () => {
-			if (timerRef.current) clearTimeout(timerRef.current);
-		};
-	}, []);
-
-	const copyMsg = async (idx: number, text: string) => {
-		try {
-			await navigator.clipboard.writeText(text);
-			setCopied(idx);
-			if (timerRef.current) clearTimeout(timerRef.current);
-			timerRef.current = setTimeout(() => setCopied(null), 1800);
-			toast('Đã chép tin nhắn kiểm chứng.', true);
-		} catch {
-			toast('Không sao chép được.');
-		}
-	};
-
-	const toggleCheck = (idx: number) => {
-		setChecked((prev) => {
-			const next = new Set(prev);
-			if (next.has(idx)) next.delete(idx);
-			else next.add(idx);
-			return next;
-		});
-	};
-
-	const checkedCount = kit.checklist.filter((_, i) => checked.has(i)).length;
-
-	return (
-		<section className={s.kit} aria-label="Điệp viên hỏi ngược và checklist kiểm chứng">
-			<div className={s.kitHead}>
-				<b>Điệp viên hỏi ngược · Checklist kiểm chứng</b>
-				{kit.category_label && <span className={s.kitBadge}>{kit.category_label}</span>}
-			</div>
-
-			{kit.messages.length > 0 && (
-				<div className={s.kitMsgs}>
-					{kit.messages.map((m, i) => {
-						const isCopied = copied === i;
-						return (
-							<div key={i} className={s.kitMsg}>
-								<div className={s.kitMsgTop}>
-									<div>
-										<b>{m.label}</b>
-										{m.why && <small>{m.why}</small>}
-									</div>
-									<button
-										type="button"
-										className={cx(s.kitCopy, isCopied && s.kitDone)}
-										onClick={() => void copyMsg(i, m.text)}
-									>
-										<Icon name={isCopied ? 'check' : 'copy'} />
-										<span>{isCopied ? 'Đã chép' : 'Chép'}</span>
-									</button>
-								</div>
-								<blockquote>“{m.text}”</blockquote>
-							</div>
-						);
-					})}
-				</div>
-			)}
-
-			{kit.checklist.length > 0 && (
-				<div className={s.kitList}>
-					<header>
-						<span>Checklist trước khi tin / chuyển tiền</span>
-						<small>
-							{checkedCount}/{kit.checklist.length} đã kiểm
-						</small>
-					</header>
-					{kit.checklist.map((item, i) => {
-						const done = checked.has(i);
-						return (
-							<label key={i} className={cx(s.kitItem, done && s.kitDone)}>
-								<input type="checkbox" checked={done} onChange={() => toggleCheck(i)} />
-								<span>{item}</span>
-							</label>
-						);
-					})}
-				</div>
-			)}
-		</section>
-	);
-}
-
-const beam = (score: number) => {
+export const beam = (score: number) => {
 	const t = Math.min(100, Math.max(0, score));
 	const hue = t <= 40 ? 182 - (t / 40) * 140 : Math.max(-6, 42 - ((t - 40) / 35) * 48);
 	return `hsl(${hue.toFixed(0)} 72% 62%)`;
 };
 
+const advice = (t: string) => {
+	const r = t.replace(/^[^:]{1,40}:\s*/, '');
+	return r.charAt(0).toUpperCase() + r.slice(1);
+};
+
 export function Kpis({ a }: { a: Assessment }) {
-	const checks = (a.checks ?? []).filter((c) => c.check !== 'deep_probe');
 	return (
 		<dl className={s.kpis} style={{ '--beam': beam(a.score) } as CSSProperties}>
-			{(
-				[
-					['Điểm rủi ro', 'gauge-fill', Math.round(a.score), '/100'],
-					['Dấu hiệu', 'warning-fill', a.reasons.length, ''],
-					['Đã tra cứu', 'list-magnifying-glass-fill', checks.length, 'mục'],
-					['Chưa kiểm tra', 'link-break-fill', a.not_checked?.length ?? 0, 'mục'],
-				] as const
-			).map(([label, icon, n, unit], i) => (
-				<div key={label} className={cx(s.kpi, i === 0 && s.lead)}>
-					<dt>{label}</dt>
-					<dd>
-						<GlassIcon name={icon} />
-						<b>{n}</b>
-						{unit && <small>{unit}</small>}
-					</dd>
-				</div>
-			))}
+			<div className={cx(s.kpi, s.lead)}>
+				<dt>Điểm rủi ro</dt>
+				<dd>
+					<GlassIcon name="gauge-fill" />
+					<b>{Math.round(a.score)}</b>
+					<small>/100</small>
+				</dd>
+			</div>
+			<div className={cx(s.kpi, s.sum)}>
+				<dt>
+					Kết luận · <em>{VERDICT[a.verdict]?.label ?? a.verdict}</em>
+				</dt>
+				<dd>{advice(a.summary)}</dd>
+			</div>
 		</dl>
 	);
 }
@@ -260,6 +166,7 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 		onChange?.(next);
 	};
 	useEffect(() => setLocal(initial), [initial]);
+	useDeepProbe(caseId, a, setA);
 	const [checking, setChecking] = useState('');
 	const toast = useToast();
 	const checkProduct = async (artifactId: string) => {
@@ -273,18 +180,9 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 			setChecking('');
 		}
 	};
-	const [diagOpen, setDiagOpen] = useState(true);
 	const [all, setAll] = useState(false);
 	const [folded, setFolded] = useState(false);
-	const jump = (id: string) => {
-		setDiagOpen(true);
-		requestAnimationFrame(() => document.getElementById(`ev-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-	};
-	useEffect(() => {
-		if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 480px)').matches) {
-			setDiagOpen(false);
-		}
-	}, []);
+	const jump = (id: string) => document.getElementById(`ev-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 	const v = VERDICT[a.verdict] ?? { label: a.verdict, sev: 'info' };
 	const marks = marksByEvidence(a.reasons);
 	const boxed = new Set(
@@ -304,12 +202,12 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 		const mine = checks.filter((c) => c.evidence_ids?.includes(att.artifact_id));
 		const ev = a.evidence.find((e) => e.evidence_id === att.artifact_id);
 		const facts = ev?.facts ?? [];
-		const chips = toolChips(att, ev?.tools ?? []);
-		const ran = chips.filter((c) => c.st === 'hit' || c.st === 'tool_error');
+		const chips = toolChips(att, ev?.tools ?? [], a.findings);
+		const ran = chips.filter((c) => c.st !== 'not_checked' && c.st !== 'no_match');
 		const look = mine.filter((c) => c.status === 'hit' || (c.status !== 'not_checked' && c.check !== 'virustotal' && !['không có', 'không thấy'].includes(checkChip(c).state)));
 		const skipped = [
 			...chips.filter((c) => c.st === 'not_checked'),
-			...mine.filter((c) => c.status === 'not_checked').map((c) => ({ key: `${c.target}|${c.check}`, st: 'not_checked', name: checkChip(c).name, state: c.target })),
+			...mine.filter((c) => c.status === 'not_checked').map((c) => ({ ...checkRow(c), state: c.target })),
 		];
 		const view =
 			att.image && att.boxes?.length ? (
@@ -333,74 +231,31 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 					</header>
 					{ev?.product_hint && (
 						<button type="button" className={s.prodHint} disabled={!!checking} onClick={() => void checkProduct(att.artifact_id)}>
-							<Icon name="image" />
+							<StageArt id="image" />
 							{checking === att.artifact_id ? 'Đang tìm ảnh trùng và soi tình trạng…' : 'Có vẻ là ảnh sản phẩm · Tìm ảnh trùng và soi tình trạng'}
 						</button>
 					)}
 					{facts.length > 0 && (
 						<div className={s.grp} data-g="fact">
-							<Chips list={FACTS.filter(([k]) => facts.includes(k)).map(([k, name]) => ({ key: k, st: 'fact', name, state: 'đã rõ' }))} />
+							<Rows list={FACTS.filter(([k]) => facts.includes(k)).map(([k, name]) => ({ key: k, st: 'fact', name, state: 'đã rõ', icon: 'brackets-curly' as const, art: k }))} />
 						</div>
 					)}
 					{ran.length + look.length > 0 && (
 						<div className={s.grp} data-g="look">
-							{ran.length > 0 && <Chips list={ran} />}
+							{ran.length > 0 && <Rows list={ran} />}
 							{look.length > 0 && <Targets checks={look} />}
 						</div>
 					)}
 					{!facts.length && !ran.length && !look.length && !skipped.length && <span className={s.hint}>Không phát hiện gì ở bằng chứng này.</span>}
 					{skipped.length > 0 && (
 						<div className={s.grp} data-g="skip">
-							<Chips list={skipped} />
+							<Rows list={skipped} />
 						</div>
 					)}
 				</section>
 			</div>
 		);
 	});
-	const noFacts = a.missing.includes('facts_not_extracted');
-	const have = FACTS.filter(([k]) => !noFacts && !a.missing.includes(k)).length;
-	const miss = (
-		<div className={s.miss}>
-			<section className={s.mod}>
-				<header>
-					<b>Dữ kiện giao dịch</b>
-					<small>{noFacts ? 'chưa trích' : `${have}/${FACTS.length} đã rõ`}</small>
-				</header>
-				<div className={s.chips}>
-					{FACTS.map(([k, label]) => {
-						const gap = noFacts || a.missing.includes(k);
-						return (
-							<span key={k} className={s.chip} data-st={gap ? 'miss' : 'ok'} title={gap ? MISSING[k] : undefined}>
-								<b>{label}</b> {gap ? 'chưa rõ' : 'đã rõ'}
-							</span>
-						);
-					})}
-					{a.facts_stale && (
-						<span className={s.chip} data-st="miss">
-							<b>Bằng chứng mới</b> chưa trích lại
-						</span>
-					)}
-				</div>
-			</section>
-			{a.not_checked.length > 0 && (
-				<section className={s.mod}>
-					<header>
-						<b>Chưa kiểm tra được</b>
-						<small>{a.not_checked.length}</small>
-					</header>
-					<div className={s.chips}>
-						{a.not_checked.map((c) => (
-							<span key={c} className={s.chip} data-st="not_checked" title={NOT_CHECKED[c]?.long}>
-								{NOT_CHECKED[c]?.short ?? c}
-							</span>
-						))}
-					</div>
-				</section>
-			)}
-		</div>
-	);
-
 	return (
 		<article className={s.card} data-sev={v.sev}>
 			<div className={s.bar}>
@@ -418,17 +273,13 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 				</button>
 			</div>
 			<div className={s.body}>
-				<div className={s.verdict}>
-					<span className={`pill s-${v.sev}`}>{v.label}</span>
-					<p>{a.summary}</p>
-				</div>
 				{a.transfer_gate && <TransferGateBanner caseId={caseId} gate={a.transfer_gate} />}
 				{!folded && listed.length > 0 && (
 					<div className={s.reasons}>
-						{(all ? listed : listed.slice(0, SHOWN)).map((r) => {
+						{(all ? listed : listed.slice(0, SHOWN)).map((r, i) => {
 							const n = attachments.findIndex((att) => r.where.some((w) => w.evidence_id === att.artifact_id));
 							return (
-								<div key={r.finding_id} className={s.reason} data-sev={r.severity}>
+								<div key={r.finding_id} className={s.reason} data-sev={r.severity} data-top={i === 0 || undefined}>
 									<header>
 										<i aria-hidden="true" />
 										<b>{r.title}</b>
@@ -461,18 +312,6 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 				)}
 				{!a.reasons.length && <p className={s.none}>Chưa phát hiện dấu hiệu nào. Điều này không có nghĩa là giao dịch an toàn.</p>}
 				<div className={s.rest} hidden={folded}>
-					<div className={s.diag}>
-						<button
-							type="button"
-							className={s.diagToggle}
-							aria-expanded={diagOpen}
-							onClick={() => setDiagOpen((o) => !o)}
-						>
-							<span>Chi tiết dữ kiện &amp; lượt tra cứu</span>
-							<small>{diagOpen ? 'Thu gọn' : 'Xem chi tiết'}</small>
-						</button>
-						{diagOpen && <div className={s.diagBody}>{miss}</div>}
-					</div>
 					{rows.length > 0 && (
 						<div className={s.shots}>
 							<div className={s.hints}>
@@ -480,16 +319,9 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 								<span>Từng lượt tra nằm cạnh bằng chứng của nó.</span>
 								<span>“Không có” chỉ nghĩa là chưa ai báo cáo, không có nghĩa là an toàn.</span>
 							</div>
-							<div className={s.legend}>
-								<span data-g="fact">Thông tin giao dịch</span>
-								<span data-g="look">Dấu hiệu và kết quả tra cứu</span>
-								<span data-g="skip">Chưa kiểm tra được</span>
-							</div>
 							{rows}
 						</div>
 					)}
-					<DeepProbe caseId={caseId} a={a} onAssess={setA} />
-					{a.verification_kit && <VerificationKitCard kit={a.verification_kit} />}
 				</div>
 				<p className={s.never}>
 					SafeGuard không có mức “an toàn”: điểm thấp hay thiếu dấu hiệu không có nghĩa là giao dịch an toàn. Không tự liên hệ người bán, không chuyển tiền hay

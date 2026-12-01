@@ -126,18 +126,6 @@ class TransferGate(Model):
     purpose: Optional[str] = None
 
 
-class VerificationMessage(Model):
-    label: str
-    text: str
-    why: str
-
-
-class VerificationKit(Model):
-    category_label: str
-    messages: list[VerificationMessage] = Field(default_factory=list)
-    checklist: list[str] = Field(default_factory=list)
-
-
 class CaseAssessment(Model):
     session_id: str
     verdict: CaseVerdict
@@ -153,4 +141,3 @@ class CaseAssessment(Model):
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")
     checks: list[Check] = Field(default_factory=list, description="Each phone/domain seen and what each lookup found")
     transfer_gate: Optional[TransferGate] = None
-    verification_kit: Optional[VerificationKit] = None

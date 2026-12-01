@@ -37,7 +37,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from common.threat_feeds import ThreatIntelStore
 from core.config import Config
 from core.logging import get_logger
-from assessor.copilot import build_verification_kit
 from assessor.explore import based_on, exploration_checks, exploration_finding, explore_case
 from assessor.report import CSP, render_report
 from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
@@ -1000,17 +999,6 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
         verdict = CaseVerdict.VERIFICATION_REQUIRED
 
     transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
-    verification_kit = (
-        build_verification_kit(
-            facts,
-            missing,
-            checks,
-            product_visions,
-            evidence_texts=[a.get("text") or "" for a in atts],
-        )
-        if atts
-        else None
-    )
 
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],
@@ -1022,7 +1010,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
                                   product_hint=_product_hint(store, session_id, a)) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match", "ok", "miss")}],
-        checks=checks, transfer_gate=transfer_gate, verification_kit=verification_kit,
+        checks=checks, transfer_gate=transfer_gate,
     )
 
 

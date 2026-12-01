@@ -32,7 +32,7 @@ const DEMO_PRESETS = [
 		badge: 'Đối chứng · Không báo oan',
 		sev: 'ok',
 		title: 'Shop ThinkPad uy tín cọc 500k giữ máy',
-		desc: 'Cọc nhỏ theo ngữ cảnh shop thật + Điệp viên hỏi ngược & Checklist ThinkPad',
+		desc: 'Cọc nhỏ theo ngữ cảnh shop thật',
 	},
 ] as const;
 

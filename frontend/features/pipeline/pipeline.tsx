@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon';
-import { Logo, StageArt, isStage } from './logo';
+import { Logo, StageArt, Art, isStage } from './logo';
 import { cx } from '@/lib/format';
+import { beam } from '@/features/report/verdict-card';
 import type { Assessment } from '@/shared/api/client';
 import type { Branch, FlowNode, Leaf, Status } from './graph';
 import s from './pipeline.module.css';
@@ -42,7 +43,7 @@ function twig(x1: number, y1: number, b: Box) {
 }
 
 const Glyph = ({ l }: { l: { id?: string; icon: Leaf['icon']; logo?: Leaf['logo'] } }) =>
-	l.logo ? <Logo k={l.logo} /> : l.id && isStage(l.id) ? <StageArt id={l.id} /> : <Icon name={l.icon} />;
+	l.logo ? <Logo k={l.logo} /> : l.id && isStage(l.id) ? <StageArt id={l.id} /> : <Art icon={l.icon} />;
 
 function Bars({ st }: { st: Status }) {
 	return (
@@ -81,7 +82,7 @@ function Detail({ branch, leaf }: { branch?: Branch; leaf?: Leaf }) {
 	return (
 		<>
 			<small className={s.kicker}>
-				<Icon name={branch.icon} />
+				<Glyph l={branch} />
 				Nhóm
 			</small>
 			<b className={s.dTitle}>{branch.title}</b>
@@ -307,7 +308,7 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 				</div>
 				{leaf?.quote && <blockquote>“{leaf.quote}”</blockquote>}
 			</section>
-			<section className={cx(s.card, s.rate)}>
+			<section className={cx(s.card, s.rate)} style={score?.phase === 'done' && score.score != null ? ({ '--glow': beam(score.score) } as CSSProperties) : undefined}>
 				<header>
 					<span>Điểm rủi ro</span>
 					{score?.phase === 'done' && <i data-sev={score.sev}>{score.note}</i>}
@@ -333,7 +334,7 @@ function Pane({ tree, sel, leaf, onPick, a, score }: Pick & { a?: Assessment; sc
 			</div>
 			<section className={s.card}>
 				<small className={s.kicker}>
-					<Icon name="list-magnifying-glass" />
+					<StageArt id="analysis" />
 					Phân tích
 				</small>
 				<p>{leaf?.note || a?.summary || 'Đang phân tích…'}</p>
@@ -451,11 +452,9 @@ export function Pipeline({ nodes, tree, a, title, running, seconds, startFolded 
 	return (
 		<section className={cx(s.flow, folded && s.folded)} aria-label="Luồng kiểm tra">
 			<button className={cx(s.sum, failed && s.bad)} type="button" aria-expanded={!folded} onClick={replay}>
-				<Icon name={failed ? 'warning' : 'check'} />
-				<b>{failed ? 'Kiểm tra dở dang' : 'Đã kiểm tra'}</b>
-				<span>
-					· {modules} module{seconds != null && ` · ${seconds.toFixed(1)}s`}
-				</span>
+				{running ? <i className={s.dot} /> : <Icon name={failed ? 'warning' : 'check'} />}
+				<b>{running ? 'Đang kiểm tra' : failed ? 'Kiểm tra dở dang' : 'Đã kiểm tra'}</b>
+				<span>{running ? ` · ${tree.find((b) => b.phase === 'run')?.title ?? 'Chuẩn bị'}…` : ` · ${modules} module${seconds != null ? ` · ${seconds.toFixed(1)}s` : ''}`}</span>
 				<span className={s.sumMore}>
 					Xem luồng <Icon name="caret-down" />
 				</span>

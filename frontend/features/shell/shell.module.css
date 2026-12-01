@@ -16,7 +16,7 @@
 .search input::placeholder { color: var(--muted); }
 .search kbd { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 6px; background: #ffffff10; border: 1px solid #ffffff12; font: 500 11px var(--sans); color: var(--muted); }
 .search:focus-within kbd { display: none; }
-.sideScroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 18px; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+.sideScroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 18px; scrollbar-width: thin; scrollbar-color: #2a3c3e transparent; }
 .grp { display: flex; flex-direction: column; gap: 2px; }
 .grp h2 { margin: 0; padding: 0 10px 6px; font-size: 13px; font-weight: 500; color: #8a8a8a; }
 .grp ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -49,13 +49,13 @@
 
 .main { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; margin: 8px 8px 8px 0; border-radius: 18px; overflow: hidden;
 	background: radial-gradient(65% 60% at 0% 0%, color-mix(in srgb, var(--lit) 22%, transparent), transparent 65%), radial-gradient(30% 25% at 0% 0%, color-mix(in srgb, var(--lit) 14%, transparent), transparent 70%),
-		radial-gradient(50% 35% at 100% 0%, #ffffff09, transparent 70%), linear-gradient(180deg, #131316, var(--bg) 55%);
+		radial-gradient(50% 35% at 100% 0%, #ffffff09, transparent 70%), linear-gradient(180deg, #0f1f21, var(--bg) 55%);
 	box-shadow: -14px -14px 48px -28px color-mix(in srgb, var(--lit) 55%, transparent), 0 40px 80px -20px #000; }
 .main::before { content: ''; position: absolute; inset: 0; z-index: 8; border-radius: inherit; padding: 1px; pointer-events: none;
 	background: linear-gradient(135deg, color-mix(in srgb, var(--lit) 85%, transparent), color-mix(in srgb, var(--lit) 22%, transparent) 22%, #ffffff12 48%, #ffffff0a);
 	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 .head { grid-row: 1; grid-column: 1; position: relative; z-index: 3; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 12px; }
-.head::before { content: ''; position: absolute; inset: 0 0 -36px; z-index: -1; pointer-events: none; background: linear-gradient(#0c0c0eb3, #0c0c0e00);
+.head::before { content: ''; position: absolute; inset: 0 0 -36px; z-index: -1; pointer-events: none; background: linear-gradient(#081314b3, #08131400);
 	-webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
 	-webkit-mask: linear-gradient(#000 45%, #0008 70%, transparent); mask: linear-gradient(#000 45%, #0008 70%, transparent); }
 .menu { display: none; }
@@ -71,7 +71,7 @@
 	border: 1px solid color-mix(in srgb, var(--crit) 48%, var(--gbd)); box-shadow: var(--gtop), 0 6px 14px -6px #000; transition: background .15s, border-color .15s; }
 .shieldBtn:hover { background: radial-gradient(120% 120% at 30% 15%, color-mix(in srgb, var(--crit) 40%, transparent), color-mix(in srgb, var(--crit) 22%, transparent) 65%); border-color: color-mix(in srgb, var(--crit) 65%, var(--gbd)); color: #fff; }
 .shieldBtn :global(.ic) { width: 16px; height: 16px; color: var(--crit); }
-.stage { grid-row: 1 / 3; grid-column: 1; padding-top: 52px; scroll-padding-top: 68px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+.stage { grid-row: 1 / 3; grid-column: 1; padding-top: 52px; scroll-padding-top: 68px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #2a3c3e transparent; }
 .dock { padding: 8px 24px 0; background: linear-gradient(transparent, var(--bg) 40%); }
 .dock > * { max-width: 1000px; margin: 0 auto; }
 .foot { margin: 0; padding: 8px 16px 10px; text-align: center; font-size: 12px; color: var(--muted); }

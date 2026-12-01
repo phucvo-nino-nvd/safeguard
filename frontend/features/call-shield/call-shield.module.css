@@ -19,7 +19,7 @@
 	flex-direction: column;
 	overflow: hidden;
 	border-radius: 22px;
-	background: radial-gradient(80% 45% at 15% 0%, color-mix(in srgb, var(--crit) 20%, transparent), transparent 65%), var(--pop), #121215;
+	background: radial-gradient(80% 45% at 15% 0%, color-mix(in srgb, var(--crit) 20%, transparent), transparent 65%), var(--pop), #0c1a1c;
 	border: 1px solid color-mix(in srgb, var(--crit) 36%, var(--gbd));
 	box-shadow: var(--gtop), 0 32px 64px -16px #000d;
 	-webkit-backdrop-filter: blur(22px) saturate(140%);
@@ -47,7 +47,8 @@
 	border: 1px solid color-mix(in srgb, var(--crit) 35%, transparent);
 }
 
-.bannerIcon :global(.ic) {
+.bannerIcon :global(.ic),
+.bannerIcon :global(.lg) {
 	width: 22px;
 	height: 22px;
 }
@@ -103,7 +104,7 @@
 	flex-direction: column;
 	gap: 18px;
 	scrollbar-width: thin;
-	scrollbar-color: #3a3a3a transparent;
+	scrollbar-color: #2a3c3e transparent;
 }
 
 .section {
@@ -220,7 +221,7 @@
 .footer {
 	padding: 14px 18px 16px;
 	border-top: 1px solid var(--bd);
-	background: #0c0c0e99;
+	background: #08131499;
 }
 
 .ctaBtn {

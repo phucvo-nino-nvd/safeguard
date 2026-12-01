@@ -401,37 +401,6 @@ def test_demo_endpoints_seed_all_presets_offline_and_404(tmp_path, monkeypatch):
     assert "verdict" in ex_body and "score" in ex_body
 
 
-def test_copilot_fallback_uses_seller_evidence_when_product_is_none():
-    from assessor.copilot import build_verification_kit
-
-    # facts is None -> stays generic "Giao dịch đồ cũ"
-    kit_no_facts = build_verification_kit(
-        None, ["facts_not_extracted"], [], [], evidence_texts=["[left] Bán ThinkPad T14 giá 5tr"]
-    )
-    assert kit_no_facts.category_label == "Giao dịch đồ cũ"
-
-    # facts extracted with product=None -> skips [right] lines, picks ThinkPad from [left]
-    facts_no_prod = TransactionFacts(deal_type="electronics", product=None, based_on=["e1"])
-    kit_from_left = build_verification_kit(
-        facts_no_prod,
-        ["product"],
-        [],
-        [],
-        evidence_texts=["[right] Em muốn tìm MacBook hoặc iPhone\n[left] Bên shop còn ThinkPad X1 Carbon"],
-    )
-    assert kit_from_left.category_label == "Laptop / ThinkPad"
-
-    # product_vision detects generic Laptop + ThinkPad in [left] -> upgrades to Laptop / ThinkPad
-    kit_upgrade = build_verification_kit(
-        facts_no_prod,
-        ["product"],
-        [],
-        [{"status": "ok", "item_detected": "Laptop màu đen bị trầy"}],
-        evidence_texts=["[left] Bán ThinkPad T14 Gen 2 zin"],
-    )
-    assert kit_upgrade.category_label == "Laptop / ThinkPad"
-
-
 # --------------------------------------------------------------------------- #
 # 5. Ollama Diagnostics, Thinking-Model Toggle & Model Discovery
 # --------------------------------------------------------------------------- #

@@ -11,8 +11,6 @@ import assessor.main as am
 import extractor.main as ex
 import intake.main as im
 from api.main import app
-from assessor.copilot import build_verification_kit
-from assessor.schema import Check
 from core.config import Config
 from detectors.main import detect_transaction
 from detectors.schema import Severity
@@ -172,8 +170,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         assessment = am.assess_case(st2, sid, cfg)
         assert any(f.id == "TXN_EVADES_VERIFICATION" for f in assessment.findings)
         assert assessment.transfer_gate is not None
-        assert assessment.verification_kit is not None
-        assert assessment.verification_kit.category_label == "Laptop / ThinkPad"
     finally:
         st2.close()
 
@@ -209,77 +205,3 @@ def test_txn_evades_verification_and_cooperative_and_rule_fallback():
     assert fact is not None
     assert fact.source == "e1"
     assert "hỏi làm gì nhiều" in fact.quote.lower()
-
-
-# --------------------------------------------------------------------------- #
-# 4. build_verification_kit across categories & assess_case
-# --------------------------------------------------------------------------- #
-def test_build_verification_kit_categories_and_missing_angles(tmp_path):
-    # ThinkPad / Laptop + product_vision missing_angles
-    tp_facts = TransactionFacts(deal_type="electronics", product=F("ThinkPad X1 Carbon Gen 9"))
-    kit_tp = build_verification_kit(
-        tp_facts,
-        missing=["seller_identity", "payment_method"],
-        checks=[],
-        product_visions=[{"status": "ok", "item_detected": "ThinkPad laptop", "missing_angles": ["mặt đáy serial", "màn hình BIOS", "bàn phím"]}],
-    )
-    assert kit_tp.category_label == "Laptop / ThinkPad"
-    assert 2 <= len(kit_tp.messages) <= 3
-    assert any("mặt đáy serial" in m.text for m in kit_tp.messages)
-    assert any("BIOS" in item or "Computrace" in item for item in kit_tp.checklist)
-
-    # iPhone
-    ip_facts = TransactionFacts(deal_type="electronics", product=F("iPhone 15 Pro Max"))
-    kit_ip = build_verification_kit(ip_facts, missing=[], checks=[Check(target="shop", kind="address", check="geocode", status="ok")], product_visions=[])
-    assert kit_ip.category_label == "Điện thoại / iPhone"
-    assert 2 <= len(kit_ip.messages) <= 3
-    assert any("IMEI" in item or "iCloud" in item for item in kit_ip.checklist)
-
-    # Camera
-    cam_facts = TransactionFacts(deal_type="electronics", product=F("Máy ảnh Sony A7III"))
-    kit_cam = build_verification_kit(cam_facts, missing=["payment_method"], checks=[], product_visions=[])
-    assert kit_cam.category_label == "Máy ảnh / Ống kính"
-    assert 2 <= len(kit_cam.messages) <= 3
-    assert any("Shutter Count" in item for item in kit_cam.checklist)
-
-    # Lodging
-    lodg_facts = TransactionFacts(deal_type="lodging", product=F("Khách sạn SeaView Đà Nẵng"))
-    kit_lodg = build_verification_kit(
-        lodg_facts,
-        missing=[],
-        checks=[],
-        product_visions=[{"status": "ok", "missing_angles": ["mặt sau"]}],
-    )
-    assert kit_lodg.category_label == "Đặt phòng khách sạn / Homestay"
-    assert 2 <= len(kit_lodg.messages) <= 3
-    assert not any(m.label == "Xin thêm góc ảnh còn thiếu" for m in kit_lodg.messages)
-    assert any("tổng đài" in m.label.lower() or "lễ tân" in m.text.lower() for m in kit_lodg.messages)
-    assert any("Google Maps" in item for item in kit_lodg.checklist)
-
-    # assess_case returns verification_kit when attachments exist and None when empty
-    cfg = _cfg(tmp_path)
-    st = SessionStore(cfg)
-    st.connect()
-    try:
-        empty_sid = st.create_session()["id"]
-        assert am.assess_case(st, empty_sid, cfg).verification_kit is None
-
-        sid = st.create_session()["id"]
-        st.add_attachment(sid, "e1", "chat.txt", "text", text="Bán iPhone 15 Pro giá 18tr")
-        pre_extract = am.assess_case(st, sid, cfg)
-        assert pre_extract.verification_kit is not None
-        assert pre_extract.verification_kit.category_label == "Giao dịch đồ cũ"
-        assert 2 <= len(pre_extract.verification_kit.messages) <= 3
-
-        st.add_facts(
-            sid,
-            ["e1"],
-            TransactionFacts(deal_type="electronics", product=F("iPhone 15 Pro"), based_on=["e1"]).model_dump_json(),
-            "m",
-        )
-        assessed = am.assess_case(st, sid, cfg)
-        assert assessed.verification_kit is not None
-        assert assessed.verification_kit.category_label == "Điện thoại / iPhone"
-        assert 2 <= len(assessed.verification_kit.messages) <= 3
-    finally:
-        st.close()

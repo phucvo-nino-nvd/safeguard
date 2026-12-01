@@ -225,6 +225,6 @@ def exploration_finding(nodes: list[dict]) -> Optional[Finding]:
                     + " | ".join(f"{n['value'][:80]}: {_label(n)}" for n in hits[:5]),
         evidence={"items": [{"value": n["value"], "depth": n["depth"], "label": _label(n)} for n in hits]},
         confidence=0.7,
-        recommendation="Mở phần 'Điều tra sâu' để xem từng trang, bình luận và ảnh đã kiểm tra trước khi chuyển tiền.",
+        recommendation="Xem bước 'Điều tra sâu' trong workflow để biết từng trang và ảnh đã kiểm tra trước khi chuyển tiền.",
         tags=["explore", "linked-content"],
     )

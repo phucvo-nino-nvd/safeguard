@@ -3,12 +3,12 @@
 .thread { max-width: 1048px; margin: 0 auto; padding: 16px 24px 48px; display: flex; flex-direction: column; gap: 28px; }
 .me { align-self: flex-end; max-width: min(80%, 520px); display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .me p { margin: 0; padding: 10px 18px; border-radius: 22px; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
-	background: var(--glass), #18181b; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
+	background: var(--glass), #102224; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
 .att { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 8px 10px 8px 8px; border-radius: 16px; font-size: 14px;
-	background: var(--glass), #18181b; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
+	background: var(--glass), #102224; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
 .attIc { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--muted); background: #ffffff0d; }
 .attIc.image { color: #fff; background: #ff5588; }
-.attIc :global(.ic) { width: 20px; height: 20px; }
+.attIc :global(.ic), .attIc :global(.lg) { width: 20px; height: 20px; }
 .attName { min-width: 0; overflow-wrap: anywhere; padding-right: 6px; }
 .attX { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; background: none; border: 0; color: var(--dim); opacity: 0; }
 .att:hover .attX, .attX:focus-visible { opacity: 1; }
@@ -25,11 +25,11 @@
 .acts button { cursor: pointer; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); background: none; border: 0; }
 .acts button:hover { color: var(--fg); background: #ffffff0a; }
 .errbox { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 18px; border-radius: 20px; border: 1px solid color-mix(in srgb, var(--crit) 30%, transparent);
-	background: var(--glass), #111113; box-shadow: var(--gtop), var(--drop); }
+	background: var(--glass), #0b1a1c; box-shadow: var(--gtop), var(--drop); }
 .errbox b { color: var(--fg); }
 .errbox span { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 .errActs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.skelCard { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 22px; background: var(--glass), #111113; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); }
+.skelCard { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: 22px; background: var(--glass), #0b1a1c; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); }
 .skelTall { min-height: 140px; }
 .skel { height: 14px; border-radius: 8px; background: #ffffff10; animation: skelPulse 1.4s ease-in-out infinite; }
 .skelSm { width: 28%; }
@@ -63,7 +63,7 @@
 .me.wide { width: 100%; max-width: 100%; }
 .meActs { margin: -2px -6px 0 0; }
 .acts button:disabled { opacity: .35; cursor: default; background: none; }
-.edit { width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 22px; background: var(--glass), #18181b; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
+.edit { width: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 22px; background: var(--glass), #102224; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
 .edit textarea { all: unset; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.5; color: var(--fg); }
 .edit div { display: flex; justify-content: flex-end; gap: 8px; }
 .demoWrap { width: 100%; display: flex; flex-direction: column; gap: 14px; margin-top: 8px; }
@@ -72,7 +72,7 @@
 .demoHead p { margin: 0; font-size: 13px; color: var(--dim); }
 .demoGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .demoCard { cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 14px 16px; border-radius: 18px; text-align: left;
-	background: var(--glass), #111113; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); transition: transform .15s ease, border-color .15s ease, background .15s ease; }
+	background: var(--glass), #0b1a1c; border: 1px solid var(--gbd); box-shadow: var(--gtop), var(--drop); transition: transform .15s ease, border-color .15s ease, background .15s ease; }
 .demoCard:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--bd-3); background: var(--knob-hover), #141418; }
 .demoCard:disabled { opacity: .55; cursor: default; }
 .demoCard strong { font-size: 14.5px; font-weight: 600; line-height: 1.4; color: var(--fg); }
