@@ -71,7 +71,7 @@ def _clerk_user(request: Request, secret: str) -> Optional[str]:
     state = authenticate_request(request, AuthenticateRequestOptions(secret_key=secret))
     claims = state.payload or {}
     parties = [p.strip() for p in os.getenv("CLERK_AUTHORIZED_PARTIES", "").split(",") if p.strip()]
-    if not state.is_signed_in or claims.get("azp") not in (None, *parties):
+    if not state.is_signed_in or (parties and claims.get("azp") not in (None, *parties)):
         return None
     return claims.get("sub")
 

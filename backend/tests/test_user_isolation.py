@@ -33,3 +33,15 @@ def test_deployed_backend_without_clerk_key_refuses_instead_of_opening(monkeypat
     c = TestClient(app)
     assert c.get("/assistant/sessions").status_code == 503
     assert c.get("/healthz").status_code == 200
+
+
+def test_browser_session_token_with_azp_is_accepted_unless_parties_exclude_it(monkeypatch):
+    from types import SimpleNamespace as NS
+    state = NS(is_signed_in=True, payload={"sub": "user_a", "azp": "https://safeguard-foru.vercel.app"})
+    monkeypatch.setattr(api_main, "authenticate_request", lambda r, o: state)
+    monkeypatch.delenv("CLERK_AUTHORIZED_PARTIES", raising=False)
+    assert api_main._clerk_user(None, "sk") == "user_a"
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "https://safeguard-foru.vercel.app")
+    assert api_main._clerk_user(None, "sk") == "user_a"
+    monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "https://other.app")
+    assert api_main._clerk_user(None, "sk") is None
