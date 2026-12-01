@@ -7,7 +7,7 @@ import s from './auth.module.css';
 import { Beam } from './beam';
 
 const appearance = {
-	variables: { borderRadius: '12px', colorBackground: '#0b1819', colorInputBackground: '#ffffff08' },
+	variables: { borderRadius: '12px', colorBackground: '#0b1819', colorInput: '#ffffff08' },
 	elements: {
 		rootBox: { width: '100%', maxWidth: '400px' },
 		cardBox: { width: '100%', borderRadius: '20px', border: '1px solid #ffffff14', boxShadow: 'inset 0 1px 0 #ffffff17, 0 24px 48px -24px #000', backdropFilter: 'blur(14px)' },
@@ -15,7 +15,6 @@ const appearance = {
 		headerTitle: { fontSize: '22px', fontWeight: 500, letterSpacing: '-0.01em' },
 		headerSubtitle: { color: '#a7b5b8' },
 		socialButtonsBlockButton: { borderRadius: '999px', border: '1px solid #ffffff14', background: 'radial-gradient(120% 120% at 30% 15%, #ffffff12, #ffffff03 60%)', boxShadow: 'inset 0 1px 0 #ffffff17', height: '40px' },
-		socialButtonsProviderIcon__github: { filter: 'invert(1)' },
 		dividerLine: { background: '#ffffff14' },
 		dividerText: { color: '#7f9295' },
 		formFieldLabel: { color: '#cfe2e4', fontWeight: 500 },

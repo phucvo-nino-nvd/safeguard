@@ -13,12 +13,12 @@ export const metadata: Metadata = {
 const appearance = {
 	variables: {
 		colorPrimary: '#6fdbe1',
-		colorText: '#eef3f4',
-		colorTextSecondary: '#a7b5b8',
-		colorTextOnPrimaryBackground: '#032326',
+		colorForeground: '#eef3f4',
+		colorMutedForeground: '#a7b5b8',
+		colorPrimaryForeground: '#032326',
 		colorBackground: '#0a1617',
-		colorInputBackground: '#ffffff08',
-		colorInputText: '#eef3f4',
+		colorInput: '#ffffff08',
+		colorInputForeground: '#eef3f4',
 		colorNeutral: '#eef3f4',
 		colorDanger: '#ff5c6a',
 		fontFamily: 'var(--sans)',
@@ -32,7 +32,6 @@ const appearance = {
 		headerTitle: { fontSize: '22px', fontWeight: 600, letterSpacing: '-0.01em' },
 		formButtonPrimary: { fontWeight: 600, boxShadow: '0 6px 18px -8px #6fdbe1aa' },
 		socialButtonsBlockButton: { border: '1px solid #ffffff1f', background: '#ffffff06' },
-		socialButtonsProviderIcon__github: { filter: 'invert(1)' },
 	},
 };
 
