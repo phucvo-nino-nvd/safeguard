@@ -1,4 +1,6 @@
-type Pending = { caseId: string; text: string; evidence: string; files: File[] };
+import type { CaseSummary } from '@/shared/api/client';
+
+type Pending = { session: CaseSummary; text: string; evidence: string; files: File[] };
 
 let pending: Pending | null = null;
 
@@ -6,10 +8,10 @@ export function handOff(next: Pending) {
 	pending = next;
 }
 
-export const peekHandoff = (caseId: string) => (pending?.caseId === caseId ? pending : null);
+export const peekHandoff = (caseId: string) => (pending?.session.id === caseId ? pending : null);
 
 export function takeHandoff(caseId: string) {
-	if (pending?.caseId !== caseId) return null;
+	if (pending?.session.id !== caseId) return null;
 	const taken = pending;
 	pending = null;
 	return taken;

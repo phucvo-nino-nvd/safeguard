@@ -140,7 +140,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		const hit = handoff ? undefined : peekCase(caseId);
 		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
 			sessionRef.current = detail.session;
-			if (handoff) takeHandoff(caseId);
 			const a = detail.attachments.length > 0 ? assessed : null;
 			const list: Item[] = [];
 			const messages = [...detail.messages];
@@ -161,9 +160,16 @@ export function Thread({ caseId }: { caseId: string }) {
 			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
-			if (handoff) void send(handoff.text, handoff.evidence, handoff.files);
 		};
 		setFailed('');
+		if (handoff) {
+			const t = setTimeout(() => {
+				if (!takeHandoff(caseId)) return;
+				show([{ session: handoff.session, messages: [], attachments: [] }, null]);
+				void send(handoff.text, handoff.evidence, handoff.files);
+			});
+			return () => clearTimeout(t);
+		}
 		if (hit) show(hit);
 		else setItems(null);
 		loadCase(caseId, 5000).then(

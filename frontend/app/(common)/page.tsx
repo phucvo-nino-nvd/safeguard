@@ -23,7 +23,7 @@ export default function HomePage() {
 		setBusy(true);
 		try {
 			const c = await createCase(titleOf(text, evidence, files));
-			handOff({ caseId: c.id, text, evidence, files });
+			handOff({ session: c, text, evidence, files });
 			upsertCase(c);
 			router.push(`/case/${encodeURIComponent(c.id)}`);
 			setTimeout(() => setBusy(false), 4000);
