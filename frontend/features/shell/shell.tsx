@@ -289,7 +289,6 @@ export function Shell({ children }: { children: ReactNode }) {
 							<UserButton />
 							<span>
 								<b>{user?.firstName || user?.username || user?.primaryEmailAddress?.emailAddress || 'Bạn'}</b>
-								<small>Chỉ bạn xem được các vụ này</small>
 							</span>
 						</div>
 					</div>

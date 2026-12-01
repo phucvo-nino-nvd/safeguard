@@ -13,7 +13,7 @@ import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, VERDICT, cx, errorText } from '@/lib/format';
 import {
 	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, staticReportUrl, streamChat,
-	type Assessment, type Attachment, type CaseDetail, type CaseSummary, type ChatEvent,
+	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
 import { Reply, Status } from './markdown';
@@ -101,7 +101,7 @@ function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | F
 }
 
 export function Thread({ caseId }: { caseId: string }) {
-	const { status, reloadCases, upsertCase, cases } = useShell();
+	const { status, reloadCases, cases } = useShell();
 	const caseTitle = cases?.find((c) => c.id === caseId)?.title;
 	const toast = useToast();
 	const [items, setItems] = useState<Item[] | null>(null);
@@ -115,7 +115,6 @@ export function Thread({ caseId }: { caseId: string }) {
 	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
-	const sessionRef = useRef<CaseSummary | null>(null);
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
@@ -131,10 +130,6 @@ export function Thread({ caseId }: { caseId: string }) {
 	const reveal = (id: number) => {
 		setItems((list) => list?.map((it) => (it.kind === 'check' ? { ...it, shown: it.id === id } : it)) ?? list);
 	};
-	const bumpCaseUpdated = () => {
-		if (sessionRef.current) upsertCase({ ...sessionRef.current, updated: new Date().toISOString() });
-		else reloadCases();
-	};
 
 	useEffect(() => {
 		let live = true;
@@ -143,7 +138,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		const handoff = peekHandoff(caseId);
 		const hit = handoff ? undefined : peekCase(caseId);
 		const show = ([detail, assessed]: [CaseDetail, Assessment | null]) => {
-			sessionRef.current = detail.session;
 			const a = detail.attachments.length > 0 ? assessed : null;
 			const list: Item[] = [];
 			const messages = [...detail.messages];
@@ -295,7 +289,6 @@ export function Thread({ caseId }: { caseId: string }) {
 			return false;
 		}
 		if (detail) {
-			sessionRef.current = detail.session;
 			setAttachments(detail.attachments);
 			for (const inp of run.inputs) inp.blocks = blocksOf(detail.attachments.find((x) => x.artifact_id === inp.artifactId));
 		}
@@ -420,7 +413,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		} finally {
 			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
-			if (!ctl.signal.aborted) bumpCaseUpdated();
+			if (!ctl.signal.aborted) reloadCases();
 		}
 	}
 
@@ -444,7 +437,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		} finally {
 			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
-			if (!ctl.signal.aborted) bumpCaseUpdated();
+			if (!ctl.signal.aborted) reloadCases();
 		}
 	}
 
@@ -472,7 +465,6 @@ export function Thread({ caseId }: { caseId: string }) {
 		try {
 			await deleteEvidence(caseId, attId);
 			const detail = await getCase(caseId);
-			sessionRef.current = detail.session;
 			const a = detail.attachments.length ? await assess(caseId) : null;
 			setAttachments(detail.attachments);
 			setItems((list) => {
