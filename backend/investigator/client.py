@@ -23,6 +23,7 @@ from common.runtime import detect_image_mime, http_post
 from core.config import Config
 from core.logging import get_logger
 from core.masking import Masker
+from core.settings_store import is_loopback_url
 from investigator.schema import ChatResult
 
 log = get_logger("llm.client")
@@ -92,15 +93,22 @@ class LlmClient:
     def available(self) -> bool:
         if self.ac.backend in _REMOTE_URL:  # remote: needs its key AND the network opt-in
             return bool(self.ac.allow_network and self._remote_key())
-        return bool(self.ac.base_url)
+        return bool(self.ac.base_url) and (self.ac.allow_network or is_loopback_url(self.ac.base_url))
+
+    def _unavailable_error(self) -> str:
+        if self.ac.backend in _REMOTE_URL:
+            return _REMOTE_BLOCKED
+        if not self.ac.base_url:
+            return "Chưa cấu hình Base URL cho Ollama trong Cài đặt."
+        return "Kết nối tới Ollama ngoài máy (non-loopback) đang bị chặn khi tắt kết nối mạng trong Cài đặt."
 
     # -- non-streaming -------------------------------------------------------
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
              tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None,
              model: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
         """``json_schema`` constrains the reply to JSON matching it (structured output)."""
-        if self.ac.backend in _REMOTE_URL and not self.available():
-            return ChatResult(error=_REMOTE_BLOCKED)
+        if not self.available():
+            return ChatResult(error=self._unavailable_error())
         m = Masker()
         messages = m.mask_messages(messages)
         extra: dict[str, Any] = {}
@@ -129,8 +137,8 @@ class LlmClient:
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
                tools: Optional[list[dict]] = None, model: Optional[str] = None,
                max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
-        if self.ac.backend in _REMOTE_URL and not self.available():
-            yield ("error", _REMOTE_BLOCKED)
+        if not self.available():
+            yield ("error", self._unavailable_error())
             return
         m = Masker()
         messages = m.mask_messages(messages)
@@ -197,6 +205,7 @@ class LlmClient:
     def _ollama_stream(self, messages, images,
                        *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
+        saw_done = False
         with http_post(f"{self.ac.base_url}/api/chat",
                        json=self._ollama_payload(messages, images, None, stream=True,
                                                  model_override=model_override, max_tokens=max_tokens),
@@ -206,12 +215,19 @@ class LlmClient:
                 if not line:
                     continue
                 chunk = json.loads(line.decode("utf-8", "replace"))
+                if chunk.get("error"):
+                    yield ("error", str(chunk["error"]).strip() or "Lỗi từ Ollama")
+                    return
                 msg = chunk.get("message", {}) or {}
                 if msg.get("content"):
                     content.append(msg["content"])
                     yield ("token", msg["content"])
                 if chunk.get("done"):
+                    saw_done = True
                     break
+        if not saw_done:
+            yield ("error", "Kết nối tới Ollama bị ngắt giữa chừng trước khi trả lời xong.")
+            return
         yield ("done", ChatResult(content="".join(content)))
 
     # -- OpenAI --------------------------------------------------------------
@@ -266,6 +282,7 @@ class LlmClient:
                        *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
         calls: dict[int, dict] = {}
+        saw_terminal = False
         with http_post(_REMOTE_URL[self.ac.backend], headers=self._openai_headers(),
                        json=self._openai_payload(messages, images, tools, stream=True,
                                                  model_override=model_override, max_tokens=max_tokens),
@@ -276,6 +293,7 @@ class LlmClient:
                     continue
                 body = line[6:].decode("utf-8", "replace")
                 if body.strip() == "[DONE]":
+                    saw_terminal = True
                     break
                 try:
                     obj = json.loads(body)
@@ -283,7 +301,7 @@ class LlmClient:
                     continue
                 if not isinstance(obj, dict):
                     continue
-                if obj.get("error") and not obj.get("choices"):
+                if obj.get("error"):
                     err = obj["error"]
                     if isinstance(err, dict):
                         detail = str(err.get("message") or err.get("code") or err).strip()
@@ -294,6 +312,8 @@ class LlmClient:
                 choices = obj.get("choices")
                 if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
                     continue
+                if choices[0].get("finish_reason"):
+                    saw_terminal = True
                 delta = choices[0].get("delta") or {}
                 if not isinstance(delta, dict):
                     continue
@@ -307,6 +327,9 @@ class LlmClient:
                     fn = tc.get("function") or {}
                     c["function"]["name"] += fn.get("name") or ""
                     c["function"]["arguments"] += fn.get("arguments") or ""
+        if not saw_terminal:
+            yield ("done", ChatResult(error="Kết nối tới API LLM bị ngắt giữa chừng trước khi trả lời xong."))
+            return
         yield ("done", ChatResult(content="".join(content),
                                   tool_calls=_norm_tool_calls([calls[i] for i in sorted(calls)])))
 

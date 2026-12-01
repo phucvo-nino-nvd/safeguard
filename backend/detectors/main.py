@@ -205,18 +205,25 @@ def _lift_authorship(findings) -> Optional[AuthorshipResult]:
 # Case-level transaction rules over TransactionFacts (unaccented lexicons, see fold_vi)
 # --------------------------------------------------------------------------- #
 _NEG_WINDOW = re.compile(
-    r"(?:^|[\s,;:.!?/\-(])(?:khong|ko|k|chua|khoi|khong\s+can|khong\s+nhan|khong\s+co|"
-    r"khong\s+ho\s+tro|khong\s+cho|mien|dung|not|no|never|without)\s*$",
+    r"(?:^|[\s,;:.!?/\-(])(?:khong|ko|k|chua|khoi|"
+    r"(?:khong|ko|k)\s+(?:can|nhan|co|ho\s+tro|cho|ship|the|chap\s+nhan|gui|giao|dong\s+y|lam|duoc)|"
+    r"mien|not|no|never|without)\s*$",
     re.IGNORECASE,
+)
+_NFC_NEG_WINDOW = re.compile(r"(?:^|[\s,;:.!?/\-(])đừng\s*$", re.IGNORECASE)
+_DEPOSIT_PHRASE = _rx(
+    r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|"
+    r"chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc)|"
+    r"thanh\s+toan\s+(?:truoc|trc)|(?:pay|deposit)\s+(?:first|upfront|in\s+advance))\b"
 )
 
 
 def _has_unnegated_match(text: str, patterns) -> bool:
-    folded = fold_vi(text or "")[0]
+    folded, nfc = fold_vi(text or "")
     for rx in patterns:
         for m in rx.finditer(folded):
-            prefix = folded[max(0, m.start() - 30):m.start()]
-            if not _NEG_WINDOW.search(prefix):
+            start = max(0, m.start() - 30)
+            if not _NEG_WINDOW.search(folded[start:m.start()]) and not _NFC_NEG_WINDOW.search(nfc[start:m.start()]):
                 return True
     return False
 
@@ -224,6 +231,21 @@ def _has_unnegated_match(text: str, patterns) -> bool:
 def has_unnegated_safe_payment(text: str) -> bool:
     """Return True if ``text`` contains a safe-payment cue not preceded by a negation."""
     return _has_unnegated_match(text, _SAFE_PAYMENT)
+
+
+def is_safe_payment_fact(fact: Optional[Fact]) -> bool:
+    """Return True if ``fact`` contains an unnegated safe-payment cue (quote-first)."""
+    return bool(_unnegated_hits([fact], _SAFE_PAYMENT))
+
+
+def _is_negated_deposit(fact: Fact) -> bool:
+    q_folded = fold_vi(fact.quote or "")[0]
+    if any(rx.search(q_folded) for rx in _DEPOSIT_PHRASE):
+        return not _has_unnegated_match(fact.quote, _DEPOSIT_PHRASE)
+    v_folded = fold_vi(fact.value or "")[0]
+    if any(rx.search(v_folded) for rx in _DEPOSIT_PHRASE):
+        return not _has_unnegated_match(fact.value, _DEPOSIT_PHRASE)
+    return False
 
 
 def _unnegated_hits(facts: list[Optional[Fact]], patterns: list[re.Pattern[str]]) -> list[Fact]:
@@ -707,7 +729,10 @@ def detect_transaction(
                         "Mua hàng không bao giờ cần mã OTP hay mật khẩu của người mua; đưa ra là mất tài khoản.", otp, confidence=0.9,
                         recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
 
-    prepay = ([facts.deposit] if facts.deposit else []) + _unnegated_hits(facts.seller_requests + [facts.payment_method], _PREPAY)
+    prepay = (
+        ([facts.deposit] if facts.deposit and not _is_negated_deposit(facts.deposit) else [])
+        + _unnegated_hits(facts.seller_requests + [facts.payment_method], _PREPAY)
+    )
     safe = _unnegated_hits([facts.payment_method, facts.deposit_reason] + facts.seller_requests, _SAFE_PAYMENT)
     avoid = _hits(seller_said + [facts.payment_method, facts.deposit_reason], _AVOID_MEETING)
     if prepay and facts.deal_type != "lodging":

@@ -93,9 +93,11 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 	const done = checks.some((c) => c.check === 'deep_probe');
 	const seedable = checks.some((c) => c.kind === 'domain' || c.kind === 'link');
 	const [nodes, setNodes] = useState<Probe[] | null>(null);
+	const [expired, setExpired] = useState(false);
 	const [state, setState] = useState<'idle' | 'load' | 'run' | 'err'>('idle');
 	const [err, setErr] = useState('');
 	const mounted = useRef(true);
+	const autoRefreshedFor = useRef<string | null>(null);
 	const onAssessRef = useRef(onAssess);
 	onAssessRef.current = onAssess;
 
@@ -117,6 +119,7 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 				});
 			inflight.set(caseId, p);
 		}
+		setExpired(false);
 		setErr('');
 		setState('run');
 		try {
@@ -138,12 +141,31 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 		if (!done && !seedable) return;
 		if (done) {
 			let active = true;
+			setExpired(false);
 			setErr('');
 			setState('load');
 			getExplore(caseId)
 				.then((r) => {
 					if (!active || !mounted.current) return;
-					setNodes(r.nodes);
+					if (r.fresh) {
+						setExpired(false);
+						setNodes(r.nodes);
+						setState('idle');
+						return;
+					}
+					setNodes([]);
+					if (!statusReady) {
+						setExpired(false);
+						setState('idle');
+						return;
+					}
+					if (allowProbe && seedable && autoRefreshedFor.current !== caseId) {
+						autoRefreshedFor.current = caseId;
+						setExpired(false);
+						void run();
+						return;
+					}
+					setExpired(true);
 					setState('idle');
 				})
 				.catch((e) => {
@@ -177,15 +199,17 @@ export function DeepProbe({ caseId, a, onAssess }: { caseId: string; a: Assessme
 							? 'Đang tải kết quả điều tra sâu…'
 							: state === 'err'
 								? 'Không tải được kết quả điều tra sâu'
-								: offlineNotice && !list.length
-									? 'Đang tắt kết nối mạng hoặc quyền đọc trang web — bật trong Cài đặt để chạy Điều tra sâu'
-									: !statusReady && !done
-										? 'Đang kiểm tra kết nối mạng…'
-										: list.length
-											? checked < list.length
-												? `Đã đọc ${checked}/${list.length} trang và ảnh · ${hits} đáng ngờ`
-												: `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
-											: 'Không có link nào để lần theo'}
+								: expired && !list.length
+									? 'Kết quả điều tra sâu trước đó đã hết hạn — bật mạng để chạy lại.'
+									: offlineNotice && !list.length
+										? 'Đang tắt kết nối mạng hoặc quyền đọc trang web — bật trong Cài đặt để chạy Điều tra sâu'
+										: !statusReady && !list.length
+											? 'Đang kiểm tra kết nối mạng…'
+											: list.length
+												? checked < list.length
+													? `Đã đọc ${checked}/${list.length} trang và ảnh · ${hits} đáng ngờ`
+													: `Đã kiểm tra ${list.length} trang và ảnh · ${hits} đáng ngờ`
+												: 'Không có link nào để lần theo'}
 				</small>
 				{state !== 'run' && state !== 'load' && (
 					<button

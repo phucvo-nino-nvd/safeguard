@@ -279,7 +279,13 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 							{toggle('allow_web_search', 'Tìm kiếm web', 'DuckDuckGo hoặc SearXNG. Cần bật truy cập mạng.', true)}
 							{toggle('allow_web_fetch', 'Đọc trang web', 'Trợ lý được tải nội dung trang, kể cả link khả nghi — chỉ bật trong môi trường cô lập.', true)}
 							{toggle('allow_cloud_ocr', 'Đọc ảnh bằng Datalab', `Ảnh chụp được tải lên máy chủ Datalab để đọc chữ — chỉ bật nếu bạn chấp nhận gửi đoạn chat ra ngoài. Cần bật truy cập mạng.${hasKey ? '' : ' Backend chưa có DATALAB_API_KEY.'}`, true)}
-							{toggle('allow_vision', 'Vision', 'Lưu ảnh chụp và gửi cho mô hình vision cục bộ. Khi tắt, ảnh chỉ được OCR rồi bỏ.')}
+							{toggle(
+								'allow_vision',
+								'Vision',
+								values.backend === 'ollama'
+									? 'Cho phép gửi ảnh sản phẩm và ảnh chụp gần nhất tới mô hình vision cục bộ (Ollama). Ảnh bằng chứng vẫn được lưu cục bộ trong phiên để đối chiếu.'
+									: 'Cho phép gửi ảnh sản phẩm và ảnh chụp gần nhất tới mô hình vision đám mây (OpenRouter/OpenAI). Ảnh bằng chứng vẫn được lưu cục bộ trong phiên để đối chiếu.',
+							)}
 							{toggle('memory_enabled', 'Ghi nhớ hội thoại', 'Lưu tin nhắn của vụ trong SQLite trên máy.')}
 						</section>
 					)}

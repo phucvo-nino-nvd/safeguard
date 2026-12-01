@@ -9,9 +9,11 @@ its key from the environment).
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from core.config import ROOT, AssistantConfig, Config, load_config
 from core.logging import get_logger
@@ -103,14 +105,39 @@ def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:
 # CONFIG is the read-only base (analysis routes); effective() overlays the UI settings
 # (assistant routes). reload() re-applies the overlay after a PATCH /settings.
 # --------------------------------------------------------------------------- #
+def is_loopback_url(url: str) -> bool:
+    """Return True when ``url`` targets localhost or a loopback IP literal."""
+    if not url or not isinstance(url, str):
+        return False
+    raw = url.strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw if "://" in raw else f"//{raw}")
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").strip().lower().strip("[]")
+    if not host:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def local_when_offline(config: Config) -> Config:
     a = config.assistant
-    if a.allow_network or a.backend not in ("openrouter", "openai"):
+    if a.allow_network:
         return config
     out = config.model_copy(deep=True)
-    out.assistant.backend = "ollama"
-    out.assistant.model = a.local_model or a.model
-    out.assistant.extract_model = ""
+    if a.backend in ("openrouter", "openai"):
+        out.assistant.backend = "ollama"
+        out.assistant.model = a.local_model or a.model
+        out.assistant.extract_model = ""
+    if not is_loopback_url(out.assistant.base_url):
+        out.assistant.base_url = ""
     return out
 
 

@@ -95,7 +95,7 @@ _SELLER_FIELDS = frozenset({
     "payment_method",
     "seller_verification_response",
 })
-_HAS_SELLER_TAG = re.compile(r"^\s*\[(?:left|seller)\]", re.IGNORECASE | re.MULTILINE)
+_HAS_SIDE_TAG = re.compile(r"^\s*\[(?:left|right|seller|buyer|center)\]", re.IGNORECASE | re.MULTILINE)
 
 
 def _ground_channel(
@@ -285,17 +285,29 @@ _AMOUNT = r"\d+(?:[.,]\d+)*\s*(?:trieu|tr|k|nghin|vnd|d)\d*\b"
 _PRICE_RULES = (re.compile(rf"(?m)^[ \t]*\d{{1,3}}(?:[.,]\d{{3}}){{2,3}}[ \t]*(?:vnd|d)\b"),
                 re.compile(rf"\b(?:gia ban|gia|za|price)[ \t]*[:=-]?[ \t]*{_AMOUNT}"))
 _DEPOSIT_REQ = re.compile(
-    r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc))\b"
+    r"\b(?:(?:dat|tien)\s+coc|coc(?:\s+(?:truoc|trc|giu))?|chuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)|ck\s+(?:truoc|trc))\b",
+    re.IGNORECASE,
+)
+_PLAIN_ID_PREFIX = re.compile(
+    r"(?:^|[\s,;:.!?/\-(])(?:stk|tai\s+khoan|so\s+tk|sdt|dt|phone|id|ma|nam|model|doi)\s*[:#=-]?\s*$",
+    re.IGNORECASE,
 )
 
 
 def _deposit_from_requests(requests: list[Fact]) -> Optional[Fact]:
     """Promote a deposit ask from seller_requests when the LLM left `deposit` null."""
+    from detectors.main import _has_unnegated_match
+
     for r in requests:
         folded = fold_vi(f"{r.value} {r.quote}")[0].lower()
         if _FINANCING.search(folded):
             continue
-        if _DEPOSIT_REQ.search(folded) and (amt := parse_vnd(r.quote)) and amt > 0:
+        q_folded = fold_vi(r.quote or "")[0]
+        if _DEPOSIT_REQ.search(q_folded):
+            unnegated = _has_unnegated_match(r.quote, [_DEPOSIT_REQ])
+        else:
+            unnegated = _has_unnegated_match(r.value, [_DEPOSIT_REQ])
+        if unnegated and (amt := parse_vnd(r.quote)) and amt > 0:
             return r
     return None
 
@@ -304,7 +316,7 @@ def _price_by_rule(evidence: dict[str, str]) -> Optional[Fact]:
     """The listing's price line or a 'Giá/Zá: 9tr8' cue, when the LLM missed both."""
     for rx in _PRICE_RULES:
         for eid, text in evidence.items():
-            text = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("[right]"))
+            text = _seller_text(text)
             folded, nfc = fold_vi(text)
             if m := rx.search(folded.lower()):
                 quote = nfc[m.start():m.end()].strip()
@@ -403,7 +415,7 @@ def _grounded(fact: Fact, evidence: dict[str, str], *, seller_only: bool = False
     raw_q = (fact.quote or "").strip()
     if not text or not raw_q:
         return False
-    if seller_only and _HAS_SELLER_TAG.search(text):
+    if seller_only and _HAS_SIDE_TAG.search(text):
         if raw_q.lstrip().lower().startswith(("[right]", "[buyer]")):
             return False
         q = _SIDE_TAG.sub("", raw_q)
@@ -418,7 +430,8 @@ def _overlaps(start: int, end: int, spans: list[tuple[int, int]]) -> bool:
 def parse_vnd(text: str) -> Optional[int]:
     """First Vietnamese money amount in ``text`` as integer VND, or None."""
     folded, nfc = fold_vi(text or "")
-    candidates: list[tuple[int, int]] = []
+    explicit: list[tuple[int, int]] = []
+    plain: list[tuple[int, int]] = []
     occupied: list[tuple[int, int]] = []
 
     for m in _MILLION.finditer(folded):
@@ -427,7 +440,7 @@ def parse_vnd(text: str) -> Optional[int]:
             continue
         frac = float("0." + m.group(3)) if m.group(3) else 0.0
         val = round((float(m.group(1).replace(",", ".")) + frac) * 1_000_000)
-        candidates.append((m.start(), val))
+        explicit.append((m.start(), val))
         occupied.append((m.start(), m.end()))
 
     for m in _THOUSAND.finditer(folded):
@@ -438,15 +451,18 @@ def parse_vnd(text: str) -> Optional[int]:
             val = int(re.sub(r"[.,]", "", num_str)) * 1_000
         else:
             val = round(float(num_str.replace(",", ".")) * 1_000)
-        candidates.append((m.start(), val))
+        explicit.append((m.start(), val))
         occupied.append((m.start(), m.end()))
 
     for m in _EXPLICIT_VND.finditer(folded):
         if _overlaps(m.start(), m.end(), occupied):
             continue
         digits = re.sub(r"[.,]", "", m.group(1))
-        candidates.append((m.start(), int(digits)))
+        explicit.append((m.start(), int(digits)))
         occupied.append((m.start(), m.end()))
+
+    if explicit:
+        return min(explicit, key=lambda x: x[0])[1]
 
     for m in _PLAIN.finditer(folded):
         if _overlaps(m.start(), m.end(), occupied):
@@ -454,11 +470,15 @@ def parse_vnd(text: str) -> Optional[int]:
         digits = re.sub(r"[.,]", "", m.group(1))
         if digits.startswith("0") or len(digits) >= 9:
             continue
-        candidates.append((m.start(), int(digits)))
+        if _PLAIN_ID_PREFIX.search(folded[max(0, m.start() - 30):m.start()]):
+            continue
+        if "." not in m.group(1) and "," not in m.group(1) and 1990 <= int(digits) <= 2035:
+            continue
+        plain.append((m.start(), int(digits)))
 
-    if not candidates:
+    if not plain:
         return None
-    return min(candidates, key=lambda x: x[0])[1]
+    return min(plain, key=lambda x: x[0])[1]
 
 
 def account_digits(text: str) -> Optional[str]:

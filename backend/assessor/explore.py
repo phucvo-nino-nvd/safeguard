@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -72,11 +73,12 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
     client = make_client(use_cfg)
     if hasattr(client, "available") and not client.available():
         return None
+    safe_url = re.sub(r"[\r\n<>]", " ", (url or "")[:500])
     safe_text = re.sub(r"</?page_content\b[^>]*>", "", text[:MAX_REVIEW_CHARS], flags=re.IGNORECASE)
     body_budget = MAX_REVIEW_CHARS - 40
     res = client.chat(
         [{"role": "system", "content": _REVIEW_PROMPT},
-         {"role": "user", "content": f"URL: {url}\n\n<page_content>\n{safe_text[:body_budget]}\n</page_content>"}],
+         {"role": "user", "content": f"URL: {safe_url}\n\n<page_content>\n{safe_text[:body_budget]}\n</page_content>"}],
         json_schema=_REVIEW_SCHEMA, max_tokens=900,
     )
     if res.error or not res.content:
@@ -85,11 +87,16 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         data = json.loads(res.content[res.content.find("{"): res.content.rfind("}") + 1])
     except ValueError:
         return None
-    if not isinstance(data, dict) or data.get("category") not in CATEGORY_VI:
+    if not isinstance(data, dict) or not isinstance(data.get("category"), str) or data.get("category") not in CATEGORY_VI:
         return None
     summary = data.get("summary")
     data["summary"] = summary if isinstance(summary, str) and not _garbled(summary) else ""
-    data["red_flags"] = [x for x in data.get("red_flags") or [] if isinstance(x, str) and not _garbled(x)]
+    raw_flags = data.get("red_flags")
+    data["red_flags"] = (
+        [x for x in raw_flags if isinstance(x, str) and not _garbled(x)]
+        if isinstance(raw_flags, list)
+        else []
+    )
     raw_one_star = data.get("one_star")
     data["one_star"] = (
         [x.strip() for x in raw_one_star if isinstance(x, str) and x.strip() and not _garbled(x)][:5]
@@ -97,7 +104,11 @@ def _review(url: str, text: str, config: Config) -> Optional[dict]:
         else []
     )
     raw_complaints = data.get("complaints")
-    if isinstance(raw_complaints, (int, float)) and not isinstance(raw_complaints, bool):
+    if (
+        isinstance(raw_complaints, (int, float))
+        and not isinstance(raw_complaints, bool)
+        and math.isfinite(raw_complaints)
+    ):
         data["complaints"] = max(0, int(raw_complaints))
     else:
         data["complaints"] = 0
@@ -125,7 +136,11 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     if not page:
         return {"status": "not_checked", "detail": "không đọc được trang"}, []
     res = analyze_artifact(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
-    review = _review(url, page["text"], config)
+    try:
+        review = _review(url, page["text"], config)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("explore review failed for %s: %s", url, exc)
+        review = None
     out = {"status": _status(res.score, review, config), "score": res.score, "signs": _signs(res),
            "review": review, "chars": len(page["text"])}
     return out, [("url", u) for u in page["links"]] + [("image", u) for u in page["images"]]

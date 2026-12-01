@@ -289,6 +289,14 @@ export function Thread({ caseId }: { caseId: string }) {
 			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
 			return false;
 		}
+		const uploadedCount = run.inputs.filter((inp) => Boolean(inp.artifactId)).length;
+		if (uploads.length > 0 && uploadedCount === 0) {
+			for (const inp of run.inputs) inp.phase = 'done';
+			run.scoring = 'done';
+			run.failed = 'Không tải lên được bằng chứng nào. Vui lòng thử lại.';
+			patchCheck(cid, { run: snapshotRun(run), running: false });
+			return false;
+		}
 		const detail = await getCase(caseId, signal).catch(() => null);
 		if (signal.aborted) {
 			run.scoring = 'done';
@@ -341,7 +349,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		}
 	}
 
-	async function chat(message: string, edit?: number, externalSignal?: AbortSignal) {
+	async function chat(message: string, edit?: number, externalSignal?: AbortSignal): Promise<boolean> {
 		const bid = newId();
 		const turn = edit ?? turns.current;
 		turns.current = turn + 1;
@@ -350,6 +358,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		const signal = externalSignal ?? ownCtl!.signal;
 		if (ownCtl) abort.current = ownCtl;
 		let heard = false;
+		let failed = false;
 		const handle = (ev: ChatEvent) => {
 			heard = true;
 			if (ev.type === 'case') return applyCase(ev.assessment);
@@ -361,21 +370,26 @@ export function Thread({ caseId }: { caseId: string }) {
 			if (ev.type === 'tool_result') return patchBot(bid, (b) => ({ tools: [...b.tools, ev.name] }));
 			if (ev.type === 'token') return patchBot(bid, (b) => ({ text: b.text + ev.text, status: undefined }));
 			if (ev.type === 'done') return patchBot(bid, (b) => ({ text: ev.content || b.text, status: undefined }));
-			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
+			if (ev.type === 'error') {
+				failed = true;
+				patchBot(bid, () => ({ error: ev.error, status: undefined }));
+			}
 		};
 		try {
 			await streamChat(caseId, message, handle, signal, edit);
+			return heard && !failed && !signal.aborted;
 		} catch (e) {
 			const aborted = signal.aborted || isAbort(e);
 			if (!heard && !aborted) turns.current = turn;
 			patchBot(bid, () => (aborted ? { stopped: true } : { error: errorText(e) }));
+			return false;
 		} finally {
 			if (ownCtl && abort.current === ownCtl) abort.current = null;
 			patchBot(bid, () => ({ done: true, status: undefined }));
 		}
 	}
 
-	async function send(text: string, evidence: string, files: File[]) {
+	async function send(text: string, evidence: string, files: File[]): Promise<boolean> {
 		mutatedRef.current = true;
 		setAssessErr('');
 		const uploads = files.map((f) => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
@@ -399,7 +413,9 @@ export function Thread({ caseId }: { caseId: string }) {
 		try {
 			let ok = true;
 			if (uploads.length) ok = await check(uploads, ctl.signal);
-			if (ok && !ctl.signal.aborted && message) await chat(message, undefined, ctl.signal);
+			if (!ok || ctl.signal.aborted) return false;
+			if (message && !(await chat(message, undefined, ctl.signal))) return false;
+			return !ctl.signal.aborted;
 		} finally {
 			if (abort.current === ctl) abort.current = null;
 			busyRef.current = false;
@@ -755,7 +771,7 @@ export function Thread({ caseId }: { caseId: string }) {
 					busy={busy}
 					disabled={items === null}
 					onStop={() => abort.current?.abort()}
-					onSend={(text, evidence, files) => void send(text, evidence, files)}
+					onSend={(text, evidence, files) => send(text, evidence, files)}
 					placeholder={status && !status.available ? 'Trợ lý đang tắt: chỉ thêm được bằng chứng ở hàng trên' : 'Hỏi về vụ này…'}
 				/>
 			</Dock>

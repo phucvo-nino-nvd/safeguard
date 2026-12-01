@@ -23,6 +23,7 @@ An optional data-driven score can be reported *alongside* (never instead of) the
 
 from __future__ import annotations
 
+import hashlib
 import re
 import threading
 import time
@@ -49,7 +50,7 @@ from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict,
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
 from core.textutils import defang, fold_vi
-from detectors.main import detect, detect_transaction, has_unnegated_safe_payment
+from detectors.main import detect, detect_transaction, is_safe_payment_fact
 from detectors.market_price import check_market_price
 from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
@@ -338,6 +339,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     intel_stale = hit is not None and _evidence_intel_stale(session_id, att["artifact_id"], hit[1], config)
     if hit is not None and not intel_stale and not (net_on and (live_skipped or stale_offline)):
         return hit[1]
+    prev_result = hit[1] if hit is not None else None
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
@@ -348,6 +350,32 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     else:
         return None
     result = analyze_artifact(artifact, config)
+    missing_att_bytes = any(
+        getattr(a, "size", 0) > 0 and not getattr(a, "data", None)
+        for a in (artifact.attachments or [])
+    )
+    if prev_result is not None and missing_att_bytes:
+        prev_att_findings = [
+            f for f in prev_result.findings
+            if f.analyzer == "attachment" and f.id != "ATTACH_EMPTY_OR_TRUNCATED"
+        ]
+        if prev_att_findings:
+            merged_findings = [f for f in result.findings if f.analyzer != "attachment"] + prev_att_findings
+            merged_status = {
+                **result.analyzer_status,
+                **({"attachment": prev_result.analyzer_status["attachment"]}
+                   if "attachment" in prev_result.analyzer_status else {}),
+            }
+            rescored = RiskEngine(config).score(
+                merged_findings,
+                artifact=artifact,
+                authorship=result.authorship,
+                analyzer_status=merged_status,
+                ml_score=result.ml_score,
+            )
+            rescored.source_type = result.source_type
+            rescored.iocs = _extract_iocs(artifact, merged_findings)
+            result = rescored
     remember(artifact, result, session_id)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
     record_evidence_intel(session_id, att["artifact_id"], config)
@@ -680,10 +708,19 @@ _SELF_WARN = re.compile(
 def _mentions_account(text: str, digits: str) -> bool:
     if not text or not digits:
         return False
-    if _SELF_WARN.search(text):
-        return False
     norm = re.sub(r"(?<=\d)[ .\-]+(?=\d)", "", text)
-    return bool(re.search(rf"(?<!\d){re.escape(digits)}(?!\d)", norm)) and bool(_SCAM_WORDS.search(text))
+    clauses = [c for c in re.split(r"[.!?\n;]+", norm) if c.strip()]
+    acct_rx = re.compile(rf"(?<!\d){re.escape(digits)}(?!\d)")
+    has_non_self_scam = any(
+        not _SELF_WARN.search(c) and _SCAM_WORDS.search(c)
+        for c in clauses
+    )
+    for c in clauses:
+        if _SELF_WARN.search(c):
+            continue
+        if acct_rx.search(c) and (_SCAM_WORDS.search(c) or has_non_self_scam):
+            return True
+    return False
 
 
 def _bank_account_reputation(
@@ -1057,7 +1094,7 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     pay_after_inspection = bool(
         facts
         and facts.payment_method
-        and has_unnegated_safe_payment(f"{facts.payment_method.value} {facts.payment_method.quote}")
+        and is_safe_payment_fact(facts.payment_method)
     )
     if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
@@ -1097,15 +1134,29 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
 
 
 def _case_basis(store: SessionStore, session_id: str) -> tuple:
-    return (
-        tuple(a["id"] for a in store.get_attachments(session_id)),
-        len(store.get_facts(session_id)),
-        store.get_exploration(session_id),
-    )
+    att_sig = []
+    for a in store.get_attachments(session_id):
+        art_raw = store.get_artifact_json(session_id, a["artifact_id"]) or ""
+        att_sig.append((
+            a["id"],
+            a["artifact_id"],
+            hashlib.sha256((a.get("text") or "").encode("utf-8")).hexdigest(),
+            hashlib.sha256(art_raw.encode("utf-8")).hexdigest(),
+        ))
+    return (tuple(att_sig), len(store.get_facts(session_id)), store.get_exploration(session_id))
 
 
 def case_json(store: SessionStore, session_id: str, config: Config) -> str:
-    salt = f"v{RESULT_VERSION}:p{PROBE_VERSION}:{intel_version(config.threat_intel.db_path)}:{config.model_dump_json()}"
+    explored = store.get_exploration(session_id)
+    exp_fresh = is_exploration_fresh(explored, based_on(store, session_id))
+    exp_nodes = explored["nodes"] if (explored and exp_fresh) else []
+    all_unchecked_exp = bool(exp_nodes) and all(
+        n.get("status") in ("not_checked", "tool_error") for n in exp_nodes
+    )
+    salt = (
+        f"v{RESULT_VERSION}:p{PROBE_VERSION}:ef{int(exp_fresh)}:"
+        f"{intel_version(config.threat_intel.db_path)}:{config.model_dump_json()}"
+    )
     pre_stamp = store.inputs_stamp(session_id, salt)
     pre_basis = _case_basis(store, session_id)
     saved = store.get_assessment(session_id)
@@ -1119,7 +1170,7 @@ def case_json(store: SessionStore, session_id: str, config: Config) -> str:
     post_stamp = store.inputs_stamp(session_id, salt)
     post_basis = _case_basis(store, session_id)
     if post_basis == pre_basis:
-        if any(c.status == "tool_error" for c in assessed.checks):
+        if all_unchecked_exp or any(c.status == "tool_error" for c in assessed.checks):
             _ERR_CASE_CACHE.set((session_id, post_stamp), data, ttl_seconds=60.0)
         else:
             store.set_assessment(session_id, post_stamp, data)
@@ -1155,8 +1206,10 @@ def assess(session_id: str) -> Response:
 
 @router.post("/cases/{session_id}/explore")
 def explore(session_id: str) -> JSONResponse:
+    from detectors.analyzers.web_live import _web_fetch_allowed
+
     cfg = settings_store.effective()
-    if not (cfg.web_live.allow_network or (cfg.assistant.allow_network and cfg.assistant.allow_web_fetch)):
+    if not _web_fetch_allowed(cfg):
         raise HTTPException(
             status_code=409,
             detail="Cần bật kết nối mạng và quyền đọc trang web để chạy Điều tra sâu.",

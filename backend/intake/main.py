@@ -589,8 +589,10 @@ def _tesseract_tokens(
 def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
     if not (
         config.assistant.backend == "ollama"
+        and config.assistant.allow_vision
         and config.assistant.vision_model
         and config.assistant.base_url
+        and (config.assistant.allow_network or settings_store.is_loopback_url(config.assistant.base_url))
     ):
         return None
     try:

@@ -126,7 +126,10 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 			toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
 			return;
 		}
-		prod.forEach((f) => productPhotos.add(f));
+		for (const f of fs) {
+			if (prod.has(f)) productPhotos.add(f);
+			else productPhotos.delete(f);
+		}
 		submittingRef.current = true;
 		try {
 			const res = await onSend(t, ev, fs);
@@ -324,8 +327,12 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 												onClick={() =>
 													setProd((p) => {
 														const next = new Set(p);
-														if (next.has(f)) next.delete(f);
-														else next.add(f);
+														if (next.has(f)) {
+															next.delete(f);
+															productPhotos.delete(f);
+														} else {
+															next.add(f);
+														}
 														return next;
 													})
 												}
@@ -333,7 +340,20 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 												Sản phẩm
 											</button>
 										)}
-										<button type="button" aria-label={`Bỏ ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+										<button
+											type="button"
+											aria-label={`Bỏ ${f.name}`}
+											onClick={() => {
+												productPhotos.delete(f);
+												setProd((p) => {
+													if (!p.has(f)) return p;
+													const next = new Set(p);
+													next.delete(f);
+													return next;
+												});
+												setFiles((prev) => prev.filter((_, j) => j !== i));
+											}}
+										>
 											<Icon name="x" />
 										</button>
 									</span>

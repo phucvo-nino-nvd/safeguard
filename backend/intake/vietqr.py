@@ -132,7 +132,7 @@ def build_vietqr(
     if purpose:
         parts.append(_tlv("62", _tlv("08", purpose)))
     body = "".join(parts) + "6304"
-    return body + crc16_ccitt(body.encode("ascii", "ignore"))
+    return body + crc16_ccitt(body.encode("utf-8"))
 
 
 def _parse_momo_qr(s: str) -> Optional[dict]:
@@ -225,14 +225,11 @@ def parse_vietqr(raw: str) -> Optional[dict]:
 
     crc_valid: Optional[bool] = None
     if "63" in tlv:
-        if len(s) >= 8 and s[-8:-4] == "6304":
+        if len(s) >= 8 and s[-8:-4] == "6304" and len(tlv["63"]) == 4:
             expected_crc = crc16_ccitt(s[:-4].encode("utf-8"))
             crc_valid = expected_crc == tlv["63"].upper()
         else:
-            idx = s.rfind("6304")
-            if idx != -1:
-                expected_crc = crc16_ccitt(s[: idx + 4].encode("utf-8"))
-                crc_valid = expected_crc == tlv["63"].upper()
+            crc_valid = False
 
     currency_code = tlv.get("53", "704")
     return {

@@ -274,8 +274,9 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 continue
             seen_hosts.add(host)
             targets.append((item.href, host))
+        allow_fetch = _web_fetch_allowed(config)
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for part in pool.map(lambda t: self._host_findings(*t, cfg), targets):
+            for part in pool.map(lambda t: self._host_findings(*t, cfg, allow_fetch=allow_fetch), targets):
                 out.extend(part)
         for domain in email_domains(artifact.emails):
             if domain in seen_hosts:
@@ -284,7 +285,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             out.extend(self._age_findings(domain, cfg))
         return out
 
-    def _host_findings(self, href: str, host: str, cfg) -> list[Finding]:
+    def _host_findings(self, href: str, host: str, cfg, *, allow_fetch: Optional[bool] = None) -> list[Finding]:
         out = self._redirect_findings(href)
         if is_ip(host):
             return out
@@ -294,7 +295,8 @@ class WebLiveAnalyzer(BaseAnalyzer):
         out.extend(self._age_findings(domain, cfg))
         if cfg.enable_tls:
             out.extend(self._tls_findings(host, cfg))
-        if cfg.enable_fetch:
+        can_fetch = cfg.enable_fetch if allow_fetch is None else allow_fetch
+        if can_fetch:
             out.extend(self._fetch_findings(href, host, cfg))
         return out
 
@@ -641,6 +643,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     )
                 else:
                     ephemeral_sess = requests.Session()
+                    ephemeral_sess.trust_env = False
                     resp = ephemeral_sess.get(
                         current, timeout=cfg.request_timeout, stream=True, allow_redirects=False,
                         headers={"User-Agent": cfg.user_agent},
@@ -853,12 +856,39 @@ def _keep(line: str) -> bool:
     return len(line) >= 12 or len(line.split()) >= 2
 
 
+_POLICY_DENIED_PREFIXES = (
+    "invalid URL",
+    "unparseable URL",
+    "unsupported scheme",
+    "embedded credentials",
+    "disallowed port",
+    "host ",
+    "connection resolved to a private address",
+)
+
+
+def _is_policy_denied(err: Optional[str]) -> bool:
+    return bool(err) and err.startswith(_POLICY_DENIED_PREFIXES)
+
+
 def _web_fetch_allowed(config: Config) -> bool:
-    return bool(config.web_live.allow_network or (config.assistant.allow_network and config.assistant.allow_web_fetch))
+    return bool(
+        (config.web_live.allow_network or config.assistant.allow_network)
+        and config.assistant.allow_web_fetch
+        and config.web_live.enable_fetch
+    )
 
 
 def _jina_raw(href: str, config: Config) -> Optional[str]:
     if not _web_fetch_allowed(config):
+        return None
+    if not href or "\\" in href:
+        return None
+    try:
+        u = parse_url(href)
+    except Exception:  # noqa: BLE001
+        return None
+    if (u.scheme or "").lower() not in ("http", "https") or u.auth is not None or u.port not in (None, 80, 443):
         return None
     host = _host_of(href)
     if not host or WebLiveAnalyzer()._safe_resolve(host) is None:
@@ -914,6 +944,8 @@ def read_page(href: str, config: Config) -> Optional[dict]:
     if not _web_fetch_allowed(config):
         return None
     final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
+    if _is_policy_denied(err):
+        return None
     text, links, images = _html_parts(html) if html and not err else ("", [], [])
     if len(text) < 200 and (raw := _jina_raw(href, config)):
         md_text, md_links, md_images = _md_parts(raw)
