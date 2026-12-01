@@ -7,7 +7,6 @@
 .att { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 8px 10px 8px 8px; border-radius: 16px; font-size: 14px;
 	background: var(--glass), #102224; border: 1px solid var(--gbd); box-shadow: var(--gtop); }
 .attIc { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--muted); background: #ffffff0d; }
-.attIc.image { color: #fff; background: #ff5588; }
 .attIc :global(.ic), .attIc :global(.lg) { width: 20px; height: 20px; }
 .attName { min-width: 0; overflow-wrap: anywhere; padding-right: 6px; }
 .attX { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; background: none; border: 0; color: var(--dim); opacity: 0; }

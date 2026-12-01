@@ -575,7 +575,7 @@ export function Thread({ caseId }: { caseId: string }) {
 								<div key={it.id} className={cx(s.me, editing?.id === it.id && s.wide)}>
 									{it.evidence.map((ev, i) => (
 										<div key={ev.id ?? i} className={s.att}>
-											<span className={cx(s.attIc, ev.kind === 'image' && s.image)}>
+											<span className={s.attIc}>
 												<Art icon={KIND_ICON[ev.kind]} />
 											</span>
 											<span className={s.attName}>{ev.name}</span>
