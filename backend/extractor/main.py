@@ -146,7 +146,7 @@ def _call_chat(client, messages: list[dict], *, json_schema: dict, model: Option
 
 
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
-            previous: Optional[TransactionFacts] = None, *, max_tokens: int = 1400) -> TransactionFacts:
+            previous: Optional[TransactionFacts] = None, *, max_tokens: int = 4000) -> TransactionFacts:
     """``evidence`` = {evidence_id: text}. Raises ValueError when the LLM reply is unusable."""
     use_model = model if (model and not isinstance(model, bool)) else None
     res = _call_chat(

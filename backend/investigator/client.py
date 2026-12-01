@@ -237,6 +237,8 @@ class LlmClient:
         if json_schema:
             payload["response_format"] = {"type": "json_schema",
                                           "json_schema": {"name": "reply", "schema": json_schema}}
+            if self.ac.backend == "openrouter":
+                payload["reasoning"] = {"effort": "low"}
         return payload
 
     def _openai_chat(self, messages, images, tools, json_schema=None,

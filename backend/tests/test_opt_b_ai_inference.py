@@ -57,6 +57,8 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
     msgs = [{"role": "user", "content": "hi"}]
     assert client._openai_payload(msgs, None, None, False, max_tokens=None)["max_tokens"] == 1600
     assert client._openai_payload(msgs, None, None, False, max_tokens=1400)["max_tokens"] == 1400
+    assert client._openai_payload(msgs, None, None, False, json_schema={"type": "object"})["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in client._openai_payload(msgs, None, None, False)
     assert client._ollama_payload(msgs, None, None, False, max_tokens=1400)["options"]["num_predict"] == 1400
 
     mock_client = MockLlmClient(cfg, [ChatResult(content='{"deal_type": "electronics"}')])
@@ -67,7 +69,7 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
     )
     assert facts.deal_type == "electronics"
     assert mock_client.last_model == "google/gemini-2.5-flash"
-    assert mock_client.last_max_tokens == 1400
+    assert mock_client.last_max_tokens == 4000
 
 
 def test_demo_titled_session_skips_llm_title_and_openrouter_title_uses_tier(tmp_path):
