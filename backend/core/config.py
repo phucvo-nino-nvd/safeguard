@@ -157,6 +157,7 @@ class AssistantConfig(BaseModel):
     vision_model: str = "qwen3.5:4b"
     cloud_vision_model: str = "google/gemini-3.5-flash-lite"
     extract_model: str = ""
+    scam_model: str = "typesafe/jev-1.13"
     local_model: str = "qwen3.5:4b"
     base_url: str = "http://localhost:11434"
     temperature: float = 0.1

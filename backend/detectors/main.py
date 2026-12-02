@@ -536,6 +536,103 @@ def _detect_lodging(
     return out
 
 
+_SCAM_RULES: dict[str, tuple[str, Severity, str, str, str]] = {
+    "fake_rental": (
+        "SCAM_FAKE_RENTAL", Severity.MEDIUM,
+        "Đòi cọc thuê nhà nhưng không cho xem nhà",
+        "Người cho thuê đòi cọc cho một căn mà người thuê không được tới xem, thường hứa gửi chìa khoá sau khi nhận tiền.",
+        "Chỉ cọc sau khi bạn hoặc người quen đã tới xem nhà, và ghi khoản cọc vào giấy tờ có tên, số điện thoại của chủ nhà.",
+    ),
+    "parcel_fee": (
+        "SCAM_PARCEL_SMISHING", Severity.HIGH,
+        "Kịch bản giả shipper (đòi phí giao hàng, giữ bưu kiện)",
+        "Tin nhắn mạo danh đơn vị giao hàng, đòi một khoản phí để nhận hoặc giao lại bưu kiện.",
+        "Đừng trả tiền hay mở link. Chỉ tra cứu đơn hàng trên app hoặc trang chính thức của đơn vị giao hàng, tự gõ địa chỉ.",
+    ),
+    "bank_otp": (
+        "SCAM_BANK_OTP", Severity.HIGH,
+        "Kịch bản lừa qua ngân hàng, OTP, chuyển khoản",
+        "Bên kia xin mã OTP, mật khẩu, thông tin thẻ hoặc bắt 'xác minh tài khoản' qua link.",
+        "Không bao giờ đưa mã OTP hay xác nhận thông tin qua link. Liên hệ ngân hàng qua app chính thức hoặc số in trên thẻ.",
+    ),
+    "fake_job": (
+        "SCAM_FAKE_JOB", Severity.HIGH,
+        "Tuyển dụng giả (việc nhẹ lương cao, cho mượn tài khoản)",
+        "Lời mời việc dễ mà thu nhập cao, làm nhiệm vụ ăn hoa hồng, hoặc nhờ cho tiền đi qua tài khoản của bạn.",
+        "Đừng nhận việc cho tiền đi qua tài khoản của bạn. Tự xác minh nhà tuyển dụng qua kênh khác.",
+    ),
+    "investment": (
+        "SCAM_INVESTMENT_CRYPTO", Severity.HIGH,
+        "Mồi nhử đầu tư, tiền ảo 'cam kết lợi nhuận'",
+        "Lời mời đầu tư hứa lợi nhuận chắc chắn, thường qua sàn tiền ảo hoặc sàn giao dịch lạ.",
+        "Bỏ qua lời mời đầu tư không mong đợi; kiểm tra 'sàn' hay 'công ty môi giới' trong danh sách được cấp phép của Ủy ban Chứng khoán Nhà nước trước khi tham gia.",
+    ),
+    "loan_upfront": (
+        "SCAM_LOAN_UPFRONT", Severity.HIGH,
+        "Bao duyệt trả góp nhưng đòi tiền trước",
+        "Bên kia đòi một khoản phí trước khi khoản vay hay hồ sơ trả góp được duyệt.",
+        "Không đưa tiền trước để 'bao duyệt'. Chỉ trả khi đã cầm máy và hợp đồng trả góp có tên công ty tài chính thật.",
+    ),
+    "prize_lottery": (
+        "SCAM_PRIZE_LOTTERY", Severity.HIGH,
+        "Mồi nhử trúng thưởng, xổ số, thẻ quà tặng",
+        "Báo bạn trúng một giải chưa từng tham gia, rồi đòi phí hoặc thông tin để nhận.",
+        "Không thể trúng giải mà mình chưa từng tham gia. Đừng bấm link hay cung cấp thông tin cá nhân, thông tin thanh toán.",
+    ),
+    "romance": (
+        "SCAM_ROMANCE", Severity.MEDIUM,
+        "Kịch bản lừa tình (tán tỉnh rồi hỏi tiền)",
+        "Người quen qua mạng, chưa gặp mặt, bắt đầu hỏi vay hoặc nhờ chuyển tiền.",
+        "Không bao giờ gửi tiền cho người chưa gặp mặt. Tìm ảnh của họ bằng Google Hình ảnh để xem có bị lấy ảnh người khác không.",
+    ),
+    "family_distress": (
+        "SCAM_FAMILY_IN_DISTRESS", Severity.HIGH,
+        "Giả người thân đổi số, cần tiền gấp",
+        "Người tự nhận là người thân, nhắn từ số mới và cần tiền gấp.",
+        "Gọi cho người thân bằng số bạn đã biết trước khi gửi tiền. Hỏi một câu chỉ người đó mới trả lời được.",
+    ),
+    "tech_support": (
+        "SCAM_TECH_SUPPORT", Severity.HIGH,
+        "Giả hỗ trợ kỹ thuật, dọa 'thiết bị bị nhiễm virus'",
+        "Báo thiết bị bị nhiễm virus hoặc lỗi, bắt gọi số lạ hay cài phần mềm điều khiển từ xa.",
+        "Hãng thật không tự liên hệ báo máy bạn nhiễm virus. Đừng gọi số đó hay cho người lạ điều khiển máy từ xa.",
+    ),
+    "threat": (
+        "CONTENT_THREAT", Severity.MEDIUM,
+        "Đe dọa hậu quả để ép làm theo",
+        "Dọa khoá tài khoản, báo công an hoặc kiện nếu không làm theo.",
+        "Đừng làm theo lời đe dọa trong tin nhắn; tự kiểm tra tài khoản qua kênh chính thức.",
+    ),
+    "community_warning": (
+        "SCAM_COMMUNITY_WARNING", Severity.MEDIUM,
+        "Có người cảnh báo về bên này",
+        "Bằng chứng có lời người khác cảnh báo rằng người bán hay tài khoản này lừa đảo. Đây là phản ánh chưa được xác minh.",
+        "Tìm tên, số điện thoại, tài khoản của bên này kèm từ 'lừa đảo' và đọc các phản ánh khác.",
+    ),
+}
+
+KEYWORD_GUESSES = frozenset(rule[0] for rule in _SCAM_RULES.values()) | {
+    "CONTENT_AUTHORITY_IMPERSONATION", "CONTENT_CREDENTIAL_REQUEST", "CONTENT_FINANCIAL_LURE",
+    "CONTENT_GENERIC_GREETING", "CONTENT_URGENCY",
+}
+
+
+SCAM_THRESHOLD = 0.7
+
+
+def _detect_scam_signals(facts: TransactionFacts) -> list[Finding]:
+    findings: list[Finding] = []
+    for sig in facts.scam_signals:
+        if sig.probability < SCAM_THRESHOLD or sig.family not in _SCAM_RULES:
+            continue
+        fid, sev, title, desc, rec = _SCAM_RULES[sig.family]
+        findings.append(_txn(
+            fid, sev, title, f"{desc} AI đọc cả cuộc trò chuyện và đánh giá khả năng khoảng {sig.probability:.0%}.",
+            [], confidence=sig.probability, recommendation=rec, probability=sig.probability, model=facts.scam_model,
+        ))
+    return findings
+
+
 def _detect_manipulation_cues(facts: TransactionFacts) -> list[Finding]:
     """Emit one Finding per manipulation technique observed in grounded seller cues."""
     grouped: dict[str, list[Fact]] = {}
@@ -798,5 +895,6 @@ def detect_transaction(
                     ))
     out.extend(_detect_channel_trust(facts))
     out.extend(_detect_manipulation_cues(facts))
+    out.extend(_detect_scam_signals(facts))
     out.extend(_detect_visual_mismatch(facts, product_visions))
     return out

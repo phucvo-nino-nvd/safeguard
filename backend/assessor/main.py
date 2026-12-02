@@ -45,7 +45,7 @@ from assessor.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict,
 from detectors.schema import AuthorshipResult, Category, Finding, Severity
 from core import settings_store
 from core.textutils import defang, fold_vi, match_phrases
-from detectors.main import _SAFE_PAYMENT, detect, detect_transaction
+from detectors.main import KEYWORD_GUESSES, _SAFE_PAYMENT, detect, detect_transaction
 from detectors.market_price import check_market_price
 from extractor.schema import TransactionFacts
 from intake.parser import parse_bytes, parse_file
@@ -909,6 +909,20 @@ def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAss
     return _drain(assess_steps(store, session_id, config))
 
 
+def _keyword_guesses(tagged: list, read_by_llm: set) -> list:
+    out = []
+    for f, aid in tagged:
+        if f.id not in KEYWORD_GUESSES:
+            out.append((f, aid))
+        elif aid not in read_by_llm:
+            sev = Severity.MEDIUM.value if Severity(f.severity).rank > Severity.MEDIUM.rank else f.severity
+            out.append((f.model_copy(update={
+                "severity": sev,
+                "description": f"{f.description} (Đoán theo từ khoá, AI chưa đọc ngữ cảnh bằng chứng này.)",
+            }), aid))
+    return out
+
+
 def assess_steps(store: SessionStore, session_id: str, config: Config):
     """Fold every piece of evidence + the latest extracted facts into one case verdict.
 
@@ -924,7 +938,10 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     per_checks = _checks(per_evidence)
-    tagged = [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings]
+    tagged = _keyword_guesses(
+        [(f, a["artifact_id"]) for a, res in per_evidence if res for f in res.findings],
+        set(facts.based_on) if facts and facts.scam_model else set(),
+    )
     if facts is not None:
         tagged += [
             (f, None)

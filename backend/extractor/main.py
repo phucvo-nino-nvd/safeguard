@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from core import settings_store
 from core.textutils import fold_vi
 from detectors.main import detect_transaction
+from extractor.scam_judge import judge_scams
 from extractor.schema import (
     ChannelProfile,
     ExtractedFacts,
@@ -427,7 +428,9 @@ def extract_session(store, session_id: str, client, model: Optional[str]) -> dic
     """Extract from ALL the session's evidence and store it as a new version. Raises ValueError."""
     versions = store.get_facts(session_id)
     previous = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
-    facts = extract(session_evidence(store, session_id), client, model=model, previous=previous)
+    evidence = session_evidence(store, session_id)
+    facts = extract(evidence, client, model=model, previous=previous)
+    facts.scam_signals, facts.scam_model = judge_scams(evidence, settings_store.effective())
     saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
     return {**saved, "facts": facts}
 

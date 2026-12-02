@@ -184,6 +184,10 @@ def test_rental_needs_real_estate_words():
     assert "SCAM_FAKE_RENTAL" not in _run_text("Mình đang ở xa, phí và thuế mình chịu, bạn cọc trước nhé")
     by = _run_text("Cho thuê căn hộ 2PN, mình đang ở nước ngoài, bạn đặt cọc trước mình gửi chìa khoá")
     assert "SCAM_FAKE_RENTAL" in by
+    for normal in ("Cho thuê phòng trọ 3tr/tháng, mình đang ở xa nên bạn đặt cọc 1tr để giữ phòng nhé",
+                   "Cho thuê nhà nguyên căn quận 7, liên hệ chính chủ", "Cho thuê căn hộ, tiền cọc 1 tháng"):
+        assert "SCAM_FAKE_RENTAL" not in _run_text(normal)
+    assert "SCAM_FAKE_RENTAL" in _run_text("Cho thuê phòng trọ, đang ở xa không dẫn xem phòng được, bạn đặt cọc trước nhé")
 
 
 def test_community_warning_is_a_medium_unverified_report_and_bank_notices_do_not_fire():

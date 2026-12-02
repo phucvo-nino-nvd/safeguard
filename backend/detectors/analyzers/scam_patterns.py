@@ -76,8 +76,8 @@ _BANK_BRANDS = {
 }
 # Real-estate context for the fake-rental script. Not "coc" (every second-hand sale has a deposit)
 # and not a bare "thue" (folds both "thuê" and "thuế").
-_PROPERTY = (r"(?=.*\b(?:thue\s+(?:nha|phong|can\s+ho|chung\s+cu)|phong\s+tro|can\s+ho|chung\s+cu"
-             r"|chia\s+khoa|nha\s+nguyen\s+can)\b)")
+_PROPERTY = re.compile(r"\b(?:thue\s+(?:nha|phong|can\s+ho|chung\s+cu)|phong\s+tro|can\s+ho|chung\s+cu"
+                       r"|chia\s+khoa|nha\s+nguyen\s+can|rent|apartment|flat)\b", re.IGNORECASE)
 
 # --------------------------------------------------------------------------- #
 # Shared coercion signals (bilingual). These corroborate a family script.
@@ -310,15 +310,16 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         r"\b(?:dua|dat|tra|chuyen|nop|ung)\s+truoc\s+(?!0+\s*(?:d|dong)?\b)\d+(?:[.,]\d+)?\s*(?:tr|trieu|cu|k|nghin|d|dong)?\d*",
         r"\bphi\s+(?:ho\s+so|tham\s+dinh|duyet|giai\s+ngan|mo\s+khoan\s+vay|bao\s+hiem\s+khoan\s+vay)\b",
     )
-    _RENTAL = _rx(
-        r"\bcho\s+thue\s+(?:nha|phong(?:\s+tro)?|can\s+ho|chung\s+cu)\b",
-        r"\b(?:dat|tien)\s+coc\b" + _PROPERTY,
-        r"\b(?:dang\s+)?o\s+(?:nuoc\s+ngoai|xa)\b" + _PROPERTY,
+    _RENTAL_DEPOSIT = _rx(
+        r"\b(?:dat|tien)\s+coc\b",
+        r"\bdeposit\b",
+    )
+    _RENTAL_NO_VIEW = _rx(
         r"\bkhong\s+(?:the\s+)?(?:dan\s+)?(?:xem|di\s+xem)\s+(?:nha|phong|can\s+ho)\b",
-        r"\bwestern\s+union\b(?=.*\b(rent|deposit|apartment|keys?)\b)",
-        r"\bi'?m\s+(?:currently\s+)?abroad\b(?=.*\b(apartment|flat|rent|keys?|deposit)\b)",
+        r"\b(?:gui|chuyen|ship|giao)\s+chia\s+khoa\b",
+        r"\bwestern\s+union\b",
         r"\bcan'?t\s+show\s+(?:you\s+)?the\s+(?:apartment|flat)\b",
-        r"\bsend\s+the\s+deposit\b(?=.*\b(before|keys?|abroad|western)\b)",
+        r"\b(?:mail|send|ship)\s+(?:you\s+)?the\s+keys?\b",
     )
 
     # ------------------------------------------------------------------ #
@@ -584,24 +585,26 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             ))
 
         # ============================= FAKE RENTAL ========================
-        rental = match_phrases(text, self._RENTAL)
-        if rental:
+        rental_deposit = match_phrases(text, self._RENTAL_DEPOSIT) if _PROPERTY.search(fold_vi(text)[0]) else []
+        rental_no_view = match_phrases(text, self._RENTAL_NO_VIEW) if rental_deposit else []
+        rental = rental_deposit + rental_no_view
+        if rental_no_view:
             signals = dict(script=True, money=has_money, urgency=has_urgency)
             sev = Severity.MEDIUM if has_money else Severity.LOW
             findings.append(self._make(
                 artifact,
                 id="SCAM_FAKE_RENTAL",
                 severity=sev,
-                title="Lừa cho thuê nhà (đòi cọc trước khi xem)",
+                title="Đòi cọc thuê nhà nhưng không cho xem nhà",
                 description=(
-                    "Tin đăng hoặc tin nhắn đòi đặt cọc trước khi xem nhà, với lý do chủ nhà đang ở xa hoặc ở nước ngoài nên không dẫn xem được. Đây là kiểu lừa cho thuê nhà giả để lấy cọc."
+                    "Người cho thuê đòi cọc nhưng không cho xem nhà, chẳng hạn hứa gửi chìa khoá sau khi nhận tiền. Cọc giữ phòng thì bình thường, nhưng cọc cho một căn chưa ai xem được là cách lừa lấy cọc hay gặp."
                 ),
                 evidence={
                     "matched_phrases": rental, "signals": self._signal_names(signals),
                     "money_terms": money,
                 },
                 confidence=0.6,
-                recommendation="Không bao giờ đặt cọc trước khi tận mắt xem nhà. Đòi chuyển tiền ngoài nền tảng là dấu hiệu đáng ngờ.",
+                recommendation="Chỉ cọc sau khi bạn hoặc người quen đã tới xem nhà, và ghi khoản cọc vào giấy tờ có tên, số điện thoại của chủ nhà.",
                 tags=["scam", "fake-rental"],
             ))
 

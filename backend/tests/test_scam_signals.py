@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import assessor.main as am
+import extractor.scam_judge as sj
+from core.config import Config
+from detectors.main import detect_transaction
+from detectors.schema import Category, Finding, Severity
+from extractor.schema import ScamSignal, TransactionFacts
+
+
+class _Client:
+    calls: list = []
+
+    def __init__(self, **kw):
+        self.kw = kw
+
+    def system_one(self, state, questions, **kw):
+        _Client.calls.append((self.kw, state, sorted(questions)))
+        p = {"fake_rental": 0.92, "community_warning": 0.4}
+        return SimpleNamespace(nouls={f: SimpleNamespace(noul=p.get(f, 0.01)) for f in questions})
+
+
+def test_judge_asks_one_question_per_script_and_needs_key_and_network(monkeypatch):
+    monkeypatch.setattr(sj, "TypeSafeClient", _Client)
+    cfg = Config()
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert sj.judge_scams({"e1": "x"}, cfg) == ([], None)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    cfg.assistant.allow_network = False
+    assert sj.judge_scams({"e1": "x"}, cfg) == ([], None)
+    cfg.assistant.allow_network = True
+    signals, model = sj.judge_scams({"e1": "Cọc 5tr mình gửi chìa khoá"}, cfg)
+    kw, state, asked = _Client.calls[-1]
+    assert model == "typesafe/jev-1.13" == kw["model"] and state["evidence"] == {"e1": "Cọc 5tr mình gửi chìa khoá"}
+    assert asked == sorted(sj.QUESTIONS) and len(signals) == 12
+    assert {s.family: s.probability for s in signals}["fake_rental"] == 0.92
+
+
+def test_only_confident_signals_become_findings():
+    facts = TransactionFacts(scam_model="typesafe/jev-1.13", scam_signals=[
+        ScamSignal(family="fake_rental", probability=0.92), ScamSignal(family="community_warning", probability=0.4)])
+    found = {f.id: f for f in detect_transaction(facts)}
+    assert "SCAM_FAKE_RENTAL" in found and "SCAM_COMMUNITY_WARNING" not in found
+    assert found["SCAM_FAKE_RENTAL"].severity == Severity.MEDIUM.value and "92%" in found["SCAM_FAKE_RENTAL"].description
+
+
+def _kw(fid, sev=Severity.HIGH):
+    return Finding(id=fid, analyzer="scam_patterns", category=Category.SCAM, severity=sev, title="t", description="d")
+
+
+def test_keyword_guesses_drop_once_judged_and_are_capped_otherwise():
+    url = _kw("URL_SHORTENER")
+    tagged = [(_kw("SCAM_FAKE_RENTAL"), "e1"), (url, "e1"), (_kw("SCAM_BANK_OTP"), "e2")]
+    out = am._keyword_guesses(tagged, {"e1"})
+    assert [(f.id, aid) for f, aid in out] == [("URL_SHORTENER", "e1"), ("SCAM_BANK_OTP", "e2")]
+    assert out[1][0].severity == Severity.MEDIUM.value and "Đoán theo từ khoá" in out[1][0].description
+    assert out[0][0] is url

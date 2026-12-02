@@ -47,6 +47,29 @@ class ManipulationCue(Model):
     quote: str = Field(..., description="Short verbatim span from seller/listing text (NEVER from a [right] buyer line)")
 
 
+ScamFamily = Literal[
+    "fake_rental",
+    "parcel_fee",
+    "bank_otp",
+    "fake_job",
+    "investment",
+    "loan_upfront",
+    "prize_lottery",
+    "romance",
+    "family_distress",
+    "tech_support",
+    "threat",
+    "community_warning",
+]
+
+
+class ScamSignal(Model):
+    """How likely the case plays out one known scam script, as judged by the classifier model."""
+
+    family: ScamFamily
+    probability: float = Field(..., ge=0, le=1)
+
+
 class ExtractedFacts(Model):
     """What the LLM fills (its reply is constrained to this JSON schema). Not stated -> null / []."""
 
@@ -96,6 +119,9 @@ class TransactionFacts(ExtractedFacts):
     ungrounded: list[str] = Field(
         default_factory=list, description="Fields dropped because their source/quote was not found")
     model: Optional[str] = None
+    scam_signals: list[ScamSignal] = Field(
+        default_factory=list, description="Classifier probability per scam script, over all evidence in based_on")
+    scam_model: Optional[str] = Field(None, description="Classifier that produced scam_signals; None = not judged")
 
 
 class ExtractRequest(BaseModel):
