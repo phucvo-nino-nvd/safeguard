@@ -111,6 +111,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	const mutated = useRef(false);
 	const [loadKey, setLoadKey] = useState(0);
 	const [busy, setBusy] = useState(false);
+	const [flowOpen, setFlowOpen] = useState(false);
 	const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
 	const turns = useRef(0);
 	const nextId = useRef(0);
@@ -536,7 +537,8 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	const verdict = items?.findLast((it): it is CheckItem => it.kind === 'check' && it.shown && !!it.run.a)?.run.a;
 
-	const bot = items?.findLast((x): x is BotItem => x.kind === 'bot');
+	const lastCheck = items?.findLast((x) => x.kind === 'check')?.id;
+	const bot = items?.slice(Math.max(0, items.findLastIndex((x) => x.kind === 'me'))).findLast((x): x is BotItem => x.kind === 'bot');
 	const lastBot = bot?.id;
 	const offline = !status?.available;
 
@@ -624,7 +626,7 @@ export function Thread({ caseId }: { caseId: string }) {
 						if (it.kind === 'check')
 							return (
 								<div key={it.id} className={s.check}>
-									<Pipeline run={it.run} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.folded} onSettled={() => reveal(it.id)} />
+									<Pipeline run={it.run} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.folded} onSettled={() => reveal(it.id)} open={flowOpen && it.id === lastCheck} onOpen={setFlowOpen} />
 									{it.running && it.run.extract.phase === 'run' && status?.backend === 'ollama' && (
 										<Status text="Đang chạy mô hình cục bộ (Ollama) để trích dữ kiện — có thể mất 15–45 giây…" />
 									)}

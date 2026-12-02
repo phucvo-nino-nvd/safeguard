@@ -19,7 +19,7 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 type Box = { x: number; y: number; w: number; h: number };
 type Edge = { key: string; d: string; on: boolean; delay: number; lit?: boolean; end?: [number, number]; color?: string };
 type Pick = { run: Run; tree: Branch[]; score: Score; title?: string; sel?: Branch; leaf?: Leaf; onPick: (id: string) => void; onLeaf: (id: string | null) => void };
-type Props = { run: Run; title?: string; running: boolean; seconds: number | null; startFolded?: boolean; onSettled?: () => void };
+type Props = { run: Run; title?: string; running: boolean; seconds: number | null; startFolded?: boolean; onSettled?: () => void; open?: boolean; onOpen?: (open: boolean) => void };
 
 const count = (b: Branch) => (b.phase === 'done' || b.leaves.length ? b.leaves.length : '··');
 const vars = (v: Record<string, string | number>) => v as CSSProperties;
@@ -400,14 +400,13 @@ function ElapsedTimer({ running, seconds }: { running: boolean; seconds: number 
 	return <>{time == null ? <small>chưa đo</small> : `${time.toFixed(1)}s`}</>;
 }
 
-export function Pipeline({ run, title, running, seconds, startFolded = false, onSettled }: Props) {
+export function Pipeline({ run, title, running, seconds, startFolded = false, onSettled, open = false, onOpen = () => {} }: Props) {
 	const tree = buildTree(run);
 	const score = scoreOf(run);
 	const [folded, setFolded] = useState(startFolded);
 	const [replays, setReplays] = useState(0);
 	const [pick, setPick] = useState<string | null>(null);
 	const [leafId, setLeafId] = useState<string | null>(null);
-	const [open, setOpen] = useState(false);
 	const openRef = useRef(open);
 	openRef.current = open;
 	const settled = useRef(onSettled);
@@ -447,7 +446,7 @@ export function Pipeline({ run, title, running, seconds, startFolded = false, on
 		if (!open) return;
 		const root = document.documentElement;
 		root.dataset.flow = 'open';
-		const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+		const key = (e: KeyboardEvent) => e.key === 'Escape' && onOpen(false);
 		addEventListener('keydown', key);
 		return () => {
 			delete root.dataset.flow;
@@ -497,7 +496,7 @@ export function Pipeline({ run, title, running, seconds, startFolded = false, on
 							</div>
 						</dl>
 						<div className={cx(s.btns, running && s.hide)} aria-hidden={running || undefined}>
-							<button className={s.knob} type="button" aria-label="Mở rộng sơ đồ" title="Mở rộng" onClick={() => setOpen(true)}>
+							<button className={s.knob} type="button" aria-label="Mở rộng sơ đồ" title="Mở rộng" onClick={() => onOpen(true)}>
 								<Icon name="arrows-out-simple" />
 							</button>
 							<button className={s.knob} type="button" aria-label="Phát lại luồng" title="Phát lại" onClick={replay}>
@@ -511,7 +510,7 @@ export function Pipeline({ run, title, running, seconds, startFolded = false, on
 					<Tree key={replays} {...picks} aside={<Detail branch={sel} leaf={leaf} />} />
 				</div>
 			</div>
-			{target && createPortal(<Workspace {...picks} onClose={() => setOpen(false)} />, target)}
+			{target && createPortal(<Workspace {...picks} onClose={() => onOpen(false)} />, target)}
 		</section>
 	);
 }

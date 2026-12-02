@@ -181,3 +181,23 @@ def test_price_the_llm_missed_is_taken_from_the_listing_line_or_a_gia_cue():
     chat = {"e1": "[right] giá 5tr được không", "e2": "Zá: 9tr800"}
     assert ex.extract(chat, _client("{}")).asking_price_vnd == 9_800_000
     assert ex.extract({"e1": "Chuyên iPhone giá rẻ, hồ sơ xấu đưa trước 4tr3"}, _client("{}")).asking_price is None
+
+
+def test_only_new_evidence_is_sent_and_old_facts_stay():
+    previous = ex.extract({"e1": EVIDENCE["e1"]}, _client(json.dumps(LLM_REPLY, ensure_ascii=False)))
+    client = _client(json.dumps({"seller_claims": [_f("ảnh thật", "e2", "Ảnh thật máy mình nha")]}, ensure_ascii=False))
+    facts = ex.extract(EVIDENCE, client, previous=previous, fresh={"e2"})
+    prompt = client.last_messages[-1]["content"]
+    assert 'id="e2"' in prompt and 'id="e1"' not in prompt
+    assert facts.asking_price_vnd == 12_500_000 and facts.based_on == ["e1", "e2"]
+    assert "ảnh thật" in [c.value for c in facts.seller_claims]
+
+
+def test_only_new_evidence_is_sent_and_old_facts_stay():
+    previous = ex.extract({"e1": EVIDENCE["e1"]}, _client(json.dumps(LLM_REPLY, ensure_ascii=False)))
+    client = _client(json.dumps({"seller_claims": [_f("ảnh thật", "e2", "Ảnh thật máy mình nha")]}, ensure_ascii=False))
+    facts = ex.extract(EVIDENCE, client, previous=previous, fresh={"e2"})
+    prompt = client.last_messages[-1]["content"]
+    assert 'id="e2"' in prompt and 'id="e1"' not in prompt
+    assert facts.asking_price_vnd == 12_500_000 and facts.based_on == ["e1", "e2"]
+    assert "ảnh thật" in [c.value for c in facts.seller_claims]

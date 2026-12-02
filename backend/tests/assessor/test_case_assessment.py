@@ -409,12 +409,12 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
     st.add_facts(sid, ["u1"], "{}", "m")
     reads, extracts = [], []
     monkeypatch.setattr(W, "page_text", lambda url, c: reads.append(url) or "Bán iPhone 13 giá 9.900.000đ")
-    monkeypatch.setattr(am, "_reextract", lambda store, s, c: extracts.append(s))
+    monkeypatch.setattr(am, "_reextract", lambda store, s, c, only: extracts.append((s, only)))
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
     am.assess_case(st, sid, cfg)
     sm._cache.clear()
     am.assess_case(st, sid, cfg)
-    assert reads == ["https://shop.vn/a"] and extracts == [sid]
+    assert reads == ["https://shop.vn/a"] and extracts == [(sid, {"u1"})]
     assert st.get_attachments(sid)[0]["text"].endswith("Bán iPhone 13 giá 9.900.000đ")
 
 

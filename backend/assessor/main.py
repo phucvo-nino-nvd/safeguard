@@ -323,7 +323,7 @@ def _read_page(
     store.set_evidence(session_id, att["artifact_id"], evidence_text(artifact), raw)
     att["text"] = evidence_text(artifact)
     if reextract:
-        _reextract(store, session_id, config)
+        _reextract(store, session_id, config, {att["artifact_id"]})
     return raw
 
 
@@ -339,13 +339,13 @@ def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) ->
     return hydrated
 
 
-def _reextract(store: SessionStore, session_id: str, config: Config) -> None:
+def _reextract(store: SessionStore, session_id: str, config: Config, only: set[str]) -> None:
     from extractor.main import extract_session
     from investigator.client import make_client
     if not store.get_facts(session_id):
         return
     try:
-        extract_session(store, session_id, make_client(config), config.assistant.model)
+        extract_session(store, session_id, make_client(config), config.assistant.model, only)
     except Exception as exc:  # noqa: BLE001
         log.debug("re-extract after page read failed: %s", exc)
 

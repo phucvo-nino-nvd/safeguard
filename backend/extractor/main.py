@@ -147,12 +147,13 @@ def _call_chat(client, messages: list[dict], *, json_schema: dict, model: Option
 
 
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
-            previous: Optional[TransactionFacts] = None, *, max_tokens: int = 4000) -> TransactionFacts:
+            previous: Optional[TransactionFacts] = None, *, fresh: Optional[set[str]] = None,
+            max_tokens: int = 4000) -> TransactionFacts:
     """``evidence`` = {evidence_id: text}. Raises ValueError when the LLM reply is unusable."""
     use_model = model if (model and not isinstance(model, bool)) else None
     res = _call_chat(
         client,
-        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": _fence(evidence)}],
+        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": _fence({k: v for k, v in evidence.items() if k in fresh} if fresh else evidence)}],
         json_schema=ExtractedFacts.model_json_schema(),
         model=use_model,
         max_tokens=max_tokens,
@@ -424,12 +425,13 @@ def session_evidence(store, session_id: str) -> dict[str, str]:
     return {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}
 
 
-def extract_session(store, session_id: str, client, model: Optional[str]) -> dict:
+def extract_session(store, session_id: str, client, model: Optional[str], only: Optional[set[str]] = None) -> dict:
     """Extract from ALL the session's evidence and store it as a new version. Raises ValueError."""
     versions = store.get_facts(session_id)
     previous = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     evidence = session_evidence(store, session_id)
-    facts = extract(evidence, client, model=model, previous=previous)
+    fresh = only or (set(evidence) - set(previous.based_on) if previous else None)
+    facts = extract(evidence, client, model=model, previous=previous, fresh=fresh)
     facts.scam_signals, facts.scam_model = judge_scams(evidence, settings_store.effective())
     saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
     return {**saved, "facts": facts}
