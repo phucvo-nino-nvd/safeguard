@@ -41,7 +41,7 @@ def test_explore_follows_links_and_images_two_levels_deep_without_repeats(monkey
     assert [(n["value"], n["depth"]) for n in nodes] == [
         ("https://shop.vn/p", 0), ("https://pay.xyz", 1), ("https://shop.vn/a.jpg", 1), ("https://casino.bet", 2)]
     assert nodes[3]["parent"] == "https://pay.xyz" and nodes[3]["root"] == "ev1"
-    assert store.saved[0] == "ev1"
+    assert store.saved[0] == f"v{E.PROBE_VERSION}:ev1"
     finding = E.exploration_finding(nodes)
     assert finding.severity == "high" and "casino.bet" in finding.description
     checks = E.exploration_checks(nodes)
@@ -61,3 +61,14 @@ def test_garbled_model_text_is_dropped_before_display():
     assert E._garbled("Có thể được các       ")
     assert not E._garbled("Trang Modern Slavery Statement của Booking Holdings, công ty sở hữu Booking.com, Priceline, Agoda, ... cung cấp báo cáo.")
     assert not E._garbled("Thu thập rất nhiều loại dữ liệu cá nhân, bao gồm hộ chiếu, số thẻ, vị trí GPS.")
+
+
+def test_official_platform_pages_are_not_crawled_further(monkeypatch):
+    import detectors.analyzers.web_live as wl
+    import assessor.main as am
+    monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Agoda", "links": ["https://app.appsflyer.com/x"], "images": []})
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
+    monkeypatch.setattr(E, "_review", lambda url, text, cfg: None)
+    cfg = Config()
+    assert E._probe_url("https://www.agoda.com/vi-vn/hotel.html", cfg)[1] == []
+    assert E._probe_url("https://agoda-sale.vn/hotel.html", cfg)[1] == [("url", "https://app.appsflyer.com/x")]

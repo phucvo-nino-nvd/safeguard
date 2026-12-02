@@ -4,6 +4,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from common.runtime import cache_get, cache_set
 from core.config import Config
@@ -13,7 +14,7 @@ from intake.schema import SourceType
 
 log = get_logger("explore")
 
-PROBE_VERSION = 3
+PROBE_VERSION = 4
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
@@ -107,7 +108,18 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     review = _review(url, page["text"], config)
     out = {"status": _status(res.score, review, config), "score": res.score, "signs": _signs(res),
            "review": review, "chars": len(page["text"])}
+    if _official(url, config):
+        return out, []
     return out, [("url", u) for u in page["links"]] + [("image", u) for u in page["images"]]
+
+
+def _official(url: str, config: Config) -> bool:
+    from core.domains import registered_domain
+    from detectors.analyzers.platform_verify import PlatformVerifyAnalyzer
+
+    dataset = PlatformVerifyAnalyzer()._load_dataset(config)
+    host = (urlsplit(url).hostname or "").lower()
+    return bool(dataset and host and registered_domain(host) in dataset[1])
 
 
 def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
@@ -161,7 +173,7 @@ def _seeds(store, session_id: str) -> list[dict]:
 
 
 def based_on(store, session_id: str) -> str:
-    return ",".join(sorted(a["artifact_id"] for a in store.get_attachments(session_id)))
+    return f"v{PROBE_VERSION}:" + ",".join(sorted(a["artifact_id"] for a in store.get_attachments(session_id)))
 
 
 def explore_case(store, session_id: str, config: Config) -> list[dict]:

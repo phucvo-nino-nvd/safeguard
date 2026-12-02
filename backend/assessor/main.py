@@ -1048,11 +1048,27 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     )
 
 
+def _ensure_judged(store: SessionStore, session_id: str, config: Config) -> None:
+    from extractor.main import session_evidence
+    from extractor.scam_judge import judge_scams
+    versions = store.get_facts(session_id)
+    if not versions:
+        return
+    facts = TransactionFacts.model_validate(versions[-1]["facts"])
+    if facts.scam_model:
+        return
+    signals, model = judge_scams(session_evidence(store, session_id), config)
+    if model:
+        facts.scam_signals, facts.scam_model = signals, model
+        store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
+
+
 def case_steps(store: SessionStore, session_id: str, config: Config):
     salt = f"{_BOOT}:{config.model_dump_json()}"
     saved = store.get_assessment(session_id)
     if saved and saved[0] == store.inputs_stamp(session_id, salt):
         return saved[1]
+    _ensure_judged(store, session_id, config)
     data = (yield from assess_steps(store, session_id, config)).model_dump_json()
     store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
     return data

@@ -71,3 +71,12 @@ brands:
   thegioididong: [thegioididong.com]
   fptshop: [fptshop.com.vn]
   cellphones: [cellphones.com.vn]
+  # ---- travel / booking ----
+  agoda: [agoda.com, agoda.net]
+  booking: [booking.com]
+  traveloka: [traveloka.com]
+  airbnb: [airbnb.com, airbnb.com.vn]
+  tripcom: [trip.com]
+  expedia: [expedia.com]
+  vietnamairlines: [vietnamairlines.com]
+  vietjet: [vietjetair.com]

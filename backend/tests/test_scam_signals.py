@@ -57,3 +57,22 @@ def test_keyword_guesses_drop_once_judged_and_are_capped_otherwise():
     assert [(f.id, aid) for f, aid in out] == [("URL_SHORTENER", "e1"), ("SCAM_BANK_OTP", "e2")]
     assert out[1][0].severity == Severity.MEDIUM.value and "Đoán theo từ khoá" in out[1][0].description
     assert out[0][0] is url
+
+
+def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, monkeypatch):
+    from store.main import SessionStore
+    cfg = Config()
+    cfg.assistant.db_path = str(tmp_path / "s.sqlite")
+    cfg.threat_intel.db_path = str(tmp_path / "i.sqlite")
+    cfg.assistant.allow_network = False
+    st = SessionStore(cfg)
+    st.connect()
+    sid = st.create_session()["id"]
+    st.add_attachment(sid, "e1", "e1.txt", "text", text="Cọc 8tr mình gửi chìa khoá")
+    st.add_facts(sid, ["e1"], TransactionFacts(based_on=["e1"]).model_dump_json(), "m")
+    calls = []
+    monkeypatch.setattr(sj, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
+    am._ensure_judged(st, sid, cfg)
+    am._ensure_judged(st, sid, cfg)
+    latest = TransactionFacts.model_validate(st.get_facts(sid)[-1]["facts"])
+    assert len(calls) == 1 and latest.scam_model == "typesafe/jev-1.13" and len(st.get_facts(sid)) == 2
