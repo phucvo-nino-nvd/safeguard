@@ -76,3 +76,26 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
     am._ensure_judged(st, sid, cfg)
     latest = TransactionFacts.model_validate(st.get_facts(sid)[-1]["facts"])
     assert len(calls) == 1 and latest.scam_model == "typesafe/jev-1.13" and len(st.get_facts(sid)) == 2
+
+
+def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_path, monkeypatch):
+    from intake.main import ingest_text
+    from intake.schema import SourceType
+    from store.main import SessionStore
+    cfg = Config()
+    cfg.assistant.db_path = str(tmp_path / "s.sqlite")
+    cfg.threat_intel.db_path = str(tmp_path / "i.sqlite")
+    st = SessionStore(cfg)
+    st.connect()
+    sid = st.create_session()["id"]
+    art = ingest_text("https://www.agoda.com/hotel\nĐặt phòng https://careersatagoda.com https://app.appsflyer.com/x", SourceType.URL)
+    assert len(art.urls) == 3
+    st.add_attachment(sid, art.artifact_id, "link", "url", text="https://www.agoda.com/hotel\nĐặt phòng",
+                      artifact_json=art.model_dump_json(), result_json=am.AnalysisResult(artifact_ref="x").model_dump_json())
+    seen = []
+    monkeypatch.setattr(am, "get_artifact", lambda aid: None)
+    monkeypatch.setattr(am, "analyze_artifact", lambda a, c: seen.append([u.href for u in a.urls]) or am.AnalysisResult(artifact_ref=a.artifact_id))
+    att = st.get_attachments(sid)[0]
+    am._evidence_result(st, sid, att, cfg)
+    am._evidence_result(st, sid, st.get_attachments(sid)[0], cfg)
+    assert seen == [["https://www.agoda.com/hotel"]]

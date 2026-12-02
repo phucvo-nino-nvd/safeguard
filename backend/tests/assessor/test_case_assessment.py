@@ -453,3 +453,19 @@ def test_assessment_reports_its_stages_in_order(tmp_path):
     assert seen == ["detect", "lookup", "score"]
     assert list(am.case_steps(st, sid, cfg)) == ["detect", "lookup", "score"]
     assert list(am.case_steps(st, sid, cfg)) == []
+
+
+def test_an_official_platform_link_with_no_signs_is_low_risk(tmp_path, monkeypatch):
+    from detectors.schema import Category, Finding, Severity
+    cfg, st, sid = _case(tmp_path, texts=())
+    st.add_attachment(sid, "u1", "link", "url", text="https://www.agoda.com/hotel\nSwandor Cam Ranh")
+    official = Finding(id="BRAND_VERIFIED_OFFICIAL", analyzer="platform_verify", category=Category.BRAND,
+                       severity=Severity.INFO, title="t", description="d")
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id, findings=[official]))
+    case = am.assess_case(st, sid, cfg)
+    assert case.verdict == "low_risk" and "trang chính thức" in case.summary
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
+    st.add_attachment(sid, "u2", "link", "url", text="https://agoda-sale.vn/hotel\nSwandor")
+    import store.main as sm
+    sm._cache.clear()
+    assert am.assess_case(st, sid, cfg).verdict == "verification_required"

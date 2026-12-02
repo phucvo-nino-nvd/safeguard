@@ -75,6 +75,8 @@ _SUMMARY = {
     CaseVerdict.LOW_RISK: "Chưa thấy dấu hiệu rủi ro và bạn được kiểm tra hàng trước khi trả tiền. "
                           "Vẫn kiểm tra kỹ máy khi nhận.",
 }
+_OFFICIAL_SUMMARY = ("Link thuộc trang chính thức của nền tảng và chưa thấy dấu hiệu rủi ro. "
+                     "Chỉ thanh toán ngay trên trang hoặc ứng dụng đó, đừng chuyển khoản riêng cho ai.")
 
 # Generic analyzer findings that describe the same KIND of signal as a transaction rule (or as each
 # other). Only within a family, and only on the same words, is a finding a duplicate.
@@ -283,9 +285,10 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
         hit = (None, AnalysisResult.model_validate_json(saved))
     live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
-    if hit is not None and not (live_skipped and config.assistant.allow_network):
-        return hit[1]
     raw = store.get_artifact_json(session_id, att["artifact_id"])
+    page_links = att.get("kind") == "url" and bool(raw) and len(json.loads(raw).get("urls") or []) > 1
+    if hit is not None and not (live_skipped and config.assistant.allow_network) and not page_links:
+        return hit[1]
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
     if raw:
@@ -294,6 +297,9 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
         artifact = ingest_text(att["text"], SourceType.CHAT)
     else:
         return None
+    if att.get("kind") == "url":
+        artifact.urls = artifact.urls[:1]
+        store.set_evidence(session_id, att["artifact_id"], att.get("text") or "", artifact.model_dump_json())
     result = analyze_artifact(artifact, config)
     remember(artifact, result)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
@@ -1019,6 +1025,9 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     if facts is not None and not (facts.seller_name or facts.seller_contacts):
         missing.append("seller_identity")
 
+    official_listing = bool(per_evidence) and all(
+        a.get("kind") == "url" and res and any(f.id == "BRAND_VERIFIED_OFFICIAL" for f in res.findings)
+        for a, res in per_evidence)
     pay_after_inspection = bool(facts and facts.payment_method
                                 and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
                                                   _SAFE_PAYMENT))
@@ -1026,8 +1035,8 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
     elif scored.score >= config.scoring.suspicious_threshold:
         verdict = CaseVerdict.SUSPICIOUS
-    elif (not missing and not stale and pay_after_inspection
-          and not any(f.severity in ("medium", "high") for f in findings)):
+    elif not any(f.severity in ("medium", "high") for f in findings) and (
+            official_listing or (not missing and not stale and pay_after_inspection)):
         verdict = CaseVerdict.LOW_RISK
     else:
         verdict = CaseVerdict.VERIFICATION_REQUIRED
@@ -1035,7 +1044,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
 
     return CaseAssessment(
-        session_id=session_id, verdict=verdict, score=scored.score, summary=_SUMMARY[verdict],
+        session_id=session_id, verdict=verdict, score=scored.score, summary=_OFFICIAL_SUMMARY if official_listing and verdict == CaseVerdict.LOW_RISK else _SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
         reasons=_reasons(findings, per_evidence, engine),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
