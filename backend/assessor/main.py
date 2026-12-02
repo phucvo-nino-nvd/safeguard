@@ -75,6 +75,8 @@ _SUMMARY = {
     CaseVerdict.LOW_RISK: "Chưa thấy dấu hiệu rủi ro và bạn được kiểm tra hàng trước khi trả tiền. "
                           "Vẫn kiểm tra kỹ máy khi nhận.",
 }
+_NO_SIGNS_SUMMARY = ("Chưa thấy dấu hiệu rủi ro nào. Vẫn chỉ trả tiền sau khi đã xem hàng tận tay, "
+                     "đừng chuyển cọc trước.")
 _OFFICIAL_SUMMARY = ("Link thuộc trang chính thức của nền tảng và chưa thấy dấu hiệu rủi ro. "
                      "Chỉ thanh toán ngay trên trang hoặc ứng dụng đó, đừng chuyển khoản riêng cho ai.")
 
@@ -1035,8 +1037,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
         verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
     elif scored.score >= config.scoring.suspicious_threshold:
         verdict = CaseVerdict.SUSPICIOUS
-    elif not any(f.severity in ("medium", "high") for f in findings) and (
-            official_listing or (not missing and not stale and pay_after_inspection)):
+    elif scored.score < config.scoring.low_risk_threshold and (official_listing or (facts is not None and not stale)):
         verdict = CaseVerdict.LOW_RISK
     else:
         verdict = CaseVerdict.VERIFICATION_REQUIRED
@@ -1044,7 +1045,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
 
     return CaseAssessment(
-        session_id=session_id, verdict=verdict, score=scored.score, summary=_OFFICIAL_SUMMARY if official_listing and verdict == CaseVerdict.LOW_RISK else _SUMMARY[verdict],
+        session_id=session_id, verdict=verdict, score=scored.score, summary=(_OFFICIAL_SUMMARY if official_listing else _SUMMARY[verdict] if pay_after_inspection else _NO_SIGNS_SUMMARY) if verdict == CaseVerdict.LOW_RISK else _SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
         reasons=_reasons(findings, per_evidence, engine),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),

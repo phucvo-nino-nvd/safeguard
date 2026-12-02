@@ -37,6 +37,13 @@ def test_no_extraction_is_verification_required_not_safe(tmp_path):
     assert a.not_checked  # never silently claims the unrun checks passed
 
 
+def test_no_signs_is_low_risk_even_with_facts_missing(tmp_path):
+    cfg, st, sid = _case(tmp_path, TransactionFacts(product=F("MacBook Air M1"), based_on=["e1"]))
+    a = am.assess_case(st, sid, cfg)
+    assert a.verdict == CaseVerdict.LOW_RISK and a.score < cfg.scoring.low_risk_threshold
+    assert "payment_method" in a.missing and "kiểm tra hàng trước" not in a.summary
+
+
 def test_critical_alone_is_high_risk_even_below_score_threshold(tmp_path):
     facts = TransactionFacts(seller_requests=[F("gửi OTP", "gửi mình mã OTP")], based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts)

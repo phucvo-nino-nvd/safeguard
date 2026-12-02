@@ -118,6 +118,9 @@ export function Thread({ caseId }: { caseId: string }) {
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
+	const reply = useRef<HTMLDivElement>(null);
+	const replyFollow = useRef(true);
+	const replyId = useRef<unknown>(null);
 	const statusRef = useRef(status);
 	statusRef.current = status;
 
@@ -197,6 +200,11 @@ export function Thread({ caseId }: { caseId: string }) {
 	}, []);
 	useEffect(() => {
 		if (follow.current) end.current?.scrollIntoView({ block: 'end' });
+		const el = reply.current;
+		const id = items?.findLast((x) => x.kind === 'bot')?.id;
+		if (id !== replyId.current) replyFollow.current = true;
+		replyId.current = id;
+		if (el && replyFollow.current) el.scrollTop = el.scrollHeight;
 	}, [items]);
 
 	async function runExtractAndScore(cid: number, run: Run, t0: number, signal: AbortSignal, extractNow = !!statusRef.current?.available): Promise<boolean> {
@@ -394,6 +402,10 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (text && URLISH.test(text)) {
 			evidence = [evidence, text].filter(Boolean).join('\n');
 			message = '';
+		} else if (text) {
+			const links = (text.match(/https?:\/\/\S+/gi) ?? []).map((l) => l.replace(/[),.;!?]+$/, ''));
+			for (const l of new Set(links)) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
+			if (links.length) message = text.replace(/https?:\/\/\S+/gi, '').trim();
 		}
 		const lines = evidence.split('\n').map((l) => l.trim()).filter(Boolean);
 		if (lines.length && lines.every((l) => URLISH.test(l))) for (const l of lines) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
@@ -677,7 +689,14 @@ export function Thread({ caseId }: { caseId: string }) {
 			</Stage>
 			<Dock>
 				{bot && (
-					<div className={s.flowReply}>
+					<div
+						className={s.flowReply}
+						ref={reply}
+						onScroll={(e) => {
+							const el = e.currentTarget;
+							replyFollow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+						}}
+					>
 						<Reply tools={bot.tools} text={bot.text} status={bot.status} />
 					</div>
 				)}

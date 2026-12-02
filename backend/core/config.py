@@ -66,6 +66,7 @@ class ScoringConfig(BaseModel):
         }
     )
     # Verdict thresholds on the final 0-100 score.
+    low_risk_threshold: float = 10.0
     suspicious_threshold: float = 30.0
     likely_phishing_threshold: float = 60.0
     enable_ml: bool = False
