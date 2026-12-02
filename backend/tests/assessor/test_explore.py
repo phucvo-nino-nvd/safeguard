@@ -7,11 +7,11 @@ from core.config import Config
 
 
 class FakeStore:
-    def __init__(self, urls):
-        self.urls, self.saved = urls, None
+    def __init__(self, urls, kind="chat"):
+        self.urls, self.kind, self.saved = urls, kind, None
 
     def get_attachments(self, sid):
-        return [{"artifact_id": "ev1"}]
+        return [{"artifact_id": "ev1", "kind": self.kind}]
 
     def get_artifact_json(self, sid, aid):
         return json.dumps({"urls": [{"href": u} for u in self.urls]})
@@ -72,3 +72,9 @@ def test_official_platform_pages_are_not_crawled_further(monkeypatch):
     cfg = Config()
     assert E._probe_url("https://www.agoda.com/vi-vn/hotel.html", cfg)[1] == []
     assert E._probe_url("https://agoda-sale.vn/hotel.html", cfg)[1] == [("url", "https://app.appsflyer.com/x")]
+
+
+def test_a_pasted_link_seeds_only_itself_not_every_link_on_its_page():
+    store = FakeStore(["https://www.agoda.com/hotel", "https://app.appsflyer.com/x", "https://fareharbor.com/"], kind="url")
+    assert [s["value"] for s in E._seeds(store, "s")] == ["https://www.agoda.com/hotel"]
+    assert len(E._seeds(FakeStore(store.urls), "s")) == 3

@@ -14,7 +14,7 @@ from intake.schema import SourceType
 
 log = get_logger("explore")
 
-PROBE_VERSION = 4
+PROBE_VERSION = 5
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
@@ -165,7 +165,8 @@ def _seeds(store, session_id: str) -> list[dict]:
     seeds: list[dict] = []
     for att in store.get_attachments(session_id):
         raw = store.get_artifact_json(session_id, att["artifact_id"])
-        for item in (json.loads(raw).get("urls") or []) if raw else []:
+        items = (json.loads(raw).get("urls") or []) if raw else []
+        for item in items[:1] if att.get("kind") == "url" else items:
             href = item.get("href") if isinstance(item, dict) else None
             if href:
                 seeds.append({"kind": "url", "value": href, "depth": 0, "root": att["artifact_id"], "parent": None})
