@@ -44,7 +44,7 @@ scoring:
     high: 30.0
     critical: 55.0
   low_risk_threshold: 10.0
-  suspicious_threshold: 30.0
+  suspicious_threshold: 25.0
   likely_phishing_threshold: 60.0
   enable_ml: false          # report an ML score alongside the rules score
 

@@ -69,3 +69,26 @@ def test_teencode_trc_counts_as_truoc():
     for quote in ("giữ cho b qua lấy thì cọc trc mình nữa ạ", "b ck trc giúp mình nha", "chuyển khoản trc nhé"):
         facts = TransactionFacts(seller_requests=[F(quote)])
         assert "TXN_DEPOSIT_BEFORE_INSPECTION" in _ids(facts), quote
+
+
+def test_pay_to_receive_is_critical():
+    task = TransactionFacts(seller_requests=[F("chuyển khoản nhận hoa hồng", "Anh chuyển khoản đến tài khoản bên em đưa để nhận lại cả gốc lẫn hoa hồng")])
+    invest = TransactionFacts(seller_claims=[F("nạp rồi xem lợi nhuận", "Chị chuyển 50 triệu trước, rồi xem phần lợi nhuận trong hệ thống")])
+    refund = TransactionFacts(seller_requests=[F("chuyển để hoàn", "Anh chuyển 2 triệu xác minh để được hoàn tiền nhé")])
+    for facts in (task, invest, refund):
+        assert _ids(facts).get("TXN_PAY_TO_RECEIVE") == Severity.CRITICAL
+    normal = TransactionFacts(payment_method=F("chuyển khoản"),
+                              seller_requests=[F("chuyển cọc rồi nhận hàng", "Bạn chuyển cọc rồi mình gửi hàng, nhận hàng thì trả nốt")])
+    assert "TXN_PAY_TO_RECEIVE" not in _ids(normal)
+    message_back = TransactionFacts(seller_requests=[F("chuyển rồi nhắn lại", "Anh/chị chuyển khoản tiền cọc rồi nhắn lại để bên em kiểm tra đơn")])
+    assert "TXN_PAY_TO_RECEIVE" not in _ids(message_back)
+
+
+def test_shipper_transfer_for_unseen_parcel():
+    facts = TransactionFacts(payment_method=F("chuyển khoản tiền hàng"),
+                             seller_claims=[F("shipper của shop", "Em là shipper giao hàng của shop"),
+                                            F("gửi chỗ cũ", "Em gửi hàng ở chỗ cũ rồi nhé")])
+    assert _ids(facts).get("TXN_SHIPPER_TRANSFER_UNSEEN") == Severity.HIGH
+    in_hand = TransactionFacts(payment_method=F("chuyển khoản tiền hàng"),
+                               seller_claims=[F("shipper của shop", "Em là shipper giao hàng của shop")])
+    assert "TXN_SHIPPER_TRANSFER_UNSEEN" not in _ids(in_hand)

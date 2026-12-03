@@ -1,6 +1,6 @@
 """Configuration loading for Scop3.
 
-Precedence (low -> high): built-in defaults  <  ``config.yaml``.
+Precedence (low -> high): built-in defaults  <  ``config.yaml``  <  model env vars (``_ENV_MODELS``).
 
 Secrets (API keys) are **only ever** read from environment variables named in the config;
 they are never stored in ``config.yaml`` and never logged. This keeps the repo safe to
@@ -67,7 +67,7 @@ class ScoringConfig(BaseModel):
     )
     # Verdict thresholds on the final 0-100 score.
     low_risk_threshold: float = 10.0
-    suspicious_threshold: float = 30.0
+    suspicious_threshold: float = 25.0
     likely_phishing_threshold: float = 60.0
     enable_ml: bool = False
 
@@ -214,6 +214,17 @@ class Config(BaseModel):
 # --------------------------------------------------------------------------- #
 # Loading
 # --------------------------------------------------------------------------- #
+_ENV_MODELS = {
+    "LLM_BACKEND": "backend",
+    "INVESTIGATOR_MODEL": "model",
+    "EXTRACTOR_MODEL": "extract_model",
+    "SCAM_JUDGE_MODEL": "scam_model",
+    "VISION_MODEL": "vision_model",
+    "CLOUD_VISION_MODEL": "cloud_vision_model",
+    "LOCAL_MODEL": "local_model",
+}
+
+
 def load_config() -> Config:
     """Load ``config.yaml`` next to this file (built-in defaults when it is missing)."""
     data: dict[str, Any] = {}
@@ -224,4 +235,8 @@ def load_config() -> Config:
         if not isinstance(loaded, dict):
             raise ValueError(f"{cfg_path}: top level must be a mapping")
         data = loaded
-    return Config.model_validate(data)
+    assistant = dict(data.get("assistant") or {})
+    for env, field in _ENV_MODELS.items():
+        if os.getenv(env):
+            assistant[field] = os.environ[env]
+    return Config.model_validate({**data, "assistant": assistant})

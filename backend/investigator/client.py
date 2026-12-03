@@ -232,6 +232,9 @@ class LlmClient:
             "max_tokens": max_tokens or 1600,
             "stream": stream,
         }
+        if self.ac.backend == "openai":
+            del payload["temperature"], payload["max_tokens"]
+            payload["max_completion_tokens"] = max_tokens or 8000
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
         if json_schema:

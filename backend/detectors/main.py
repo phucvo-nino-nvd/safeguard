@@ -45,6 +45,14 @@ _OTP = _rx(r"\botp\b", r"\bma\s+(?:xac\s+thuc|xac\s+nhan|bao\s+mat|giao\s+dich|k
            r"\bmat\s+khau\b", r"\bone[-\s]?time\s+(?:code|password)\b")
 _PREPAY = _rx(r"\b(?:dat|tien)\s+coc\b", r"\bcoc\s+(?:truoc|trc|giu)\b", r"\bchuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)\b",
               r"\bck\s+(?:truoc|trc)\b", r"\bthanh\s+toan\s+(?:truoc|trc)\b", r"\b(?:pay|deposit)\s+(?:first|upfront|in\s+advance)\b")
+_PAY_TO_RECEIVE = _rx(
+    r"\b(?:chuyen|nap|dong|gui)\b.{0,60}?\b(?:de|roi|moi|thi)\s+(?:(?:duoc|se)\s+)?(?:nhan\s+lai\s+(?:tien|ca\s+goc|goc|von|hoa\s+hong|loi\s+nhuan|so\s+tien|\d)|nhan\s+(?:hoa\s+hong|thuong|tien\s+lai|loi\s+nhuan)"
+    r"|rut\s+(?:tien|duoc|ve)|hoan\s+(?:lai|tien)|mo\s+khoa|giai\s+ngan|xem\s+(?:phan\s+)?loi\s+nhuan)\b",
+)
+_SHIPPER = _rx(r"\b(?:shipper|buu\s+ta|nhan\s+vien\s+giao\s+hang|ben\s+giao\s+hang)\b")
+_NOT_IN_HAND = _rx(r"\b(?:gui|de|bo|giao)\s+(?:goi\s+hang\s+|hang\s+|don\s+(?:hang\s+)?)?(?:o|tai|cho)\s+(?:cho\s+(?:cu|quen)|diem\s+quen|(?:quay\s+)?bao\s+ve"
+                   r"|(?:quay\s+)?le\s+tan|cong|hang\s+xom|nha\s+ben\s+canh|nguoi\s+(?:nha|quen))\b")
+_TRANSFER = _rx(r"\bchuyen\s+(?:khoan|tien)\b", r"\bck\b", r"\bstk\b", r"\bso\s+tai\s+khoan\b")
 _SAFE_PAYMENT = _rx(r"\bcod\b", r"\bnhan\s+hang\s+(?:roi\s+)?(?:moi\s+)?(?:tra|thanh\s+toan)\b",
                     r"\bgap\s+(?:truc\s+tiep|mat)\b", r"\b(?:xem|kiem\s+tra)\s+(?:may|hang)\s+truc\s+tiep\b",
                     r"\bgiao\s+dich\s+truc\s+tiep\b", r"\bcash\s+on\s+delivery\b", r"\bin\s+person\b")
@@ -768,7 +776,26 @@ def detect_transaction(
                         "Mua hàng không bao giờ cần mã OTP hay mật khẩu của người mua; đưa ra là mất tài khoản.", otp, confidence=0.9,
                         recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
 
-    prepay = ([facts.deposit] if facts.deposit else []) + _hits(facts.seller_requests + [facts.payment_method], _PREPAY)
+    spoken = seller_said + [facts.payment_method, facts.deposit_reason] + [
+        Fact(value=c.technique, source=c.source, quote=c.quote) for c in facts.manipulation_cues]
+    pay_to_get = _hits(spoken, _PAY_TO_RECEIVE)
+    if pay_to_get:
+        out.append(_txn("TXN_PAY_TO_RECEIVE", Severity.CRITICAL, "Phải chuyển tiền trước mới được nhận tiền",
+                        "Bên kia bắt chuyển hoặc nạp tiền để được nhận hoa hồng, lợi nhuận, rút tiền hay hoàn tiền. "
+                        "Đây là lõi của lừa làm nhiệm vụ, đầu tư giả và lừa hoàn tiền.", pay_to_get, confidence=0.9,
+                        recommendation="Không chuyển thêm đồng nào. Tiền thật không bao giờ cần nạp trước để được rút ra."))
+
+    shipper = _hits(seller_said, _SHIPPER)
+    unseen = _hits(seller_said, _NOT_IN_HAND)
+    transfer = _hits([facts.payment_method] + facts.seller_requests, _TRANSFER)
+    if shipper and unseen and transfer:
+        out.append(_txn("TXN_SHIPPER_TRANSFER_UNSEEN", Severity.HIGH,
+                        "Người tự xưng shipper đòi chuyển khoản cho hàng bạn chưa cầm trên tay",
+                        "Hàng được nói là đã để ở chỗ khác (chỗ cũ, bảo vệ, lễ tân…) và bạn bị yêu cầu chuyển khoản ngay. "
+                        "Đây là kịch bản giả shipper phổ biến.", shipper + unseen + transfer, confidence=0.8,
+                        recommendation="Chỉ trả tiền khi đã cầm đúng kiện hàng của bạn, và kiểm tra đơn trên app của shop hoặc đơn vị giao hàng."))
+
+    prepay =([facts.deposit] if facts.deposit else []) + _hits(facts.seller_requests + [facts.payment_method], _PREPAY)
     safe = _hits([facts.payment_method, facts.deposit_reason] + facts.seller_requests, _SAFE_PAYMENT)
     avoid = _hits(seller_said + [facts.payment_method, facts.deposit_reason], _AVOID_MEETING)
     if prepay and facts.deal_type != "lodging":
