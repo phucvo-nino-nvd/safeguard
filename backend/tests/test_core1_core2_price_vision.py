@@ -7,17 +7,17 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-import assessor.main as am
+import roles.guardrail.main as am
 import detectors.market_price as mp
 import detectors.vision_inspect as vi
-import intake.main as im
-from api.main import app
-from core.config import Config
-from detectors.analyzers.threat_intel import ThreatIntelAnalyzer
-from detectors.main import detect_transaction
-from detectors.schema import Severity
-from extractor.schema import Fact, TransactionFacts
-from intake.schema import EmailArtifact, SourceType
+import roles.extractor.intake as im
+from api.router import app
+from common.config import Config
+from detectors.threat_intel import ThreatIntelAnalyzer
+from roles.guardrail.rules import detect_transaction
+from common.schema import Severity
+from common.schema import Fact, TransactionFacts
+from common.schema import EmailArtifact, SourceType
 from store.main import SessionStore
 
 

@@ -13,12 +13,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import assessor.main as am
-import intake.main as im
-from api.main import app
-from core.config import Config
-from extractor.schema import Fact, TransactionFacts
-from intake.schema import OcrToken
+import roles.guardrail.main as am
+import roles.extractor.intake as im
+from api.router import app
+from common.config import Config
+from common.schema import Fact, TransactionFacts
+from common.schema import OcrToken
 from store.main import SessionStore
 
 
@@ -68,7 +68,7 @@ def test_assess_case_runs_lookups_in_parallel(tmp_path, monkeypatch):
             return [], []
 
         monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 2.0)
-        monkeypatch.setattr(am, "_bank_account_reputation", slow_bank)
+        monkeypatch.setattr(am, "bank_account_reputation", slow_bank)
         monkeypatch.setattr(am, "check_market_price", slow_price)
 
         t0 = time.monotonic()
@@ -101,7 +101,7 @@ def test_assess_case_times_out_slow_market_price_without_blocking(tmp_path, monk
             return [], []
 
         monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 0.05)
-        monkeypatch.setattr(am, "_bank_account_reputation", fast_bank)
+        monkeypatch.setattr(am, "bank_account_reputation", fast_bank)
         monkeypatch.setattr(am, "check_market_price", hung_price)
 
         t0 = time.monotonic()
@@ -137,7 +137,7 @@ def test_assess_case_times_out_slow_bank_lookup_emits_tool_error(tmp_path, monke
             return [], []
 
         monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 0.05)
-        monkeypatch.setattr(am, "_bank_account_reputation", hung_bank)
+        monkeypatch.setattr(am, "bank_account_reputation", hung_bank)
         monkeypatch.setattr(am, "check_market_price", lambda f, c: ([], []))
 
         t0 = time.monotonic()
@@ -329,7 +329,7 @@ def test_requirements_local_and_railway_split():
 # --------------------------------------------------------------------------- #
 def test_format_client_error_diagnostics():
     import requests
-    from investigator.client import _format_client_error
+    from common.llm import _format_client_error
 
     resp_404 = SimpleNamespace(
         status_code=404,
@@ -371,7 +371,7 @@ def test_format_client_error_diagnostics():
 
 
 def test_ollama_payload_disables_thinking_for_thinking_models():
-    from investigator.client import LlmClient
+    from common.llm import LlmClient
 
     cfg = Config()
     cfg.assistant.backend = "ollama"
@@ -386,7 +386,7 @@ def test_ollama_payload_disables_thinking_for_thinking_models():
 
 def test_settings_ollama_models_endpoint(monkeypatch):
     import requests
-    import investigator.main as inv_main
+    import roles.investigator.chat as inv_main
 
     cfg = Config()
     cfg.assistant.backend = "ollama"

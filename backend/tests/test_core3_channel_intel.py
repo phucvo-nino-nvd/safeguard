@@ -8,26 +8,26 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-import assessor.main as am
-import extractor.main as ex
-from api.main import app
+import roles.guardrail.main as am
+import roles.extractor.main as ex
+from api.router import app
 from common.threat_feeds import (
     SNAPSHOT_SEED_VERSION,
     ThreatIntelStore,
     normalize_bank_account,
     normalize_phone,
 )
-from core import settings_store
-from core.config import Config
+from common import settings_store
+from common.config import Config
 from detectors import live_intel
-from detectors.analyzers.threat_intel import ThreatIntelAnalyzer
-from detectors.main import _detect_channel_trust, detect_transaction
-from detectors.schema import Severity
-from extractor.schema import ChannelProfile, Fact, TransactionFacts
-from intake.main import ingest_text
-from intake.schema import SourceType
-from investigator.client import MockLlmClient
-from investigator.schema import ChatResult
+from detectors.threat_intel import ThreatIntelAnalyzer
+from roles.guardrail.rules import _detect_channel_trust, detect_transaction
+from common.schema import Severity
+from common.schema import ChannelProfile, Fact, TransactionFacts
+from roles.extractor.intake import ingest_text
+from common.schema import SourceType
+from common.llm import MockLlmClient
+from common.schema import ChatResult
 from store.main import SessionStore
 
 
@@ -294,7 +294,7 @@ def test_detect_channel_trust_levels():
 # --------------------------------------------------------------------------- #
 # 6. assess_case 2-tier bank_account_reputation
 # --------------------------------------------------------------------------- #
-def test_assess_case_bank_account_reputation_two_tiers(tmp_path, monkeypatch):
+def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     # Tier 1: SQLite hit -> INTEL_MALICIOUS_BANK_ACCOUNT + stop gate + cleared from not_checked
     facts_hit = TransactionFacts(
         product=F("iPhone 14"),

@@ -26,10 +26,10 @@ from urllib.parse import urlsplit
 import requests
 
 from common.runtime import http_get
-from core.config import ROOT, Config
-from core.domains import is_private_ip, registered_domain
-from core.logging import get_logger
-from core.textutils import fold_vi
+from common.config import ROOT, Config
+from common.domains import is_private_ip, registered_domain
+from common.logging import get_logger
+from common.textutils import fold_vi
 
 log = get_logger("threat_intel")
 

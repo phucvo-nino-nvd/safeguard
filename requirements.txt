@@ -27,3 +27,6 @@ typesafe-sdk==0.7.6       # typesafe/jev-1.13 judges scam scripts in context (re
 # AI-authorship / ML:      transformers>=4.40 torch>=2.2 scikit-learn>=1.4 numpy>=1.26
 # OpenAI backend:          openai>=1.20
 # Eval plots:              matplotlib>=3.8 numpy>=1.26
+langgraph==1.2.25
+langgraph-checkpoint-sqlite==3.1.3
+langchain-openai==1.8.5

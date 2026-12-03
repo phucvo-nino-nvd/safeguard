@@ -23,14 +23,14 @@ from typing import TYPE_CHECKING, Optional
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 
-from core.config import ROOT, Config
-from core.logging import get_logger
-from core import settings_store
+from common.config import ROOT, Config
+from common.logging import get_logger
+from common import settings_store
 from store.schema import SESSIONS_DDL
 
 if TYPE_CHECKING:
-    from assessor.schema import AnalysisResult
-    from intake.schema import EmailArtifact
+    from common.schema import AnalysisResult
+    from common.schema import EmailArtifact
 
 log = get_logger("llm.sessions")
 MEDIA_DIR = ROOT / "data" / "sessions_media"

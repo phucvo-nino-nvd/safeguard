@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 
-from core.config import load_config
-from intake.schema import EmailArtifact, UrlItem
-from intake.parser import _url_parts, parse_bytes
-from detectors.analyzers.url_analyzer import UrlAnalyzer
+from common.config import load_config
+from common.schema import EmailArtifact, UrlItem
+from roles.extractor.parser import _url_parts, parse_bytes
+from detectors.url_analyzer import UrlAnalyzer
 
 CFG = load_config()
 AZ = UrlAnalyzer()

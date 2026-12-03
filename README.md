@@ -36,7 +36,7 @@ SafeGuard v2 giải quyết triệt để vấn đề **AI ảo giác (hallucina
      - `VERIFICATION_REQUIRED` (Cần kiểm chứng thêm — Banner `VERIFY_AND_CAP`)
      - `LOW_RISK` (Rủi ro thấp — vẫn khuyến nghị kiểm chứng đối chiếu)
 2. **Tuyệt đối không có nhãn "An toàn tuyệt đối":** Ngay cả khi điểm rủi ro thấp (ví dụ cửa hàng uy tín), hệ thống không bao giờ khẳng định "An toàn 100%" mà luôn cung cấp checklist kiểm tra thực tế để người dùng không chủ quan.
-3. **Bảo vệ quyền riêng tư theo thiết kế (Privacy-by-Design):** Tích hợp bộ che giấu dữ liệu nhạy cảm **PII Masker** (`backend/core/masking.py`), công tắc kiểm soát mạng chi tiết (`/privacy`), và chế độ chạy **100% Local Offline** qua Ollama (`/settings`).
+3. **Bảo vệ quyền riêng tư theo thiết kế (Privacy-by-Design):** Tích hợp bộ che giấu dữ liệu nhạy cảm **PII Masker** (`backend/common/masking.py`), công tắc kiểm soát mạng chi tiết (`/privacy`), và chế độ chạy **100% Local Offline** qua Ollama (`/settings`).
 
 ---
 
@@ -61,8 +61,8 @@ flowchart TD
 ## 4. 7 Năng lực Cốt lõi & Tuyến Giao diện Thực tế
 
 ### 7 Năng lực Cốt lõi (`backend/`)
-1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/intake/audio.py`).
-2. **VietQR EMVCo TLV Offline Decoder (`backend/intake/vietqr.py`):** Giải mã chuẩn QR thanh toán Việt Nam mà **không cần mạng**, hỗ trợ **~45 BIN ngân hàng & ví điện tử** (Vietcombank, Techcombank, MB Bank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay...), tự động phát hiện **lệch số tiền nhúng trong QR so với lời rao/thỏa thuận**.
+1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/roles/extractor/audio.py`).
+2. **VietQR EMVCo TLV Offline Decoder (`backend/common/vietqr.py`):** Giải mã chuẩn QR thanh toán Việt Nam mà **không cần mạng**, hỗ trợ **~45 BIN ngân hàng & ví điện tử** (Vietcombank, Techcombank, MB Bank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay...), tự động phát hiện **lệch số tiền nhúng trong QR so với lời rao/thỏa thuận**.
 3. **OpenCV + OCR đa tầng & AI Vision Inspect (`vision_inspect.py`):** Tiền xử lý ảnh OpenCV, đọc chữ qua Datalab Cloud OCR hoặc fallback Local (`rapidocr-onnxruntime`, `pytesseract`, Ollama Vision OCR); soi ngoại trang sản phẩm và phát hiện thiếu góc chụp quan trọng (ví dụ tem đáy máy/serial).
 4. **Định giá Thị trường Tự động (`market_price.py`):** Tra cứu giá tham chiếu qua DuckDuckGo có bộ lọc loại bỏ phụ kiện/linh kiện rác để phát hiện bẫy giá rẻ bất thường.
 5. **Threat Intel 2 tầng & Thẩm định Kênh (`threat_intel`, `channel_profile`):** Đối chiếu STK/SĐT/URL/domain trên SQLite local + Web Search; thẩm định độ tin cậy của Group/Profile Facebook qua ảnh chụp (ngày lập nhóm, lịch sử tương tác).
@@ -102,7 +102,7 @@ pip install -r backend\requirements-local.txt
 # 2. Cấu hình biến môi trường (tạo backend\.env nếu dùng Cloud API)
 # Có thể chạy ngay không cần API key nếu dùng chế độ Local 100% với Ollama
 cd backend
-uvicorn api.main:app --reload --port 8765
+uvicorn api.router:app --reload --port 8765
 
 # 3. Cài đặt & chạy Frontend (ở terminal PowerShell mới, tại thư mục gốc)
 cd frontend
@@ -122,7 +122,7 @@ pip install -r requirements.txt
 pip install -r backend/requirements-local.txt
 
 cd backend
-uvicorn api.main:app --reload --port 8765
+uvicorn api.router:app --reload --port 8765
 
 # 2. Cài đặt & chạy Frontend (terminal mới, tại thư mục gốc)
 cd frontend

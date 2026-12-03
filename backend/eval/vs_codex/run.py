@@ -82,16 +82,18 @@ def run_codex(case: dict, model: str, provider: str) -> dict:
         return {"seconds": elapsed, "usage": usage, "error": error or proc.stderr[-500:] or "no output"}
 
 
-def safeguard_client(model: str, scam_judge: bool):
+def safeguard_client(model: str, scam_judge: bool, investigator: bool = False):
     from fastapi.testclient import TestClient
-    from core import settings_store
-    from api.main import app
+    from common import settings_store
+    from api.router import app
 
     cfg = settings_store.effective()
     db = Path(tempfile.mkdtemp()) / "sessions.sqlite"
     asst = cfg.assistant.model_copy(update={
-        "backend": "openai", "model": model, "extract_model": "", "allowed_tools": [],
+        "backend": "openai", "model": model, "extract_model": "",
+        "allowed_tools": cfg.assistant.allowed_tools if investigator else [],
         "scam_model": cfg.assistant.scam_model if scam_judge else "", "db_path": str(db),
+        "agent_memory_path": str(db.with_name("agent_memory.sqlite")),
     })
     settings_store._effective = cfg.model_copy(update={"assistant": asst})
     return TestClient(app)
@@ -134,6 +136,23 @@ def run_safeguard(client, case: dict) -> dict:
             "scam_signals": {s["family"]: s["probability"] for s in facts.get("scam_signals", []) if s["probability"] >= 0.3}}
 
 
+def run_investigator(client, case: dict) -> dict:
+    from common import settings_store
+    from roles.investigator.main import judge_case
+    from store.main import open_session_store
+    t0 = time.time()
+    sid = client.post("/assistant/sessions").json()["id"]
+    client.post(f"/cases/{sid}/evidence", data={"text": case["scenario"]}).raise_for_status()
+    st = open_session_store()
+    try:
+        out = judge_case(st, sid, settings_store.effective())
+    finally:
+        st.close()
+    return {"verdict": out["verdict"], "score": out["score"], "reasons": out["reasons"],
+            "seconds": time.time() - t0, "tools": out["tools_called"], "error": None,
+            "floors": out["floors_applied"], "rule_findings": out["rule_findings"]}
+
+
 def valid(r: dict) -> bool:
     return bool(r.get("verdict")) and not r.get("error")
 
@@ -166,6 +185,7 @@ def main() -> None:
     ap.add_argument("--split", choices=["dev", "test"])
     ap.add_argument("--codex-provider", choices=["apikey", "chatgpt"], default="apikey")
     ap.add_argument("--scam-judge", action="store_true")
+    ap.add_argument("--investigator", action="store_true")
     ap.add_argument("--summary", action="store_true")
     a = ap.parse_args()
 
@@ -175,8 +195,9 @@ def main() -> None:
     seen = {(r["system"], r["id"], r["run"]) for r in done if valid(r)}
     cases = [json.loads(l) for l in (HERE / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     cases = [c for c in cases if c["scenario"] and (not a.only or c["id"] in a.only) and (not a.split or c.get("split") == a.split)]
-    systems = [("safeguard_judge" if s == "safeguard" and a.scam_judge else s) for s in a.systems.split(",")]
-    client = safeguard_client(a.model, a.scam_judge) if any(s.startswith("safeguard") for s in systems) else None
+    label = "safeguard_investigator" if a.investigator else "safeguard_judge" if a.scam_judge else "safeguard"
+    systems = [(label if s == "safeguard" else s) for s in a.systems.split(",")]
+    client = safeguard_client(a.model, a.scam_judge, a.investigator) if any(s.startswith("safeguard") for s in systems) else None
 
     for case in cases:
         for run in range(1, a.runs + 1):
@@ -185,7 +206,12 @@ def main() -> None:
                     continue
                 for attempt in range(3):
                     try:
-                        res = run_safeguard(client, case) if system.startswith("safeguard") else run_codex(case, a.model, a.codex_provider)
+                        if system == "safeguard_investigator":
+                            res = run_investigator(client, case)
+                        elif system.startswith("safeguard"):
+                            res = run_safeguard(client, case)
+                        else:
+                            res = run_codex(case, a.model, a.codex_provider)
                     except Exception as exc:
                         res = {"seconds": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
                     err = str(res.get("error")).lower()

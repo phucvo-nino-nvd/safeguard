@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import assessor.main as am
-import extractor.scam_judge as sj
-from core.config import Config
-from detectors.main import detect_transaction
-from detectors.schema import Category, Finding, Severity
-from extractor.schema import ScamSignal, TransactionFacts
+import roles.guardrail.main as am
+import roles.extractor.scam_judge as sj
+import roles.extractor.main as em
+from common.config import Config
+from roles.guardrail.rules import detect_transaction
+from common.schema import Category, Finding, Severity
+from common.schema import ScamSignal, TransactionFacts
 
 
 class _Client:
@@ -71,7 +72,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
     st.add_attachment(sid, "e1", "e1.txt", "text", text="Cọc 8tr mình gửi chìa khoá")
     st.add_facts(sid, ["e1"], TransactionFacts(based_on=["e1"]).model_dump_json(), "m")
     calls = []
-    monkeypatch.setattr(sj, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
+    monkeypatch.setattr(em, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
     am._ensure_judged(st, sid, cfg)
     am._ensure_judged(st, sid, cfg)
     latest = TransactionFacts.model_validate(st.get_facts(sid)[-1]["facts"])
@@ -79,8 +80,8 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
 
 
 def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_path, monkeypatch):
-    from intake.main import ingest_text
-    from intake.schema import SourceType
+    from roles.extractor.intake import ingest_text
+    from common.schema import SourceType
     from store.main import SessionStore
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")

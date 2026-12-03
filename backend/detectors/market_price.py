@@ -7,13 +7,13 @@ import statistics
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from assessor.schema import Check
-from core.config import Config
-from core.textutils import defang, fold_vi
-from detectors.schema import Category, Finding, Severity
-from extractor.schema import TransactionFacts
-from intake.vietqr import format_vnd
-from investigator.websearch import web_search
+from common.schema import Check
+from common.config import Config
+from common.textutils import defang, fold_vi
+from common.schema import Category, Finding, Severity
+from common.schema import TransactionFacts
+from common.vietqr import format_vnd
+from detectors.websearch import web_search
 
 _FLUFF_RE = re.compile(
     r"(?i)(?:"

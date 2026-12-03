@@ -3,7 +3,7 @@ import zipfile
 
 from common import threat_feeds
 from common.threat_feeds import ThreatIntelStore
-from core.config import Config
+from common.config import Config
 
 
 class _Resp:

@@ -7,15 +7,15 @@ import json
 
 import pytest
 
-import assessor.main as am
-import extractor.main as ex
-from assessor.schema import AnalysisResult, CaseVerdict, Check
-from core.config import Config
-from detectors.main import detect_transaction
-from detectors.schema import Category, Finding, Severity
-from extractor.schema import Fact, ManipulationCue, TransactionFacts
-from investigator.client import MockLlmClient
-from investigator.schema import ChatResult
+import roles.guardrail.main as am
+import roles.extractor.main as ex
+from common.schema import AnalysisResult, CaseVerdict, Check
+from common.config import Config
+from roles.guardrail.rules import detect_transaction
+from common.schema import Category, Finding, Severity
+from common.schema import Fact, ManipulationCue, TransactionFacts
+from common.llm import MockLlmClient
+from common.schema import ChatResult
 from store.main import SessionStore
 
 

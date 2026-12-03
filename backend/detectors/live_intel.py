@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from common.runtime import TTLCache, http_get, http_head, http_post
-from core.config import Config
+from common.config import Config
 
 TIMEOUT = (4.0, 8.0)
 UA = "SafeGuard/1.0 (+buyer-protection; lookups only)"
@@ -144,8 +144,8 @@ def reverse_image(data: bytes, sha256: str) -> tuple[str, Optional[str], list[st
 
 
 def expand_shortlink(url: str, config: Config) -> tuple[str, Optional[str]]:
-    from core.domains import registered_domain
-    from detectors.analyzers.url_analyzer import UrlAnalyzer
+    from common.domains import registered_domain
+    from detectors.url_analyzer import UrlAnalyzer
 
     shorteners = {s.lower() for s in config.url.shorteners}
     current = url

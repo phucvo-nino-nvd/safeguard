@@ -1,7 +1,7 @@
 # runtime state (recreated automatically) — ship only the curated datasets
-core/data/*
-!core/data/official_domains.yaml
-!core/data/feeds_snapshot.jsonl
+common/data/*
+!common/data/official_domains.yaml
+!common/data/feeds_snapshot.jsonl
 eval/datasets/*
 !eval/datasets/README.md
 eval/model.joblib

@@ -14,8 +14,8 @@ from typing import Any, Optional
 import requests
 from requests.adapters import HTTPAdapter
 
-from core.config import ROOT, Config
-from core.logging import get_logger
+from common.config import ROOT, Config
+from common.logging import get_logger
 
 log = get_logger("runtime")
 

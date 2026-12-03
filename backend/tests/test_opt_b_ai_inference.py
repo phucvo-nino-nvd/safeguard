@@ -8,21 +8,21 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-import assessor.main as assessor_main
-from core import settings_store as S
-from core.config import load_config
+import roles.guardrail.main as assessor_main
+from common import settings_store as S
+from common.config import load_config
 from detectors import vision_inspect
-from extractor import main as extractor_main
-from intake import audio as intake_audio
-from investigator import client as llm_client_mod
-from investigator import main as investigator_main
-from investigator.client import (
+from roles.extractor import main as extractor_main
+from roles.extractor import audio as intake_audio
+from common import llm as llm_client_mod
+from roles.investigator import chat as explainer_main
+from common.llm import (
     LlmClient,
     MockLlmClient,
     _openai_tool_messages,
 )
-from investigator.main import Assistant
-from investigator.schema import ChatResult
+from roles.investigator.chat import Assistant
+from common.schema import ChatResult
 from store.main import SessionStore
 
 
@@ -111,12 +111,12 @@ def test_hydrate_unread_urls_prevents_double_extract_in_same_turn(tmp_path, monk
     cfg.web_live.allow_network = False
 
     monkeypatch.setattr(
-        "detectors.analyzers.web_live.page_text",
+        "detectors.web_live.page_text",
         lambda url, config: "ThinkPad T14 giá 5tr cọc 1tr",
     )
 
     extract_calls = 0
-    orig_extract_session = investigator_main.extract_session
+    orig_extract_session = explainer_main.extract_session
 
     def spy_extract_session(store, session_id, client, model):
         nonlocal extract_calls
@@ -131,7 +131,7 @@ def test_hydrate_unread_urls_prevents_double_extract_in_same_turn(tmp_path, monk
         reextract_calls += 1
         return orig_reextract(store, session_id, config)
 
-    monkeypatch.setattr(investigator_main, "extract_session", spy_extract_session)
+    monkeypatch.setattr(explainer_main, "extract_session", spy_extract_session)
     monkeypatch.setattr(assessor_main, "_reextract", spy_reextract)
 
     store = SessionStore(cfg)

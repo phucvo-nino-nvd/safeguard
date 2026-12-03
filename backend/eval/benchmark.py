@@ -24,12 +24,12 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from core.config import load_config
-from core.logging import get_logger
-from detectors.schema import Category
-from intake.parser import parse_file
+from common.config import load_config
+from common.logging import get_logger
+from common.schema import Category
+from roles.extractor.parser import parse_file
 from eval import metrics as M
-from assessor.main import MODEL_PATH, RiskEngine, analyze_artifact, feature_vector
+from roles.guardrail.main import MODEL_PATH, RiskEngine, analyze_artifact, feature_vector
 
 log = get_logger("benchmark")
 

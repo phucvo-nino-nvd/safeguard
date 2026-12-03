@@ -7,18 +7,18 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import assessor.main as am
-import extractor.main as ex
-import intake.main as im
-from api.main import app
-from core.config import Config
-from detectors.main import detect_transaction
-from detectors.schema import Severity
-from extractor.schema import Fact, TransactionFacts
-from intake.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
-from intake.schema import SourceType
-from investigator.client import MockLlmClient
-from investigator.schema import ChatResult
+import roles.guardrail.main as am
+import roles.extractor.main as ex
+import roles.extractor.intake as im
+from api.router import app
+from common.config import Config
+from roles.guardrail.rules import detect_transaction
+from common.schema import Severity
+from common.schema import Fact, TransactionFacts
+from roles.extractor.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
+from common.schema import SourceType
+from common.llm import MockLlmClient
+from common.schema import ChatResult
 from store.main import SessionStore
 
 
@@ -95,7 +95,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         captured["json"] = json
         return _FakeResp(200, {"choices": [{"message": {"content": transcript}}]})
 
-    monkeypatch.setattr("intake.audio.requests.post", _fake_post)
+    monkeypatch.setattr("roles.extractor.audio.requests.post", _fake_post)
 
     wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
     art = ingest_audio(wav_bytes, "call_recording.wav", cfg, content_type="audio/wav")

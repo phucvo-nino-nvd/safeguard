@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-import api.main as api_main
+import api.router as api_main
 import store.main as store_main
-from api.main import app
+from api.router import app
 
 
 def test_each_user_only_sees_and_opens_their_own_cases(tmp_path, monkeypatch):

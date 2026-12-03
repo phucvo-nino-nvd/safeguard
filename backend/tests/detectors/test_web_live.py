@@ -10,16 +10,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from detectors.analyzers.web_live import (
+from detectors.web_live import (
     WebLiveAnalyzer,
     decode_tracking_params,
     detect_credential_form,
     is_external_action,
 )
-from core.config import Config
-from detectors.schema import Category, Severity
-from intake.schema import SourceType
-from intake.main import ingest_text, ingest_url
+from common.config import Config
+from common.schema import Category, Severity
+from common.schema import SourceType
+from roles.extractor.intake import ingest_text, ingest_url
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -167,7 +167,7 @@ def test_first_certificate_dates_a_domain_when_rdap_has_no_date(monkeypatch):
 
     az = WebLiveAnalyzer()
     monkeypatch.setattr(az, "_rdap_findings", lambda d, c: [az.finding("WEB_RDAP_NODATA", Severity.INFO, "", "", evidence={"domain": d})])
-    import detectors.analyzers.web_live as wl
+    import detectors.web_live as wl
     for days, want in ((350, "WEB_DOMAIN_AGE"), (20, "WEB_DOMAIN_YOUNG")):
         monkeypatch.setattr(wl.requests, "get", lambda *a, _d=days, **k: crt(_d))
         ids = [f.id for f in az._age_findings("x.vn", Config().web_live)]

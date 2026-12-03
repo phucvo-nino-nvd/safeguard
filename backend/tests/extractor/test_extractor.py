@@ -7,12 +7,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import extractor.main as ex
-from api.main import app
-from core.config import Config
-from intake.main import evidence_text
-from investigator.client import MockLlmClient
-from investigator.schema import ChatResult
+import roles.extractor.main as ex
+from api.router import app
+from common.config import Config
+from roles.extractor.intake import evidence_text
+from common.llm import MockLlmClient
+from common.schema import ChatResult
 from store.main import SessionStore
 
 EVIDENCE = {
@@ -138,7 +138,7 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
 
 
 def test_evidence_text_tags_every_screenshot_line_by_side():
-    from intake.schema import ChatTurn, EmailArtifact
+    from common.schema import ChatTurn, EmailArtifact
 
     art = EmailArtifact(artifact_id="x", body_text="ignored when turns exist",
                         turns=[ChatTurn(side="left", text="Shop MacBook\ncọc trước 2tr"),

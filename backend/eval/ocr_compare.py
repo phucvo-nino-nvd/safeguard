@@ -23,9 +23,9 @@ import time
 import unicodedata
 from pathlib import Path
 
-from core.config import load_config
-from core.textutils import levenshtein
-from intake import main as intake
+from common.config import load_config
+from common.textutils import levenshtein
+from roles.extractor import intake
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 

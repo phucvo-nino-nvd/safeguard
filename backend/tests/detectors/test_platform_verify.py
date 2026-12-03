@@ -9,15 +9,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from detectors.analyzers.platform_verify import (
+from detectors.platform_verify import (
     PlatformVerifyAnalyzer,
     generate_permutations,
 )
-from core.config import Config
-from detectors.schema import Category, Severity
-from intake.schema import SourceType, UrlItem
-from intake.parser import parse_file
-from intake.main import ingest_text
+from common.config import Config
+from common.schema import Category, Severity
+from common.schema import SourceType, UrlItem
+from roles.extractor.parser import parse_file
+from roles.extractor.intake import ingest_text
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -95,7 +95,7 @@ def test_viettelpost_smishing_chat_impersonation():
 # Official domain verification (informational, never HIGH)
 # --------------------------------------------------------------------------- #
 def test_official_paypal_url_is_verified_not_high():
-    from intake.schema import EmailArtifact
+    from common.schema import EmailArtifact
 
     art = EmailArtifact(
         artifact_id="test-official",
@@ -116,7 +116,7 @@ def test_official_paypal_url_is_verified_not_high():
 # Typosquat (near-miss of a real domain, no brand token literally present)
 # --------------------------------------------------------------------------- #
 def test_typosquat_fires_on_leet_lookalike():
-    from intake.schema import EmailArtifact
+    from common.schema import EmailArtifact
 
     # paypa1.com: registrable domain is a homoglyph permutation of paypal.com.
     art = EmailArtifact(

@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from core import settings_store as S
-from core.config import load_config
+from common import settings_store as S
+from common.config import load_config
 
 
 def _mini_png(w: int = 16, h: int = 16) -> bytes:
@@ -51,9 +51,9 @@ def _temp_settings(tmp_path, name: str = "app", **assistant_overrides):
 # 1. OCR & Audio SHA-256 persistent cache
 # --------------------------------------------------------------------------- #
 def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
-    from intake import audio as intake_audio
-    from intake import main as intake_main
-    from intake.schema import OcrToken, SourceType
+    from roles.extractor import audio as intake_audio
+    from roles.extractor import intake as intake_main
+    from common.schema import OcrToken, SourceType
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "cache.sqlite")
@@ -114,8 +114,8 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
     from detectors import live_intel
-    from detectors.analyzers.web_live import WebLiveAnalyzer
-    from investigator.websearch import web_search
+    from detectors.web_live import WebLiveAnalyzer
+    from detectors.websearch import web_search
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "ws.sqlite")
@@ -175,9 +175,9 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
 # 3. Datalab failure falls back gracefully & skip_cloud_ocr
 # --------------------------------------------------------------------------- #
 def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monkeypatch):
-    from api.main import app
-    from intake import main as intake_main
-    from intake.schema import SourceType
+    from api.router import app
+    from roles.extractor import intake as intake_main
+    from common.schema import SourceType
     from store import main as store_main
 
     cfg = load_config()
@@ -335,8 +335,8 @@ def test_prune_old_sessions_and_safe_drop_unused(tmp_path, monkeypatch):
 # 6. Chunked upload limit returns 413 on oversized files
 # --------------------------------------------------------------------------- #
 def test_chunked_upload_returns_413_on_oversized_file(tmp_path, monkeypatch):
-    from api.main import app
-    from intake import main as intake_main
+    from api.router import app
+    from roles.extractor import intake as intake_main
 
     monkeypatch.setattr(intake_main, "MAX_UPLOAD", 64)
     with _temp_settings(tmp_path, "upload413", max_upload_bytes=64):
@@ -358,7 +358,7 @@ def test_chunked_upload_returns_413_on_oversized_file(tmp_path, monkeypatch):
 # 7. Demo settings lock blocks PATCH /settings and POST /feeds/update
 # --------------------------------------------------------------------------- #
 def test_demo_settings_lock_blocks_patch_and_feeds_update(tmp_path, monkeypatch):
-    from api.main import app
+    from api.router import app
 
     monkeypatch.setenv("DEMO_LOCK_GLOBAL_SETTINGS", "true")
     with _temp_settings(tmp_path, "demolock"):
@@ -379,7 +379,7 @@ def test_demo_settings_lock_blocks_patch_and_feeds_update(tmp_path, monkeypatch)
 # 8. Rate limiter unit & middleware 429
 # --------------------------------------------------------------------------- #
 def test_rate_limiter_unit_and_middleware_429(tmp_path, monkeypatch):
-    from api import main as api_main
+    from api import router as api_main
     from common.runtime import SlidingWindowRateLimiter
 
     limiter = SlidingWindowRateLimiter(rpm=2)
@@ -409,7 +409,7 @@ def test_rate_limiter_unit_and_middleware_429(tmp_path, monkeypatch):
 # 9. /healthz reports DB ok
 # --------------------------------------------------------------------------- #
 def test_healthz_reports_db_ok(tmp_path, monkeypatch):
-    from api.main import app
+    from api.router import app
 
     with _temp_settings(tmp_path, "healthz"):
         client = TestClient(app)

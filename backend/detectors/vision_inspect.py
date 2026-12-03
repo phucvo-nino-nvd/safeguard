@@ -10,7 +10,7 @@ import requests
 from pydantic import BaseModel, Field
 
 from common.runtime import TTLCache, http_post, prepare_vision_image
-from core.config import Config
+from common.config import Config
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
 

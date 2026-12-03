@@ -6,10 +6,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from detectors.analyzers.scam_patterns import ScamPatternsAnalyzer
-from core.config import load_config
-from intake.schema import SourceType
-from intake.main import extract_entities, ingest_text
+from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+from common.config import load_config
+from common.schema import SourceType
+from roles.extractor.intake import extract_entities, ingest_text
 
 CFG = load_config()
 SP = ScamPatternsAnalyzer()
@@ -79,10 +79,10 @@ def test_snapshot_bootstrap_skips_malformed_line():
 
 
 def test_intel_db_is_queried_once_and_iocs_reuse_its_lookups(monkeypatch):
-    from assessor.main import analyze_artifact
+    from roles.guardrail.main import analyze_artifact
     from common.threat_feeds import ThreatIntelStore
-    from intake.main import ingest_text
-    from intake.schema import SourceType
+    from roles.extractor.intake import ingest_text
+    from common.schema import SourceType
 
     with tempfile.TemporaryDirectory() as d:
         snap = Path(d) / "snap.jsonl"
@@ -117,7 +117,7 @@ def test_phishstats_csv_keeps_comma_urls_whole():
 
 # -- web_live peer-IP helper + SSRF resolve guard ----------------------------
 def test_safe_resolve_rejects_private_and_peer_ip_is_graceful():
-    from detectors.analyzers.web_live import WebLiveAnalyzer, _peer_ip
+    from detectors.web_live import WebLiveAnalyzer, _peer_ip
 
     az = WebLiveAnalyzer()
     assert az._safe_resolve("127.0.0.1") is None        # loopback rejected

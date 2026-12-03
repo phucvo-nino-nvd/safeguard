@@ -5,16 +5,16 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 import pytest
 
-import assessor.main as am
-from api.main import app
-from assessor.schema import CaseVerdict
-from core.config import Config, load_config
-from detectors.main import detect_transaction
-from detectors.schema import Severity
-from extractor.schema import Fact, TransactionFacts
-from intake import main as intake_main
-from intake.schema import EmailArtifact, SourceType
-from intake.vietqr import (
+import roles.guardrail.main as am
+from api.router import app
+from common.schema import CaseVerdict
+from common.config import Config, load_config
+from roles.guardrail.rules import detect_transaction
+from common.schema import Severity
+from common.schema import Fact, TransactionFacts
+from roles.extractor import intake as intake_main
+from common.schema import EmailArtifact, SourceType
+from common.vietqr import (
     VN_BANK_BINS,
     build_vietqr,
     crc16_ccitt,
@@ -356,10 +356,10 @@ def test_datalab_tokens_reads_temp_file_without_handle_lock(monkeypatch):
 
 def test_deposit_promoted_from_seller_requests_when_llm_leaves_deposit_null():
     import json
-    import extractor.main as ex
-    from core.config import Config
-    from investigator.client import MockLlmClient
-    from investigator.schema import ChatResult
+    import roles.extractor.main as ex
+    from common.config import Config
+    from common.llm import MockLlmClient
+    from common.schema import ChatResult
 
     deposit_payload = json.dumps({
         "asking_price": {"value": "10tr", "source": "e2", "quote": "Bán ThinkPad X1 Carbon 10tr"},

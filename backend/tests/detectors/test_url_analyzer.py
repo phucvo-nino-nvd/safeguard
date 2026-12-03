@@ -1,4 +1,4 @@
-"""Tests for :class:`detectors.analyzers.url_analyzer.UrlAnalyzer`.
+"""Tests for :class:`detectors.url_analyzer.UrlAnalyzer`.
 
 Runs on the INSTALLED stack only (no network, no optional deps). Fixtures are
 parsed through the real parser so the analyzer sees production-shaped data.
@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from detectors.analyzers.url_analyzer import UrlAnalyzer
-from core.config import Config
-from detectors.schema import Category, Severity
-from intake.schema import UrlItem, EmailArtifact
-from intake.parser import parse_file
+from detectors.url_analyzer import UrlAnalyzer
+from common.config import Config
+from common.schema import Category, Severity
+from common.schema import UrlItem, EmailArtifact
+from roles.extractor.parser import parse_file
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
