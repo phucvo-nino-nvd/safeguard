@@ -193,3 +193,22 @@ def test_memory_persists_across_turns(tmp_path, monkeypatch):
     assert out["tools_called"] == []
     assert out["verdict"] == "SUSPICIOUS"
     assert any("tool hit check_bank_account" in f for f in out["floors_applied"])
+
+
+def test_judge_retries_when_reasons_miss_fields(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    llm = FakeLLM(verdict={"verdict": "SUSPICIOUS", "score": 40, "reasons": [_reason("STK 0123456789")]})
+    attempts = []
+
+    def flaky(schema, **kw):
+        def run(msgs):
+            attempts.append(1)
+            if len(attempts) == 1:
+                schema.model_validate({"verdict": "SUSPICIOUS", "score": 40, "reasons": [{"quote": "x", "evidence_id": "e1"}]})
+            return dict(llm.verdict)
+        return RunnableLambda(run)
+
+    monkeypatch.setattr(FakeLLM, "with_structured_output", lambda self, schema, **kw: flaky(schema, **kw))
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
+    assert len(attempts) == 2 and out["verdict"] == "SUSPICIOUS"

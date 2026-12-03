@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from roles.guardrail.main import assess_case
 from common.config import ROOT, Config
@@ -37,7 +37,8 @@ def make_llm(config: Config):
         return ChatOpenAI(model=a.model, api_key=os.environ.get("OPENAI_API_KEY"), use_responses_api=True, timeout=a.timeout)
     if a.backend == "openrouter":
         return ChatOpenAI(model=a.model, base_url="https://openrouter.ai/api/v1",
-                          api_key=os.environ.get("OPENROUTER_API_KEY"), timeout=a.timeout)
+                          api_key=os.environ.get("OPENROUTER_API_KEY"), timeout=a.timeout,
+                          extra_body={"provider": {"require_parameters": True, "ignore": ["google-vertex"]}})
     raise ValueError(f"backend '{a.backend}' is not supported in agent verdict mode (use 'openai' or 'openrouter')")
 
 
@@ -136,7 +137,8 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     llm = llm or make_llm(config)
     by_name = {t.name: t for t in tools}
     with_tools = llm.bind_tools(tools)
-    judge = llm.with_structured_output(AgentVerdict)
+    judge = llm.with_structured_output(AgentVerdict, strict=True).with_retry(
+        retry_if_exception_type=(ValidationError,), stop_after_attempt=3, wait_exponential_jitter=False)
 
     def load_case(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         store, sid = runtime.context.store, state["session_id"]
