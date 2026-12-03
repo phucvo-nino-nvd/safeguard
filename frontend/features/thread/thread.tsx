@@ -116,6 +116,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	const turns = useRef(0);
 	const nextId = useRef(0);
 	const abort = useRef<AbortController | null>(null);
+	const ready = useRef<Promise<unknown>>(Promise.resolve());
 	const stage = useRef<HTMLDivElement>(null);
 	const end = useRef<HTMLDivElement>(null);
 	const follow = useRef(true);
@@ -169,6 +170,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (handoff) {
 			const t = setTimeout(() => {
 				if (!takeHandoff(caseId)) return;
+				ready.current = handoff.ready;
 				show([{ session: handoff.session, messages: [], attachments: [] }, null]);
 				void send(handoff.text, handoff.evidence, handoff.files);
 			});
@@ -263,6 +265,13 @@ export function Thread({ caseId }: { caseId: string }) {
 		const cid = newId();
 		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 		add({ kind: 'check', id: cid, run, running: true, seconds: null, shown: false, folded: false });
+		const notReady = await ready.current.then(() => '', errorText);
+		if (notReady) {
+			for (const inp of run.inputs) Object.assign(inp, { phase: 'done', error: notReady });
+			Object.assign(run, { failed: notReady, extract: { phase: 'done', st: 'err', note: notReady }, scoring: 'done' });
+			patchCheck(cid, { run: snapshotRun(run), running: false, shown: true });
+			return false;
+		}
 
 		let nextIdx = 0;
 		await Promise.all(
@@ -377,6 +386,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
 		};
 		try {
+			await ready.current;
 			await streamChat(caseId, message, handle, signal, edit);
 		} catch (e) {
 			const aborted = signal.aborted || isAbort(e);

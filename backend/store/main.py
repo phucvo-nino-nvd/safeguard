@@ -102,8 +102,8 @@ class SessionStore:
         conn.commit()
 
     # -- sessions ------------------------------------------------------------
-    def create_session(self, title: Optional[str] = None, *, titled: bool = False) -> dict:
-        sid, now = uuid.uuid4().hex[:16], _now()
+    def create_session(self, title: Optional[str] = None, *, titled: bool = False, sid: Optional[str] = None) -> dict:
+        sid, now = sid or uuid.uuid4().hex[:16], _now()
         title = title or "New session"
         conn = self.connect()
         user = CURRENT_USER.get()
@@ -445,10 +445,12 @@ def assistant_sessions() -> JSONResponse:
 
 
 @router.post("/assistant/sessions")
-def assistant_create_session(title: str = Form(None)) -> JSONResponse:
+def assistant_create_session(title: str = Form(None), id: str = Form(None, pattern=r"^[0-9a-f]{16}$")) -> JSONResponse:
     store = open_session_store()
     try:
-        return JSONResponse(store.create_session(title))
+        return JSONResponse(store.create_session(title, sid=id))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "session id taken")
     finally:
         store.close()
 

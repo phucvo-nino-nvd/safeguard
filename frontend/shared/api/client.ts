@@ -157,9 +157,10 @@ export const getSettings = () => request<{ assistant: AssistantSettings }>('/set
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
 export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
 
-export function createCase(title: string, signal?: AbortSignal) {
+export function createCase(title: string, id?: string, signal?: AbortSignal) {
 	const form = new FormData();
 	form.append('title', title);
+	if (id) form.append('id', id);
 	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form }, signal);
 }
 

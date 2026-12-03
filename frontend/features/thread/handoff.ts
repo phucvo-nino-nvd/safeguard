@@ -1,6 +1,6 @@
 import type { CaseSummary } from '@/shared/api/client';
 
-type Pending = { session: CaseSummary; text: string; evidence: string; files: File[] };
+type Pending = { session: CaseSummary; ready: Promise<unknown>; text: string; evidence: string; files: File[] };
 
 let pending: Pending | null = null;
 

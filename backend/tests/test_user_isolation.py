@@ -45,3 +45,12 @@ def test_browser_session_token_with_azp_is_accepted_unless_parties_exclude_it(mo
     assert api_main._clerk_user(None, "sk") == "user_a"
     monkeypatch.setenv("CLERK_AUTHORIZED_PARTIES", "https://other.app")
     assert api_main._clerk_user(None, "sk") is None
+
+
+def test_client_chosen_case_id_is_used_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(store_main, "ROOT", tmp_path)
+    c = TestClient(app)
+    sid = "0123456789abcdef"
+    assert c.post("/assistant/sessions", data={"id": sid}).json()["id"] == sid
+    assert c.post("/assistant/sessions", data={"id": sid}).status_code == 409
+    assert c.post("/assistant/sessions", data={"id": "../x"}).status_code == 422

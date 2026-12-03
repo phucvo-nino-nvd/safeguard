@@ -1,12 +1,10 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
 import { useToast } from '@/components/toast';
 import { Composer } from '@/features/composer/composer';
 import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
 import { handOff } from '@/features/thread/handoff';
-import { Status } from '@/features/thread/markdown';
 import { errorText } from '@/lib/format';
 import { createCase } from '@/shared/api/client';
 import s from '@/features/thread/thread.module.css';
@@ -17,20 +15,16 @@ export default function HomePage() {
 	const router = useRouter();
 	const toast = useToast();
 	const { upsertCase } = useShell();
-	const [busy, setBusy] = useState(false);
 
-	const start = async (text: string, evidence: string, files: File[]) => {
-		setBusy(true);
-		try {
-			const c = await createCase(titleOf(text, evidence, files));
-			handOff({ session: c, text, evidence, files });
-			upsertCase(c);
-			router.push(`/case/${encodeURIComponent(c.id)}`);
-			setTimeout(() => setBusy(false), 4000);
-		} catch (e) {
-			toast(errorText(e));
-			setBusy(false);
-		}
+	const start = (text: string, evidence: string, files: File[]) => {
+		const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+		const title = titleOf(text, evidence, files);
+		const session = { id, title, updated: new Date().toISOString() };
+		const ready = createCase(title, id);
+		ready.catch((e) => toast(errorText(e)));
+		handOff({ session, ready, text, evidence, files });
+		upsertCase(session);
+		router.push(`/case/${id}`);
 	};
 
 	return (
@@ -39,8 +33,7 @@ export default function HomePage() {
 			<Stage>
 				<div className={s.home}>
 					<h1>Hôm nay bạn định mua gì?</h1>
-					<Composer busy={busy} onSend={start} placeholder="Bạn muốn hỏi gì về giao dịch này?" autoFocus />
-					{busy && <Status text="Đang khởi tạo hồ sơ…" />}
+					<Composer onSend={start} placeholder="Bạn muốn hỏi gì về giao dịch này?" autoFocus />
 				</div>
 			</Stage>
 			<Foot />
