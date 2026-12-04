@@ -1,5 +1,3 @@
-"""Investigator schema: one LLM turn. Ported from scop3.llm.client."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,17 +8,16 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
 from common.config import Config
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
-# resolver(artifact_id) -> (EmailArtifact, AnalysisResult) | None, injected by the assistant.
 Resolver = Optional[Callable[[str], Any]]
 
 
 @dataclass
 class Tool:
     name: str
-    permission: Optional[str]  # None = always allowed (local/offline); else an AssistantConfig flag
+    permission: Optional[str]
     description: str
     parameters: dict
     fn: Callable[[dict, Config, Resolver], dict]

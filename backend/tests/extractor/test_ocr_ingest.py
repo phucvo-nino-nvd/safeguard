@@ -1,11 +1,3 @@
-"""Tests for the intelligent OCR ingest.
-
-Most run on the BASE install: every new helper takes plain Python inputs (token lists, floats,
-synthetic artifacts), so we exercise reading-order, sender attribution, confidence filtering +
-propagation, QR merge, and graceful degradation without opencv. A few end-to-end image
-tests are gated on the ``ocr`` extra via ``importorskip``.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -16,9 +8,6 @@ from common.schema import EmailArtifact, SourceType, UrlItem
 from roles.extractor import intake as ocr_ingest
 
 
-# --------------------------------------------------------------------------- #
-# Layout: reading order + sender attribution (pure, base)
-# --------------------------------------------------------------------------- #
 def _tok(text, x, y, w=60, h=22, conf=0.9):
     from common.schema import OcrToken
     return OcrToken(text=text, bbox=(x, y, w, h), conf=conf)
@@ -32,12 +21,10 @@ def test_reading_order_reconstructs_lines():
 
 def test_sender_hint_prefers_header_handle_then_phone():
     from roles.extractor.ocr_layout import sender_hint
-    # header at top (y small), body below
     handle_hdr = [_tok("@scam_support", 40, 10), _tok("xin chào", 30, 400)]
     assert sender_hint(handle_hdr, 800) == "@scam_support"
     phone_hdr = [_tok("+84 912 345 678", 40, 12), _tok("tin nhắn", 30, 400)]
     assert sender_hint(phone_hdr, 800) == "+84 912 345 678"
-    # nothing in the header region
     assert sender_hint([_tok("body", 30, 700)], 800) is None
 
 
@@ -47,22 +34,19 @@ def test_pipeline_damps_low_ocr_and_flags():
     findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
     _apply_ocr_confidence(art, findings, load_config())
-    assert findings[0].confidence < 1.0                     # HIGH finding de-weighted
+    assert findings[0].confidence < 1.0
     assert any(f.id == "OCR_LOW_CONFIDENCE" for f in findings)
 
 
 def test_pipeline_leaves_non_ocr_untouched():
     from roles.guardrail.rules import _apply_ocr_confidence
-    art = EmailArtifact(artifact_id="x")  # email/text/url -> image_sha256 is None
+    art = EmailArtifact(artifact_id="x")
     findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
     _apply_ocr_confidence(art, findings, load_config())
     assert findings[0].confidence == 1.0 and len(findings) == 1
 
 
-# --------------------------------------------------------------------------- #
-# QR decoding merge + SCAM_QR_URL (pure, base — bypasses cv2 with synthetic strings)
-# --------------------------------------------------------------------------- #
 def test_qr_urls_merged_as_source_qr():
     art = ocr_ingest.ingest_text("xin chào", SourceType.CHAT)
     ocr_ingest._merge_qr_urls(art, ["https://pagar.evil-qr.co/x", "no es una url"])
@@ -79,12 +63,9 @@ def test_scam_qr_finding_fires():
     assert "SCAM_QR_URL" in ids
 
 
-# --------------------------------------------------------------------------- #
-# Fuzzy correction still validated + graceful degradation + round-trip (base)
-# --------------------------------------------------------------------------- #
 def test_fuzzy_correction_validates_registrable():
     urls = ocr_ingest.extract_entities("rnicrosoft.c0m y paypa1.com")["urls"]
-    assert any("microsoft.com" in u for u in urls)  # rn->m, digit-TLD fix, resolves to a domain
+    assert any("microsoft.com" in u for u in urls)
     assert any("paypal.com" in u for u in urls)
 
 
@@ -103,28 +84,24 @@ def test_ocr_artifact_round_trip_new_fields():
     assert EmailArtifact.model_validate_json(art.model_dump_json()) == art
 
 
-# --------------------------------------------------------------------------- #
-# Image-dependent (gated on the `ocr` extra)
-# --------------------------------------------------------------------------- #
 def test_preprocess_detects_dark_theme():
     np = pytest.importorskip("numpy")
     cv2 = pytest.importorskip("cv2")
-    dark = np.full((200, 300), 20, dtype=np.uint8)   # near-black image
+    dark = np.full((200, 300), 20, dtype=np.uint8)
     ok, buf = cv2.imencode(".png", dark)
     assert ok
     _out, theme = ocr_ingest._preprocess(buf.tobytes(), load_config())
     assert theme == "dark"
 
 
-# -- chat-bubble sides --------------------------------------------------------
 def _chat_tokens():
     W = 1000  # noqa: N806 — image width the bboxes live in
     return W, [
-        _tok("21:03", 440, 20, w=120),                       # centred status/time
-        _tok("Shop", 120, 100), _tok("MacBook", 190, 100, w=120),   # left: other party
+        _tok("21:03", 440, 20, w=120),
+        _tok("Shop", 120, 100), _tok("MacBook", 190, 100, w=120),
         _tok("cọc", 120, 140), _tok("trước", 190, 140), _tok("2tr", 260, 140),
-        _tok("ok", 860, 200, w=80),                          # right: uploader
-        _tok("Hôm nay", 430, 260, w=140),                    # centred day separator
+        _tok("ok", 860, 200, w=80),
+        _tok("Hôm nay", 430, 260, w=140),
         _tok("STK", 120, 320), _tok("0123456789", 190, 320, w=200),
     ]
 
@@ -140,7 +117,7 @@ def test_chat_turns_split_by_side_and_merge_consecutive_lines():
         ("center", "Hôm nay"),
         ("left", "STK 0123456789"),
     ]
-    assert chat_turns(toks, None) == []  # no width -> no guess
+    assert chat_turns(toks, None) == []
 
 
 def test_ingest_image_fills_turns(monkeypatch):
@@ -155,12 +132,9 @@ def test_ingest_image_fills_turns(monkeypatch):
     art = ocr_ingest.ingest_image(b"fake-png", SourceType.CHAT, cfg)
     assert [(t.side, t.text) for t in art.turns][1:3] == [("left", "Shop MacBook\ncọc trước 2tr"),
                                                           ("right", "ok")]
-    assert "cọc trước 2tr" in art.body_text  # detectors still see the plain reading-order text
+    assert "cọc trước 2tr" in art.body_text
 
 
-# --------------------------------------------------------------------------- #
-# Datalab cloud OCR: opt-in gate + JSON block parsing (no network)
-# --------------------------------------------------------------------------- #
 def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
     sent = []
     monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: sent.append(raw) or [_tok("hi", 0, 0)])
@@ -172,7 +146,7 @@ def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
     monkeypatch.delenv("DATALAB_API_KEY")
     cfg.assistant.allow_network = cfg.assistant.allow_cloud_ocr = True
     assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
-    assert sent == []  # nothing left the machine without both opt-ins and a key
+    assert sent == []
     monkeypatch.setenv("DATALAB_API_KEY", "k")
     assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine == "datalab"
     assert sent == [b"img"]
@@ -186,7 +160,7 @@ def test_datalab_blocks_flatten_strip_html_and_rescale():
         {"block_type": "ListGroup", "bbox": [20, 200, 200, 300], "children": [
             {"block_type": "ListItem", "html": "<li>stk 0123</li>", "bbox": [20, 200, 200, 240]}]},
     ]}]}
-    toks = ocr_ingest._datalab_blocks(doc, (1000, 2000))  # image is 2x the page space
+    toks = ocr_ingest._datalab_blocks(doc, (1000, 2000))
     assert [t.text for t in toks] == ["Cọc trước 500k & ship", "stk 0123"]
     assert toks[0].bbox == (600, 200, 360, 80) and toks[0].conf is None
 

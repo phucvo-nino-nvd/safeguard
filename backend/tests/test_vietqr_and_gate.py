@@ -1,5 +1,3 @@
-"""Tests for offline VietQR EMVCo decoder, transaction rules, pre-transfer gate, and emergency dossier."""
-
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -22,16 +20,13 @@ from common.vietqr import (
     parse_tlv,
     parse_vietqr,
 )
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
     return Fact(value=value, source=source, quote=quote or value)
 
 
-# --------------------------------------------------------------------------- #
-# 1. Pure VietQR / TLV / MoMo QR parsing
-# --------------------------------------------------------------------------- #
 def test_format_vnd_and_bin_map():
     assert format_vnd(5_000_000) == "5.000.000 đ"
     assert len(VN_BANK_BINS) >= 45
@@ -111,9 +106,6 @@ def test_parse_vietqr_and_tlv_reject_urls_and_malformed_strings():
     assert parse_tlv("00") == {}
 
 
-# --------------------------------------------------------------------------- #
-# 2. Intake merge + offline QR-only ingest_image + evidence_text
-# --------------------------------------------------------------------------- #
 def test_merge_vietqr_and_evidence_text():
     art = intake_main.ingest_text("Chuyển cọc qua mã QR bên dưới", SourceType.CHAT)
     qr = build_vietqr("970418", "1234567890", amount_vnd=1_000_000, purpose="Coc may")
@@ -152,9 +144,6 @@ def test_ingest_image_offline_without_qr_still_raises(monkeypatch):
         intake_main.ingest_image(b"\x89PNG\r\n\x1a\n fake", SourceType.CHAT, cfg)
 
 
-# --------------------------------------------------------------------------- #
-# 3. Detector rules: TXN_VIETQR_AMOUNT_MISMATCH & TXN_VIETQR_ACCOUNT_MISMATCH
-# --------------------------------------------------------------------------- #
 def test_detect_transaction_vietqr_amount_mismatch():
     facts = TransactionFacts(
         deposit=F("500k", "cọc 500k"),
@@ -192,9 +181,6 @@ def test_detect_transaction_vietqr_account_mismatch():
     assert not any(f.id == "TXN_VIETQR_ACCOUNT_MISMATCH" for f in detect_transaction(facts, vietqrs=[qr_same]))
 
 
-# --------------------------------------------------------------------------- #
-# 4. CaseAssessment.transfer_gate + vietqr checks + emergency dossier report
-# --------------------------------------------------------------------------- #
 def _setup_case(tmp_path, facts=None, qr_payloads=None, texts=("Bán iPhone",)):
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
@@ -221,7 +207,6 @@ def _setup_case(tmp_path, facts=None, qr_payloads=None, texts=("Bán iPhone",)):
 
 
 def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
-    # 1. None when no payment/deposit/STK/VietQR signal
     facts_none = TransactionFacts(
         product=F("MacBook"),
         asking_price=F("10tr"),
@@ -236,7 +221,6 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     assert a_none.transfer_gate is None
     st.close()
 
-    # 2. verify_and_cap when LOW_RISK with matching STK/VietQR
     qr_ok = parse_vietqr(build_vietqr("970436", "0123456789", receiver_name="NGUYEN VAN AN"))
     facts_low = TransactionFacts(
         product=F("MacBook"),
@@ -256,7 +240,6 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     assert any(c.kind == "vietqr" and c.check == "vietqr" and c.status == "ok" for c in a_low.checks)
     st.close()
 
-    # 3. caution when VERIFICATION_REQUIRED with VietQR
     cfg, st, sid = _setup_case(tmp_path / "caution", facts=None, qr_payloads=[qr_ok])
     a_caution = am.assess_case(st, sid, cfg)
     assert a_caution.verdict == CaseVerdict.VERIFICATION_REQUIRED
@@ -264,7 +247,6 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     assert a_caution.transfer_gate.action == "caution"
     st.close()
 
-    # 4. stop when TXN_VIETQR_AMOUNT_MISMATCH
     qr_bad = parse_vietqr(build_vietqr("970422", "99887766", amount_vnd=5_000_000))
     facts_bad = TransactionFacts(
         product=F("iPhone 14"),
@@ -317,7 +299,7 @@ def test_report_includes_dossier_15min_and_escapes_xss(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr(am, "open_session_store", _store)
+    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
     resp = TestClient(app).get(f"/assess/{sid}/report")
     assert resp.status_code == 200
     csp = resp.headers["content-security-policy"]
@@ -358,7 +340,7 @@ def test_deposit_promoted_from_seller_requests_when_llm_leaves_deposit_null():
     import json
     import roles.extractor.main as ex
     from common.config import Config
-    from common.llm import MockLlmClient
+    from tests.mock_llm import MockLlmClient
     from common.schema import ChatResult
 
     deposit_payload = json.dumps({

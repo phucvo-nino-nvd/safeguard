@@ -1,14 +1,3 @@
-"""Tests for ScamPatternsAnalyzer (VI + EN messaging-scam scripts).
-
-Runs on the INSTALLED base stack only (no optional deps). We assert:
-  * the fake Viettel Post chat fixture -> SCAM_PARCEL_SMISHING at HIGH,
-  * the 'người thân vay tiền' chat fixture -> SCAM_FAMILY_IN_DISTRESS at HIGH,
-  * Vietnamese typed WITHOUT accents matches the same scripts,
-  * the benign transactional shipping email stays quiet (no HIGH/CRITICAL),
-  * findings carry actionable evidence (matched phrases, defanged links, MITRE refs),
-  * the analyzer degrades gracefully (INFO, never raises) on empty input.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,45 +25,33 @@ def _by_id(findings):
     return {f.id: f for f in findings}
 
 
-# --------------------------------------------------------------------------- #
-# Parcel smishing (fake Viettel Post)
-# --------------------------------------------------------------------------- #
 def test_parcel_smishing_high():
     art, findings = _run_chat("chat_giao_hang_gia.txt")
     by = _by_id(findings)
     assert "SCAM_PARCEL_SMISHING" in by
     f = by["SCAM_PARCEL_SMISHING"]
     assert f.severity == Severity.HIGH
-    # parcel brand + urgency + an OFF-brand link (an on-brand tracking link would not count)
     sigs = set(f.evidence["signals"])
     assert {"brand", "urgency", "offdomain"} <= sigs
     assert f.evidence["matched_phrases"], "must surface the matched script phrases"
-    # evidence keeps the accents as written, even though matching is accent-insensitive
     assert any("tạm giữ" in p or "hải quan" in p for p in f.evidence["matched_phrases"])
-    # link is defanged in evidence — a report must never render a live href
     assert any("hxxps://" in x or "[.]" in x for x in f.evidence["links_defanged"])
-    # MITRE mapping present; chat channel -> mobile phishing technique
     assert f.attack_technique == "T1660"
     assert f.defense_ref == "D3-MA"
 
 
 def test_parcel_offbrand_domain_detected():
-    # viettelpost.vn-giaolai.com must register as NOT Viettel Post (registrable domain).
     art, findings = _run_chat("chat_giao_hang_gia.txt")
     f = _by_id(findings)["SCAM_PARCEL_SMISHING"]
     assert "offdomain" in set(f.evidence["signals"])
 
 
-# --------------------------------------------------------------------------- #
-# Family in distress ('người thân vay tiền')
-# --------------------------------------------------------------------------- #
 def test_family_in_distress_high():
     art, findings = _run_chat("chat_nguoi_than_vay_tien.txt")
     by = _by_id(findings)
     assert "SCAM_FAMILY_IN_DISTRESS" in by
     f = by["SCAM_FAMILY_IN_DISTRESS"]
     assert f.severity == Severity.HIGH
-    # DNA of the script: kinship/new-number opener + transfer money move + urgency
     assert f.evidence["kinship_claim"] or f.evidence["new_number_opener"]
     assert f.evidence["money_terms"], "the transfer/amount ask must be captured"
     assert f.evidence["secrecy_plea"], "'đừng nói với bố' must be captured"
@@ -88,15 +65,11 @@ def test_family_in_distress_new_number_captured():
 
 
 def test_unaccented_vietnamese_matches():
-    # scammers strip diacritics to dodge filters; the folded lexicon must still fire
     by = _run_text("Me oi con day, con doi so moi. Chuyen khoan gap giup con 2tr truoc 22h, "
                    "dung noi voi bo nhe")
     assert by["SCAM_FAMILY_IN_DISTRESS"].severity == Severity.HIGH
 
 
-# --------------------------------------------------------------------------- #
-# Benign transactional email stays quiet
-# --------------------------------------------------------------------------- #
 def test_benign_transactional_no_high():
     art = parse_file(str(FIXTURES / "benign_transactional.eml"))
     findings = ScamPatternsAnalyzer().analyze(art, Config())
@@ -105,9 +78,6 @@ def test_benign_transactional_no_high():
     ), f"benign shipping mail escalated: {[(f.id, f.severity) for f in findings]}"
 
 
-# --------------------------------------------------------------------------- #
-# Bilingual / additional families
-# --------------------------------------------------------------------------- #
 def test_bank_otp_english():
     by = _run_text(
         "Your account has been blocked due to a suspicious login. Verify your account "
@@ -144,9 +114,6 @@ def test_fake_job_money_mule():
     assert "SCAM_FAKE_JOB" in by
 
 
-# --------------------------------------------------------------------------- #
-# Graceful degradation
-# --------------------------------------------------------------------------- #
 def test_empty_body_skips_gracefully():
     art = EmailArtifact(artifact_id="deadbeef", body_text=None)
     findings = ScamPatternsAnalyzer().analyze(art, Config())
@@ -156,7 +123,6 @@ def test_empty_body_skips_gracefully():
 
 
 def test_benign_plain_chat_quiet():
-    # 'gặp' (meet) folds to the same letters as 'gấp' (urgent) — must not trip urgency/scams
     findings = ScamPatternsAnalyzer().analyze(
         ingest_text("Chào bạn! Mai 5 giờ mình đi cà phê nhé? Hẹn gặp lại.", SourceType.CHAT), Config())
     scam = [f for f in findings if f.id.startswith("SCAM_") and f.severity != Severity.INFO]
@@ -174,13 +140,12 @@ def test_brand_needs_whole_word_macbook_is_not_acb():
 def test_sale_payment_with_bank_name_is_not_a_bank_scam():
     by = _run_text("Bán MacBook giá 12tr, bạn chuyển khoản trước vào STK 0123456789 Vietcombank nhé")
     assert "SCAM_BANK_OTP" not in by
-    # ...but the bank name together with an OTP ask still is
     assert "SCAM_BANK_OTP" in _run_text("Vietcombank: vui lòng cung cấp mã OTP để hoàn tất giao dịch")
 
 
 def test_rental_needs_real_estate_words():
     by = _run_text("Mình ở xa nên không gặp được, bạn cọc trước 5tr giữ máy nhé")
-    assert "SCAM_FAKE_RENTAL" not in by          # a MacBook deposit is not a rental
+    assert "SCAM_FAKE_RENTAL" not in by
     assert "SCAM_FAKE_RENTAL" not in _run_text("Mình đang ở xa, phí và thuế mình chịu, bạn cọc trước nhé")
     by = _run_text("Cho thuê căn hộ 2PN, mình đang ở nước ngoài, bạn đặt cọc trước mình gửi chìa khoá")
     assert "SCAM_FAKE_RENTAL" in by

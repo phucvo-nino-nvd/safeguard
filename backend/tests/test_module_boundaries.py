@@ -2,9 +2,9 @@ import ast
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
-LAYERS = {"common": {"common"}, "store": {"common", "store"}, "detectors": {"common", "detectors"}}
+LAYERS = {"common": {"common"}, "detectors": {"common", "detectors"}}
 ROLES = {"roles.investigator", "roles.extractor", "roles.guardrail"}
-OWN = {"api", "common", "store", "detectors", *ROLES}
+OWN = {"api", "common", "detectors", *ROLES}
 
 
 def _module(rel: Path) -> str:
@@ -29,7 +29,7 @@ def _violations() -> list[str]:
                 tgt = _target(name)
                 if tgt not in OWN or tgt == me:
                     continue
-                allowed = LAYERS.get(me) or {"common", "store", "detectors"}
+                allowed = LAYERS.get(me) or {"common", "detectors"}
                 if tgt in allowed or (me in ROLES and tgt in ROLES and name == f"{tgt}.main"):
                     continue
                 bad.append(f"{rel}: {name}")

@@ -84,10 +84,10 @@ def run_codex(case: dict, model: str, provider: str) -> dict:
 
 def safeguard_client(model: str, scam_judge: bool, investigator: bool = False):
     from fastapi.testclient import TestClient
-    from common import settings_store
+    from common import config as settings
     from api.router import app
 
-    cfg = settings_store.effective()
+    cfg = settings.effective()
     db = Path(tempfile.mkdtemp()) / "sessions.sqlite"
     asst = cfg.assistant.model_copy(update={
         "backend": "openai", "model": model, "extract_model": "",
@@ -95,7 +95,7 @@ def safeguard_client(model: str, scam_judge: bool, investigator: bool = False):
         "scam_model": cfg.assistant.scam_model if scam_judge else "", "db_path": str(db),
         "agent_memory_path": str(db.with_name("agent_memory.sqlite")),
     })
-    settings_store._effective = cfg.model_copy(update={"assistant": asst})
+    settings._effective = cfg.model_copy(update={"assistant": asst})
     return TestClient(app)
 
 
@@ -123,7 +123,7 @@ def run_safeguard(client, case: dict) -> dict:
     elapsed = time.time() - t0
     if not assessment:
         return {"seconds": elapsed, "error": error or "no case verdict"}
-    from store.main import open_session_store
+    from common.store.main import open_session_store
     st = open_session_store()
     versions = st.get_facts(sid)
     st.close()
@@ -137,15 +137,15 @@ def run_safeguard(client, case: dict) -> dict:
 
 
 def run_investigator(client, case: dict) -> dict:
-    from common import settings_store
+    from common import config as settings
     from roles.investigator.main import judge_case
-    from store.main import open_session_store
+    from common.store.main import open_session_store
     t0 = time.time()
     sid = client.post("/assistant/sessions").json()["id"]
     client.post(f"/cases/{sid}/evidence", data={"text": case["scenario"]}).raise_for_status()
     st = open_session_store()
     try:
-        out = judge_case(st, sid, settings_store.effective())
+        out = judge_case(st, sid, settings.effective())
     finally:
         st.close()
     return {"verdict": out["verdict"], "score": out["score"], "reasons": out["reasons"],

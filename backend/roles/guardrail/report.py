@@ -1,9 +1,3 @@
-"""Case report page: the verdict, why, and WHERE — the evidence re-drawn with suspicious words marked.
-
-Server-rendered, self-contained HTML (no scripts). Evidence text is seller/OCR content, so every
-dynamic string is escaped and the page is served with a CSP that forbids scripts and remote loads.
-"""
-
 from __future__ import annotations
 
 import re
@@ -41,14 +35,13 @@ _TAG_ANY = re.compile(r"\n|\[(?:left|right|center)\]")
 
 
 def _spans(content: str, marks: list[tuple[str, int, str]]) -> list[tuple[int, int, int, str]]:
-    """(start, end, rank, title) of each mark found in ``content``, accent/space/case-insensitive."""
     folded, nfc = fold_vi(content)
     folded = folded.lower()
-    if len(folded) != len(nfc):  # lower() changed the length (rare letters): skip, never mis-mark
+    if len(folded) != len(nfc):
         return []
     out = []
     for quote, rank, title in marks:
-        for part in _TAG_ANY.split(quote):  # a quote may span lines / carry [side] tags
+        for part in _TAG_ANY.split(quote):
             words = fold_vi(part)[0].lower().split()
             if not words:
                 continue
@@ -90,7 +83,6 @@ def _transcript(text: str, marks: list[tuple[str, int, str]]) -> str:
 
 
 def _dossier_html(a: CaseAssessment, facts=None, vietqrs=None) -> str:
-    """Build XSS-escaped transaction identity dossier table for emergency reporting."""
     vlist = vietqrs or []
     gate = a.transfer_gate
     exported_at = datetime.now(timezone(timedelta(hours=7))).strftime("%H:%M %d/%m/%Y (UTC+7)")

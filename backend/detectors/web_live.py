@@ -1,36 +1,3 @@
-"""Live web analyzer: safely interrogate the *destinations* a message points to.
-
-Static analysis catches lookalike hosts, but the highest-confidence phishing verdicts come
-from the live infrastructure: a domain registered three days ago, a certificate minted this
-morning, a page whose only real content is a ``<input type=password>`` posting credentials to
-a *different* domain. This analyzer gathers exactly those signals — DNS, RDAP domain age, TLS
-certificate, Certificate-Transparency history, and a *static* page fetch — for every URL in
-``artifact.urls``.
-
-WHY it is safe to point at hostile URLs
----------------------------------------
-This is a defensive tool, so the fetch is deliberately inert:
-
-* **All egress is OFF by default.** Nothing here touches the network unless
-  ``config.web_live.allow_network`` is explicitly enabled, and each capability
-  (DNS/RDAP/crt.sh/TLS/fetch) is *individually* gated on its own toggle.
-* **No JavaScript, ever.** We request bytes with ``requests`` and never execute, render, or
-  interpret page scripts. A cloned login page cannot run code against us.
-* **No form submission, no payload download.** We read markup to *describe* forms; we never
-  POST them and never follow a link that would download a file.
-* **Per-hop SSRF guard.** Redirects are expanded *manually*, one hop at a time, and every
-  resolved host is checked with :func:`is_private_ip` before we connect — a link that tries
-  to bounce us at ``127.0.0.1`` / ``169.254.169.254`` / RFC1918 space is refused.
-* **Hard size cap.** The body is read in a stream and truncated at
-  ``config.web_live.max_fetch_bytes`` so a hostile server cannot exhaust memory.
-* **Read-only.** ``analyze`` never mutates the artifact and never raises: when a dependency
-  or the network is absent it emits INFO and, crucially, *never* lowers risk — an
-  unreachable RDAP/DNS/CT/fetch is unknown, not clean.
-
-The heavy/optional pieces (``dnspython`` for DNS) are guarded; the module imports and fully
-runs on the base install, where it simply emits ``WEB_LIVE_SKIPPED`` and returns.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -55,18 +22,15 @@ from common.schema import Category, Finding, Severity
 from common.schema import EmailArtifact
 from common.textutils import defang
 
-# How young (days) an RDAP registration / recent CT cert must be to be a strong signal.
 _YOUNG_DOMAIN_DAYS = 90
 _RECENT_CERT_DAYS = 14
 
-# Query params that classically wrap a real destination (trackers / open-redirects).
 _REDIRECT_PARAMS = {
     "url", "u", "redirect", "redirect_uri", "redirect_url", "r", "next", "dest",
     "destination", "target", "goto", "continue", "return", "returnurl", "link",
     "q", "data", "utm_url",
 }
 
-# Markers that a page is running obfuscated / packed JavaScript.
 _OBFUSCATED_JS_RE = re.compile(
     r"(eval\s*\(\s*(?:atob|unescape|String\.fromCharCode)|"
     r"eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*[dr]\s*\)|"
@@ -79,16 +43,7 @@ _ACTION_RE = re.compile(r"\baction\s*=\s*[\"']([^\"']*)[\"']", re.IGNORECASE)
 _LOGIN_HINT_RE = re.compile(r"(name|id)\s*=\s*[\"']?(user(name)?|email|login|passwd|password)\b", re.IGNORECASE)
 
 
-# --------------------------------------------------------------------------- #
-# Pure helpers (unit-tested directly on the base install)
-# --------------------------------------------------------------------------- #
 def detect_credential_form(html: str) -> bool:
-    """True when the markup contains a credential-harvesting form.
-
-    Fires on an explicit ``<input type=password>`` (the unambiguous case) or on a ``<form>``
-    that carries login-shaped field names (``username``/``email``/``login``/``passwd``). Pure
-    string inspection — no parsing library and no JS execution, so it runs on any install.
-    """
     if not html:
         return False
     if _PASSWORD_INPUT_RE.search(html):
@@ -97,7 +52,6 @@ def detect_credential_form(html: str) -> bool:
 
 
 def _host_of(value: Optional[str]) -> Optional[str]:
-    """Best-effort host for a URL or bare host string, lowercased, no port."""
     if not value:
         return None
     v = value.strip()
@@ -108,11 +62,6 @@ def _host_of(value: Optional[str]) -> Optional[str]:
 
 
 def _peer_ip(resp) -> Optional[str]:
-    """Best-effort ACTUAL peer IP of a streamed requests response (for the SSRF re-check).
-
-    urllib3 exposes the live socket under a few attribute paths across versions; we try each and
-    return None if none work (in which case the pre-fetch resolve check still applies).
-    """
     raw = getattr(resp, "raw", None)
     if raw is None:
         return None
@@ -131,12 +80,6 @@ def _peer_ip(resp) -> Optional[str]:
 
 
 def is_external_action(action: Optional[str], page_host: Optional[str]) -> bool:
-    """True when a form's ``action`` posts to a different registrable domain than the page.
-
-    Same-page relative actions (``/login``, ``#``, empty) are internal by definition. An
-    absolute action to another eTLD+1 is the classic "page looks like your bank, credentials
-    go to the attacker" tell.
-    """
     if not action:
         return False
     a = action.strip()
@@ -153,12 +96,6 @@ def is_external_action(action: Optional[str], page_host: Optional[str]) -> bool:
 
 
 def decode_tracking_params(url: str) -> list[str]:
-    """Decode base64 / url-encoded redirect targets hidden in a URL's query string.
-
-    Returns any decoded ``http(s)://…`` destinations found in known redirect params (``url``,
-    ``u``, ``redirect``, ``data`` …). Catches open-redirect / tracking wrappers such as
-    ``safe.example/?u=aHR0cHM6Ly9ldmls…`` that mask the true landing page. Deduped, order-preserving.
-    """
     out: list[str] = []
     seen: set[str] = set()
     if not url:
@@ -181,7 +118,6 @@ def decode_tracking_params(url: str) -> list[str]:
 
 
 def _candidate_decodings(value: str) -> list[str]:
-    """Yield plausible decodings of a param value: raw, url-decoded, base64-decoded."""
     cands = [value]
     try:
         unq = unquote(value)
@@ -197,7 +133,6 @@ def _candidate_decodings(value: str) -> list[str]:
 
 
 def _try_b64(value: str) -> Optional[str]:
-    """Decode a base64/base64url token to ASCII text if it round-trips cleanly, else None."""
     token = value.strip()
     if len(token) < 8 or not re.fullmatch(r"[A-Za-z0-9_\-+/=]+", token):
         return None
@@ -210,15 +145,10 @@ def _try_b64(value: str) -> Optional[str]:
         text = raw.decode("ascii")
     except UnicodeDecodeError:
         return None
-    # Require it to look like text (no control bytes) to avoid false "decodings".
     return text if text.isprintable() else None
 
 
-# --------------------------------------------------------------------------- #
-# Analyzer
-# --------------------------------------------------------------------------- #
 class WebLiveAnalyzer(BaseAnalyzer):
-    """Gather live infrastructure signals for each destination URL, safely and read-only."""
 
     name = "web_live"
     category = Category.WEB
@@ -268,9 +198,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             out.extend(self._fetch_findings(href, host, cfg))
         return out
 
-    # ------------------------------------------------------------------ #
-    # Offline / pure signal
-    # ------------------------------------------------------------------ #
     def _redirect_findings(self, href: str) -> list[Finding]:
         decoded = decode_tracking_params(href)
         if not decoded:
@@ -287,9 +214,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             attack_technique="T1566.002", defense_ref="D3-URLA",
         )]
 
-    # ------------------------------------------------------------------ #
-    # DNS (optional dnspython)
-    # ------------------------------------------------------------------ #
     def _dns_findings(self, domain: str) -> list[Finding]:
         try:
             import dns.resolver  # type: ignore
@@ -323,9 +247,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             tags=["web", "dns"], defense_ref="D3-DNRA",
         )]
 
-    # ------------------------------------------------------------------ #
-    # RDAP domain age
-    # ------------------------------------------------------------------ #
     def _age_findings(self, domain: str, cfg) -> list[Finding]:
         rdap = self._rdap_findings(domain, cfg) if cfg.enable_rdap else []
         dated = any(f.id in ("WEB_DOMAIN_YOUNG", "WEB_DOMAIN_AGE") for f in rdap)
@@ -383,9 +304,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             confidence=1.0, tags=["web", "rdap", "domain-age"], defense_ref="D3-DNRA",
         )]
 
-    # ------------------------------------------------------------------ #
-    # crt.sh Certificate Transparency
-    # ------------------------------------------------------------------ #
     def _crtsh_findings(self, domain: str, cfg, age: bool = False) -> list[Finding]:
         url = f"https://crt.sh/?q=%25.{domain}&output=json"
         try:
@@ -467,11 +385,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             evidence=evidence, confidence=1.0, tags=["web", "ct", "domain-age"], defense_ref="D3-DNRA",
         )
 
-    # ------------------------------------------------------------------ #
-    # TLS certificate via stdlib ssl
-    # ------------------------------------------------------------------ #
     def _tls_findings(self, host: str, cfg) -> list[Finding]:
-        # SSRF guard: never open a TLS socket to a private/internal address.
         resolved = self._safe_resolve(host)
         if resolved is None:
             return [self.finding(
@@ -512,9 +426,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             defense_ref="D3-DNRA",
         )]
 
-    # ------------------------------------------------------------------ #
-    # SAFE static fetch (no JS, no form submit, per-hop SSRF guard, size cap)
-    # ------------------------------------------------------------------ #
     def _fetch_findings(self, href: str, host: str, cfg) -> list[Finding]:
         final_url, html, err = self._safe_fetch(href, cfg)
         if err is not None:
@@ -578,10 +489,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
         return final, body.decode("utf-8", "replace"), err
 
     def _safe_fetch_bytes(self, href: str, cfg) -> tuple[str, bytes, Optional[str]]:
-        """Fetch bytes with a manual, per-hop SSRF-guarded redirect chain and a size cap.
-
-        Returns ``(final_url, html_text, error)``. Never executes JS and never submits a form.
-        """
         current = href
         for _hop in range(cfg.max_redirects + 1):
             host = _host_of(current)
@@ -596,9 +503,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 )
             except Exception as exc:  # noqa: BLE001
                 return current, b"", f"{type(exc).__name__}"
-            # Re-validate the ACTUAL peer IP we connected to (stream=True hasn't read the body
-            # yet). requests re-resolves the hostname itself, so the pre-fetch _safe_resolve check
-            # is TOCTOU/DNS-rebind-bypassable; checking the live socket peer closes that window.
             peer = _peer_ip(resp)
             if peer and is_private_ip(peer):
                 resp.close()
@@ -610,7 +514,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     return current, b"", "redirect without Location"
                 current = requests.compat.urljoin(current, location)
                 continue
-            # Terminal response: read at most max_fetch_bytes, then stop.
             chunks: list[bytes] = []
             total = 0
             try:
@@ -629,11 +532,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
         return current, b"", "too many redirects"
 
     def _safe_resolve(self, host: str) -> Optional[list[str]]:
-        """Resolve a host to public IPs, or None if it is private/internal or unresolvable.
-
-        Central SSRF guard: any resolved address that is private/loopback/link-local/reserved
-        disqualifies the whole host, so we never connect to internal infrastructure.
-        """
         if is_ip(host):
             return None if is_private_ip(host) else [host]
         try:
@@ -645,9 +543,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             return None
         return sorted(addrs)
 
-    # ------------------------------------------------------------------ #
-    # Finding construction / helpers
-    # ------------------------------------------------------------------ #
     def _skip(self, *, id: str, title: str, description: str, evidence: dict[str, Any]) -> Finding:
         return self.finding(
             id=id, severity=Severity.INFO, title=title, description=description,
@@ -674,9 +569,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
         )
 
 
-# --------------------------------------------------------------------------- #
-# Date parsing (module-level, pure)
-# --------------------------------------------------------------------------- #
 def _rdap_registration_date(data: dict) -> Optional[datetime]:
     events = data.get("events") if isinstance(data, dict) else None
     if not isinstance(events, list):
@@ -712,7 +604,6 @@ def _parse_crtsh_date(value: Any) -> Optional[datetime]:
 
 
 def _parse_cert_date(value: Any) -> Optional[datetime]:
-    """Parse an OpenSSL cert date like ``'Jun  1 12:00:00 2025 GMT'``."""
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -722,7 +613,6 @@ def _parse_cert_date(value: Any) -> Optional[datetime]:
 
 
 def _flatten_cert_name(name: Any) -> Optional[str]:
-    """Flatten the stdlib nested-tuple cert name into ``k=v, k=v``."""
     if not name:
         return None
     parts = []
@@ -733,7 +623,6 @@ def _flatten_cert_name(name: Any) -> Optional[str]:
 
 
 def _form_actions(html: str) -> list[str]:
-    """Extract every ``action`` attribute from ``<form>`` tags (string scan, no parser)."""
     out: list[str] = []
     for tag in _FORM_RE.findall(html or ""):
         m = _ACTION_RE.search(tag)

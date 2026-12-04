@@ -11,7 +11,7 @@ from langchain_core.tools import tool
 import roles.investigator.main as ig
 from common.config import Config
 from common.schema import TransactionFacts
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 SCAM = "Người bán: Máy còn mới 99%, giá 8 triệu. Chuyển cọc trước 2 triệu qua STK 0123456789, mình ở xa nên không gặp được."
 
@@ -44,16 +44,14 @@ class FakeLLM(BaseChatModel):
 calls: list[tuple[str, dict]] = []
 
 
-@tool
+@tool(description="Check a bank account against scam reports.")
 def check_bank_account(account: str) -> dict:
-    """Check a bank account against scam reports."""
     calls.append(("check_bank_account", {"account": account}))
     return {"status": "hit", "detail": "reported 3 times", "account": account}
 
 
-@tool
+@tool(description="Search the web.")
 def web_search(query: str) -> dict:
-    """Search the web."""
     calls.append(("web_search", {"query": query}))
     return {"status": "ok", "detail": "nothing"}
 

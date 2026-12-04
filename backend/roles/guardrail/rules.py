@@ -1,15 +1,3 @@
-"""Detectors: run every enabled analyzer over an artifact -> findings + per-analyzer status.
-
-Ported from the first half of ``scop3/pipeline.py``. Analyzers run in a fixed order, each in its
-own try/except so one misbehaving analyzer can never sink the whole analysis. Whatever happened
-to each analyzer (ran, skipped, degraded, errored) is recorded in the returned status dict so a
-report can be honest about coverage. Scoring lives in ``assessor``.
-
-``detect_transaction`` is the case-level half: deterministic rules over the extractor's grounded
-``TransactionFacts`` (second-hand purchase risks that only show up across evidence). Each finding
-cites the facts — and therefore the evidence id + quote — it was raised on.
-"""
-
 from __future__ import annotations
 
 import re
@@ -17,7 +5,6 @@ from datetime import date, datetime, timezone
 from typing import Optional, Sequence
 
 from common.config import Config
-from common.logging import get_logger
 from common.textutils import fold_vi, match_phrases
 from detectors.base import BaseAnalyzer
 from detectors.platform_verify import PlatformVerifyAnalyzer
@@ -29,8 +16,6 @@ from common.schema import AuthorshipResult, Category, Finding, Severity
 from common.schema import Fact, TransactionFacts
 from common.schema import EmailArtifact
 from common.vietqr import format_vietqr_line, format_vnd
-
-log = get_logger("detectors")
 
 
 def _rx(*patterns: str) -> list[re.Pattern[str]]:
@@ -107,8 +92,6 @@ _UNNEGATED_EVADE = re.compile(
 HIGH_DEPOSIT_RATIO = 0.3
 
 
-# Fixed analyzer order. Order does not affect scoring (findings are order-independent),
-# but a stable order makes reports and logs reproducible.
 ANALYZER_CLASSES: tuple[type[BaseAnalyzer], ...] = (
     UrlAnalyzer,
     ScamPatternsAnalyzer,
@@ -123,7 +106,6 @@ def detect(
     config: Config,
     analyzers: Optional[Sequence[BaseAnalyzer]] = None,
 ) -> tuple[list[Finding], dict[str, str], Optional[AuthorshipResult]]:
-    """Run every enabled analyzer -> (findings, analyzer_status, authorship)."""
     analyzers = list(analyzers) if analyzers is not None else [cls() for cls in ANALYZER_CLASSES]
 
     findings: list[Finding] = []
@@ -137,25 +119,17 @@ def detect(
         try:
             produced = list(az.analyze(artifact, config) or [])
         except Exception as exc:  # noqa: BLE001 — one analyzer must not kill the run
-            log.exception("analyzer %s crashed", az.name)
             status[az.name] = f"error:{type(exc).__name__}"
             continue
 
         findings.extend(produced)
         status[az.name] = _status_from_findings(produced)
 
-    # Low OCR quality must not pass as certainty: de-weight downstream findings + note it.
     _apply_ocr_confidence(artifact, findings, config)
     return findings, status, authorship
 
 
 def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], config: Config) -> None:
-    """When the artifact came from low-confidence OCR, dampen finding confidence and flag it.
-
-    Centralised here (not per-analyzer) and gated on ``image_sha256`` so email/text/URL artifacts
-    are never touched. Because the risk engine multiplies by ``finding.confidence``, lowering it
-    automatically lowers the score — no scoring-code change needed.
-    """
     if artifact.image_sha256 is None or artifact.ocr_confidence is None:
         return
     conf = artifact.ocr_confidence
@@ -181,17 +155,12 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
 
 
 def _status_from_findings(findings) -> str:
-    """'ok', or 'degraded:<reason>' if the analyzer emitted a skip/degrade note."""
     for f in findings:
         if "SKIPPED" in f.id or "DEGRADED" in f.id:
             return "degraded:" + f.id
     return "ok"
 
 
-
-# --------------------------------------------------------------------------- #
-# Case-level transaction rules over TransactionFacts (unaccented lexicons, see fold_vi)
-# --------------------------------------------------------------------------- #
 def _hits(facts: list[Optional[Fact]], patterns) -> list[Fact]:
     return [f for f in facts if f is not None and match_phrases(f"{f.value} {f.quote}", patterns)]
 
@@ -208,8 +177,6 @@ def _txn(id: str, severity: Severity, title: str, description: str, facts: list[
 
 
 def _names_match(holder: str, seller: str) -> bool:
-    """Vietnamese given name is the LAST token ('NGUYEN VAN BINH'); sellers often write 'Bình Nguyễn'.
-    ponytail: given-name overlap only — nicknames / shop names read as a mismatch (hence MEDIUM, 0.5)."""
     h = re.findall(r"[a-z]+", fold_vi(holder)[0].lower())
     s = re.findall(r"[a-z]+", fold_vi(seller)[0].lower())
     return bool(h and s) and (h[-1] in s or s[-1] in h)
@@ -237,7 +204,6 @@ _ZERO_POSTS = re.compile(
 
 
 def _parse_members_count(text: str) -> Optional[int]:
-    """Parse member/follower counts such as '120 thành viên', '1.200', or '1,5k'."""
     s = fold_vi(text or "")[0].lower()
     if m := _COUNT_MULT.search(s):
         num = float(m.group(1).replace(",", "."))
@@ -249,7 +215,6 @@ def _parse_members_count(text: str) -> Optional[int]:
 
 
 def _parse_channel_age_days(text: str, *, today: Optional[date] = None) -> Optional[int]:
-    """Parse absolute or relative creation/join dates into age in days."""
     today = today or datetime.now(timezone.utc).date()
     s = fold_vi(text or "")[0].lower()
     if _REL_ZERO.search(s):
@@ -281,7 +246,6 @@ def _parse_channel_age_days(text: str, *, today: Optional[date] = None) -> Optio
 
 
 def _detect_channel_trust(facts: TransactionFacts, *, today: Optional[date] = None) -> list[Finding]:
-    """Flag new, low-activity, or small seller channels/profiles/groups."""
     ch = facts.channel_profile
     if ch is None:
         return []
@@ -443,7 +407,6 @@ def _detect_lodging(
     off: list[Fact],
     seller_said: list[Fact],
 ) -> list[Finding]:
-    """Lodging-specific fraud rules (personal account deposit & urgent unverified deposit)."""
     out: list[Finding] = []
     holder_fact = facts.account_holder or next(
         (
@@ -622,7 +585,6 @@ def _detect_scam_signals(facts: TransactionFacts) -> list[Finding]:
 
 
 def _detect_manipulation_cues(facts: TransactionFacts) -> list[Finding]:
-    """Emit one Finding per manipulation technique observed in grounded seller cues."""
     grouped: dict[str, list[Fact]] = {}
     for cue in facts.manipulation_cues:
         if cue.technique not in _SE_RULES:
@@ -673,7 +635,6 @@ def _detect_visual_mismatch(
     facts: TransactionFacts,
     product_visions: Optional[list[dict]],
 ) -> list[Finding]:
-    """Cross-check seller product/condition claims against AI Vision inspection results."""
     if not product_visions:
         return []
     ok_visions = [v for v in product_visions if isinstance(v, dict) and v.get("status") == "ok"]
@@ -745,8 +706,6 @@ def detect_transaction(
     checks: Optional[list] = None,
     product_visions: Optional[list[dict]] = None,
 ) -> list[Finding]:
-    """Second-hand purchase risk rules over grounded facts. Missing facts raise nothing here —
-    deciding that "not enough evidence" is NOT "safe" is the assessor's job."""
     out: list[Finding] = []
     seller_said = facts.seller_requests + facts.seller_claims
 

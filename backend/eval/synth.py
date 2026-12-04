@@ -1,14 +1,3 @@
-"""Synthetic labeled corpus generator — for a *reproducible demo* of the eval harness.
-
-These are template-generated lab emails, NOT a substitute for real evaluation. The set is
-deliberately built with **overlap** so the numbers are believable rather than a suspicious
-perfect score: it mixes *easy* and *hard* benign mail (legitimate messages that nonetheless
-use urgency / financial language) with phishing at three strength tiers (many tells → a
-single subtle tell). That overlap is what produces a realistic ROC, a non-trivial confusion
-matrix, and an informative per-signal ablation. Real measurement is meant to run against
-public corpora (Nazario, SpamAssassin, Enron). Generation is seeded, so results reproduce.
-"""
-
 from __future__ import annotations
 
 import random
@@ -32,8 +21,6 @@ _BENIGN_EASY = [
     ("Ticket {n} was updated",
      "Hi {name},\n\nYour support ticket {n} has been updated by an agent. See the thread here.\n\nhttps://{dom}/tickets/{n}\n\n{brand} Support\n"),
 ]
-# Hard benign: legitimate mail that *looks* a bit phishy (urgency / money / sign-in alert),
-# but with aligned auth, real domains, matching links and a personalised greeting.
 _BENIGN_HARD = [
     ("Your invoice {n} is due tomorrow",
      "Hi {name},\n\nA quick reminder that invoice {n} is due tomorrow. You can review and pay it "
@@ -46,9 +33,6 @@ _BENIGN_HARD = [
      "Hi {name},\n\nWe've received your payment. Your receipt {n} is attached to your account. "
      "Thank you for being a customer.\n\nView receipt: https://{dom}/receipt/{n}\n\n{brand}\n"),
 ]
-# Tricky benign: legitimate but genuinely awkward — urgency-ish wording AND a link routed
-# through a URL shortener. These occasionally cross the threshold (a realistic false positive)
-# and are what stop the demo from posting a suspiciously perfect precision/AUC.
 _BENIGN_TRICKY = [
     ("Action needed: confirm your delivery slot for order {n}",
      "Hi {name},\n\nPlease confirm your delivery slot for order {n} within 24 hours so we can ship "
@@ -79,8 +63,6 @@ _PHISH_BODY_MEDIUM = (
     "Dear User,\n\nYour recent payment could not be processed. To keep your services active please "
     "update your billing details today.\n\n{name}\n"
 )
-# Subtle: polished, no urgency/credential keywords, one lure link, and (compromised-account style)
-# auth that PASSES — so only soft signals fire. Many of these land near/below threshold.
 _PHISH_BODY_SUBTLE = (
     "Dear Valued Customer,\n\nWe are reaching out to let you know that your recent statement is now "
     "available for review. In order to ensure uninterrupted access to your services, we kindly ask "
@@ -142,11 +124,11 @@ def _phish(rnd: random.Random, i: int, tier: str) -> bytes:
                          f"id {_rid(rnd)} for <{person.lower()}@recipient.example>; Mon, 5 Jan 2026 03:2{i%10}:00 +0000")
         m["Authentication-Results"] = (f"mx1.recipient.example; spf=fail smtp.mailfrom=mailer.ru; dkim=none; "
                                        f"dmarc=fail header.from={spoof_dom}")
-        m["From"] = f'"{name}" <alerts@{spoof_dom}>'          # display-name brand spoof + lookalike
+        m["From"] = f'"{name}" <alerts@{spoof_dom}>'
         m["Reply-To"] = f"recover@{evil}"
         m["Subject"] = rnd.choice(_PHISH_SUBJECTS_STRONG)
         body = _PHISH_BODY_STRONG.format(name=name)
-        href = f"https://{brand}.com.{evil}/login"            # brand-in-subdomain + href/text mismatch
+        href = f"https://{brand}.com.{evil}/login"
         return _finish(m, body, f'<p><a href="{href}">https://www.{brand}.com/verify</a></p>')
 
     if tier == "medium":
@@ -155,12 +137,11 @@ def _phish(rnd: random.Random, i: int, tier: str) -> bytes:
                          f"id {_rid(rnd)} for <{person.lower()}@recipient.example>; Mon, 5 Jan 2026 03:2{i%10}:00 +0000")
         m["Authentication-Results"] = (f"mx1.recipient.example; spf=fail smtp.mailfrom={spoof_dom}; dkim=none; "
                                        f"dmarc=fail header.from={spoof_dom}")
-        m["From"] = f"Billing <noreply@{spoof_dom}>"          # lookalike domain, but no brand display name
+        m["From"] = f"Billing <noreply@{spoof_dom}>"
         m["Subject"] = "Please update your billing information"
         body = _PHISH_BODY_MEDIUM.format(name=name)
         return _finish(m, body, f'<p><a href="https://{evil}/billing">Update billing</a></p>')
 
-    # subtle: compromised-account style — auth PASSES, no urgency/credential cues, one lure link.
     m["Return-Path"] = f"<billing@{evil}>"
     m["Received"] = (f"from smtp.{evil} (smtp.{evil} [{ip}]) by mx1.recipient.example (Postfix) with ESMTPS "
                      f"id {_rid(rnd)} for <{person.lower()}@recipient.example>; Mon, 5 Jan 2026 03:2{i%10}:00 +0000")
@@ -173,10 +154,6 @@ def _phish(rnd: random.Random, i: int, tier: str) -> bytes:
 
 
 def synthesize(out_dir: str | Path, n_each: int = 30, seed: int = 1337) -> Path:
-    """Write ~``n_each`` benign + ``n_each`` phishing .eml plus labels.csv. Returns labels path.
-
-    Benign ≈ 55% easy / 30% hard / 15% tricky; phishing ≈ 45% strong / 30% medium / 25% subtle.
-    """
     rnd = random.Random(seed)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)

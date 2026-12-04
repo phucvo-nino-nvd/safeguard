@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from common.runtime import is_demo_settings_locked
 from common.threat_feeds import ThreatIntelStore
-from common import settings_store
+from common import config as settings
 
 router = APIRouter(tags=["feeds"])
 
@@ -23,7 +23,7 @@ class ReportIndicatorRequest(BaseModel):
 
 @router.get("/feeds/status")
 def feeds_status() -> JSONResponse:
-    store = ThreatIntelStore(settings_store.CONFIG)
+    store = ThreatIntelStore(settings.CONFIG)
     try:
         return JSONResponse(store.stats())
     finally:
@@ -34,7 +34,7 @@ def feeds_status() -> JSONResponse:
 def feeds_update() -> JSONResponse:
     if is_demo_settings_locked():
         raise HTTPException(status_code=403, detail="Đồng bộ Threat Feeds đang khóa trên bản demo công khai.")
-    store = ThreatIntelStore(settings_store.CONFIG)
+    store = ThreatIntelStore(settings.CONFIG)
     try:
         return JSONResponse({"results": store.sync()})
     finally:
@@ -43,8 +43,7 @@ def feeds_update() -> JSONResponse:
 
 @router.post("/feeds/report")
 def feeds_report(req: ReportIndicatorRequest) -> JSONResponse:
-    """Persist a user/community-reported malicious or allowlisted indicator into the local store."""
-    store = ThreatIntelStore(settings_store.CONFIG)
+    store = ThreatIntelStore(settings.CONFIG)
     try:
         try:
             saved = store.add_indicator(

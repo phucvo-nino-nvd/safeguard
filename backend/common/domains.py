@@ -1,11 +1,3 @@
-"""Domain / host utilities shared by the header and URL analyzers.
-
-Uses ``tldextract`` when installed (accurate, PSL-backed); otherwise falls back to a
-compact built-in public-suffix table. The fallback is intentionally small but covers the
-multi-label suffixes that matter for lookalike detection (``co.uk``, ``com.au`` ...), so
-``a.paypal.co.uk`` and ``paypal.co.uk`` both reduce to the same registered domain.
-"""
-
 from __future__ import annotations
 
 import ipaddress
@@ -13,7 +5,6 @@ import re
 from functools import lru_cache
 from typing import Optional
 
-# Compact multi-label public suffixes for the no-dependency fallback.
 _MULTI_SUFFIXES = {
     "co.uk", "org.uk", "gov.uk", "ac.uk", "me.uk", "ltd.uk", "plc.uk",
     "com.au", "net.au", "org.au", "gov.au", "edu.au",
@@ -74,14 +65,13 @@ def _tld():
 
 @lru_cache(maxsize=4096)
 def registered_domain(host: Optional[str]) -> Optional[str]:
-    """Return the registrable domain (eTLD+1) for a host, e.g. ``a.b.paypal.co.uk`` -> ``paypal.co.uk``."""
     if not host:
         return None
     host = host.strip().strip(".").lower()
     if not host or is_ip(host):
         return host or None
 
-    try:  # accurate path when the optional dependency is present
+    try:
         ext = _tld()(host)
         if ext.domain and ext.suffix:
             return f"{ext.domain}.{ext.suffix}"
@@ -102,7 +92,6 @@ def registered_domain(host: Optional[str]) -> Optional[str]:
 
 
 def subdomain_labels(host: Optional[str]) -> list[str]:
-    """Labels to the left of the registered domain (the attacker-controlled prefix)."""
     if not host:
         return []
     reg = registered_domain(host)

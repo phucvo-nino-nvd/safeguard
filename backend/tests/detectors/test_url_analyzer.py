@@ -1,9 +1,3 @@
-"""Tests for :class:`detectors.url_analyzer.UrlAnalyzer`.
-
-Runs on the INSTALLED stack only (no network, no optional deps). Fixtures are
-parsed through the real parser so the analyzer sees production-shaped data.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -32,9 +26,6 @@ def _by_id(findings, fid: str):
     return [f for f in findings if f.id == fid]
 
 
-# --------------------------------------------------------------------------- #
-# Malicious: spoofed_paypal.eml
-# --------------------------------------------------------------------------- #
 def test_spoofed_paypal_flags_mismatch_and_brand_subdomain():
     findings = _analyze("spoofed_paypal.eml")
     ids = _ids(findings)
@@ -50,7 +41,6 @@ def test_spoofed_paypal_evidence_is_useful_and_defanged():
     ev = mismatch.evidence
     assert ev["href_domain"] == "secure-verify-desk.com"
     assert ev["displayed_domain"] == "paypal.com"
-    # href in evidence must be defanged (no live link).
     assert "http://" not in ev["href"] and "https://" not in ev["href"]
     assert "hxxps://" in ev["href"]
     assert "[.]" in ev["href"]
@@ -68,13 +58,9 @@ def test_spoofed_paypal_findings_are_url_category():
     assert all(f.analyzer == "url_analyzer" for f in findings)
 
 
-# --------------------------------------------------------------------------- #
-# Malicious-ish: ai_written_phish.eml (young/lure domain, http not https)
-# --------------------------------------------------------------------------- #
 def test_ai_phish_flags_at_least_low_or_medium():
     findings = _analyze("ai_written_phish.eml")
     assert findings, "account-review-portal.co should not go unnoticed"
-    # No brand lookalike here, but the lure-keyword domain must trip a signal.
     assert "URL_LURE_DOMAIN" in _ids(findings)
     ranks = {Severity.LOW.value, Severity.MEDIUM.value, Severity.HIGH.value,
              Severity.CRITICAL.value}
@@ -88,9 +74,6 @@ def test_ai_phish_lure_evidence():
     assert len(lure.evidence["lure_tokens"]) >= 2
 
 
-# --------------------------------------------------------------------------- #
-# Benign: benign_transactional.eml (single same-domain link)
-# --------------------------------------------------------------------------- #
 def test_benign_stays_quiet():
     findings = _analyze("benign_transactional.eml")
     for f in findings:
@@ -99,9 +82,6 @@ def test_benign_stays_quiet():
         )
 
 
-# --------------------------------------------------------------------------- #
-# Redirect resolution stays OFF when the network switch is off
-# --------------------------------------------------------------------------- #
 def test_no_network_findings_when_network_is_off():
     cfg = Config()
     cfg.assistant.allow_network = False
@@ -112,23 +92,19 @@ def test_no_network_findings_when_network_is_off():
 
 
 def test_redirect_resolution_gated_and_never_dials_without_both_flags(monkeypatch):
-    """Even with allow_network, resolve_redirects=False must not touch the network."""
 
-    def _boom(*a, **k):  # any network call is a test failure
+    def _boom(*a, **k):
         raise AssertionError("network must not be touched")
 
     monkeypatch.setattr("requests.head", _boom, raising=False)
     cfg = Config()
     cfg.url.allow_network = True
-    cfg.url.resolve_redirects = False  # only one flag on -> still offline
+    cfg.url.resolve_redirects = False
     artifact = parse_file(FIXTURES / "spoofed_paypal.eml")
-    findings = UrlAnalyzer().analyze(artifact, cfg)  # must not raise
+    findings = UrlAnalyzer().analyze(artifact, cfg)
     assert "URL_REDIRECT_LANDING" not in _ids(findings)
 
 
-# --------------------------------------------------------------------------- #
-# Unit-level checks for individual heuristics via synthetic artifacts
-# --------------------------------------------------------------------------- #
 def _artifact_with(url: UrlItem) -> EmailArtifact:
     return EmailArtifact(artifact_id="test0000", urls=[url])
 
@@ -164,7 +140,6 @@ def test_typosquat_flagged():
         href="https://paypa1.com/login", scheme="https", host="paypa1.com", source="text",
     ))
     findings = UrlAnalyzer().analyze(art, Config())
-    # paypa1 -> skeleton paypal (leet 1->l): homoglyph OR typosquat must fire HIGH.
     hi = {f.id for f in findings if f.severity == Severity.HIGH.value}
     assert hi & {"URL_HOMOGLYPH_BRAND", "URL_TYPOSQUAT"}
 

@@ -1,19 +1,3 @@
-"""Measure Datalab OCR on your own screenshots, through the same code path the app uses.
-
-Put images in a folder, each with a hand-typed ground truth next to it (``zalo1.png`` + ``zalo1.txt``),
-then from backend/:
-
-    .venv/bin/python -m eval.ocr_compare eval/datasets/ocr
-
-Metrics (lower CER is better):
-  cer        character error rate vs the truth (whitespace collapsed, case kept)
-  cer_noacc  the same with Vietnamese accents stripped — the gap to ``cer`` is accent mistakes
-  numbers    share of the truth's 3+ digit runs (amounts, account/phone numbers) read exactly
-  sec        mean OCR time per image
-
-Running it uploads the images to Datalab and needs DATALAB_API_KEY.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -60,7 +44,7 @@ def run(data: bytes, cfg) -> tuple[str, float]:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
     ap.add_argument("--out", type=Path, help="write per-image results as JSON")
     args = ap.parse_args()

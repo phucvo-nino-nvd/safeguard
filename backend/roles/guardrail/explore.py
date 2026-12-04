@@ -8,11 +8,9 @@ from urllib.parse import urlsplit
 
 from common.runtime import cache_get, cache_set
 from common.config import Config
-from common.logging import get_logger
 from common.schema import Category, Finding, Severity
 from common.schema import SourceType
 
-log = get_logger("explore")
 
 PROBE_VERSION = 5
 MAX_DEPTH = 2
@@ -60,7 +58,7 @@ def _garbled(text: str) -> bool:
 
 
 def _review(url: str, text: str, config: Config) -> Optional[dict]:
-    from common.llm import make_client
+    from common.llm.main import make_client
 
     client = make_client(config)
     if hasattr(client, "available") and not client.available():
@@ -154,7 +152,6 @@ def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     try:
         result, children = (_probe_url if node["kind"] == "url" else _probe_image)(node["value"], config)
     except Exception as exc:  # noqa: BLE001
-        log.warning("probe %s failed: %s", key, exc)
         return {"status": "tool_error", "detail": type(exc).__name__}, []
     if result.get("status") in ("ok", "hit"):
         cache_set(config, "probe", key, {"result": result, "children": children}, ttl_seconds=6 * 3600.0)

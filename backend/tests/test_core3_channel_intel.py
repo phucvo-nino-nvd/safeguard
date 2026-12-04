@@ -1,5 +1,3 @@
-"""Tests for phone & bank-account threat intel, ChannelProfile extraction/trust, and Places API fallback."""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +15,7 @@ from common.threat_feeds import (
     normalize_bank_account,
     normalize_phone,
 )
-from common import settings_store
+from common import config as settings
 from common.config import Config
 from detectors import live_intel
 from detectors.threat_intel import ThreatIntelAnalyzer
@@ -26,9 +24,9 @@ from common.schema import Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
 from roles.extractor.intake import ingest_text
 from common.schema import SourceType
-from common.llm import MockLlmClient
+from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
@@ -54,9 +52,6 @@ def _case(tmp_path, facts=None, texts=("Bán iPhone 13 giá 10tr",)):
     return cfg, st, sid
 
 
-# --------------------------------------------------------------------------- #
-# 1. ThreatIntelStore: phone & bank_account normalization, lookup, upgrade
-# --------------------------------------------------------------------------- #
 def test_phone_and_bank_normalization_helpers():
     assert normalize_phone("0999 888 777") == "0999888777"
     assert normalize_phone("+84 999-888-777") == "0999888777"
@@ -78,13 +73,11 @@ def test_store_bootstraps_real_snapshot_and_isolates_banks(tmp_path):
         assert store.lookup_phone("1900 9988")["reputation"] == "malicious"
         assert store.lookup_phone("0912345678")["reputation"] == "unknown"
 
-        # Bank-scoped entry: matches same bank or bankless lookup, NOT another bank
         assert store.lookup_bank_account("0000 1111 2222", bank="Vietcombank")["reputation"] == "malicious"
         assert store.lookup_bank_account("000011112222", bank="970436")["reputation"] == "malicious"
         assert store.lookup_bank_account("000011112222")["reputation"] == "malicious"
         assert store.lookup_bank_account("000011112222", bank="Techcombank")["reputation"] == "unknown"
 
-        # Bankless entry: matches any bank
         assert store.lookup_bank_account("999988887777", bank="ACB")["reputation"] == "malicious"
         assert store.lookup_bank_account("888800009999", bank="MB Bank")["reputation"] == "malicious"
         assert store.lookup_bank_account("190000008888", bank="TCB")["reputation"] == "malicious"
@@ -120,12 +113,9 @@ def test_store_upgrades_pre_v2_db_preserving_existing_entries(tmp_path):
         store.close()
 
 
-# --------------------------------------------------------------------------- #
-# 2. POST /feeds/report endpoint
-# --------------------------------------------------------------------------- #
 def test_feeds_report_endpoint(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
-    monkeypatch.setattr(settings_store, "CONFIG", cfg)
+    monkeypatch.setattr(settings, "CONFIG", cfg)
     client = TestClient(app)
 
     r_phone = client.post("/feeds/report", json={"kind": "phone", "value": "+84 911 222 333"})
@@ -148,15 +138,11 @@ def test_feeds_report_endpoint(tmp_path, monkeypatch):
     assert r_bad_phone.status_code == 400
 
 
-# --------------------------------------------------------------------------- #
-# 3. ThreatIntelAnalyzer._check_phones
-# --------------------------------------------------------------------------- #
 def test_check_phones_blacklist_and_prefixes_without_false_positives(tmp_path):
     cfg = _cfg(tmp_path)
     cfg.assistant.allow_network = False
     az = ThreatIntelAnalyzer()
 
-    # Blacklisted +84 normalized + international non-VN + 1900
     art = ingest_text(
         "Liên hệ +84 999 888 777 hoặc +44 7700 900123 hoặc tổng đài 1900 5678",
         SourceType.CHAT,
@@ -170,7 +156,6 @@ def test_check_phones_blacklist_and_prefixes_without_false_positives(tmp_path):
     assert len(pref) == 2 and all(f.severity == Severity.LOW and f.confidence == 0.4 for f in pref)
     assert {f.evidence["reason"] for f in pref} == {"international_non_vn", "premium_1900"}
 
-    # Clean VN prefixes must NEVER be flagged as abnormal prefix
     clean_art = ingest_text("SĐT hỗ trợ", SourceType.CHAT)
     clean_art.phones = [
         "0351234567", "0581234567", "0701234567", "0861234567", "0912345678",
@@ -181,9 +166,6 @@ def test_check_phones_blacklist_and_prefixes_without_false_positives(tmp_path):
     assert not any(f.id == "INTEL_MALICIOUS_PHONE" for f in clean_findings)
 
 
-# --------------------------------------------------------------------------- #
-# 4. ChannelProfile extraction, grounding, ungrounded dropping, carry-over
-# --------------------------------------------------------------------------- #
 def test_channel_profile_grounding_and_carry_over():
     ev = {
         "e1": "Nhóm Chợ iPhone Cũ Hà Nội · 120 thành viên · 0 bài viết hôm nay · Tạo 01/11/2026",
@@ -198,7 +180,7 @@ def test_channel_profile_grounding_and_carry_over():
             "posts_per_day": {"value": "0 bài viết hôm nay", "source": "e1", "quote": "0 bài viết hôm nay"},
             "created_or_active_since": {"value": "01/11/2026", "source": "e1", "quote": "Tạo 01/11/2026"},
             "badges": [
-                {"value": "Tài khoản mới", "source": "e1", "quote": "Tài khoản mới không có"},  # ungrounded
+                {"value": "Tài khoản mới", "source": "e1", "quote": "Tài khoản mới không có"},
             ],
         },
     }
@@ -209,24 +191,18 @@ def test_channel_profile_grounding_and_carry_over():
     assert facts1.channel_profile.members_count.value == "120 thành viên"
     assert facts1.channel_profile.badges == []
 
-    # Carry-over when a follow-up LLM reply omits channel_profile while e1 is still present
     facts2 = ex.extract(ev, MockLlmClient(Config(), [ChatResult(content="{}")]), previous=facts1)
     assert facts2.channel_profile is not None
     assert facts2.channel_profile.name.value == "Chợ iPhone Cũ Hà Nội"
     assert facts2.channel_profile.created_or_active_since.value == "01/11/2026"
 
-    # When e1 is removed, ungrounded carried-over channel_profile drops cleanly
     facts3 = ex.extract({"e2": ev["e2"]}, MockLlmClient(Config(), [ChatResult(content="{}")]), previous=facts1)
     assert facts3.channel_profile is None
 
 
-# --------------------------------------------------------------------------- #
-# 5. detect_transaction CHANNEL_LOW_TRUST
-# --------------------------------------------------------------------------- #
 def test_detect_channel_trust_levels():
     today = date(2026, 11, 28)
 
-    # Small + new FB group -> MEDIUM
     small_new_group = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_group",
@@ -239,7 +215,6 @@ def test_detect_channel_trust_levels():
     assert len(res_med) == 1 and res_med[0].id == "CHANNEL_LOW_TRUST"
     assert res_med[0].severity == Severity.MEDIUM
 
-    # Single factor -> LOW
     single_factor = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_group",
@@ -250,7 +225,6 @@ def test_detect_channel_trust_levels():
     res_low = _detect_channel_trust(single_factor, today=today)
     assert len(res_low) == 1 and res_low[0].severity == Severity.LOW
 
-    # Blank / locked FB profile -> MEDIUM
     blank_profile = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_profile",
@@ -261,7 +235,6 @@ def test_detect_channel_trust_levels():
     res_prof = _detect_channel_trust(blank_profile, today=today)
     assert len(res_prof) == 1 and res_prof[0].severity == Severity.MEDIUM
 
-    # Bare current year "2026" must NOT be falsely treated as < 90 days
     established_group = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_group",
@@ -274,7 +247,6 @@ def test_detect_channel_trust_levels():
     assert _detect_channel_trust(established_group, today=today) == []
     assert detect_transaction(established_group) == []
 
-    # Relative & Vietnamese textual dates ("Đã tạo 5 ngày trước", "15 tháng 11, 2026")
     rel_group = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_group",
@@ -291,11 +263,7 @@ def test_detect_channel_trust_levels():
     assert "13 ngày" in _detect_channel_trust(vi_date_group, today=today)[0].description
 
 
-# --------------------------------------------------------------------------- #
-# 6. assess_case 2-tier bank_account_reputation
-# --------------------------------------------------------------------------- #
 def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
-    # Tier 1: SQLite hit -> INTEL_MALICIOUS_BANK_ACCOUNT + stop gate + cleared from not_checked
     facts_hit = TransactionFacts(
         product=F("iPhone 14"),
         asking_price=F("10tr"),
@@ -315,7 +283,6 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     assert "bank_account_reputation" not in a1.not_checked
     assert any(c.kind == "bank_account" and c.check == "bank_account_reputation" and c.status == "hit" for c in a1.checks)
 
-    # Tier 2: Web search hit when not in SQLite -> INTEL_BANK_ACCOUNT_WEB_REPORT MEDIUM 0.45
     facts_web = TransactionFacts(
         product=F("iPhone 14"),
         asking_price=F("10tr"),
@@ -340,7 +307,6 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     assert web_f.severity == Severity.MEDIUM and web_f.confidence == 0.45
     assert "bank_account_reputation" not in a2.not_checked
 
-    # Clean STK -> no_match, cleared from not_checked, score unaffected
     facts_clean = TransactionFacts(
         product=F("iPhone 14"),
         asking_price=F("10tr"),
@@ -359,7 +325,6 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     assert "bank_account_reputation" not in a3.not_checked
     assert any(c.kind == "bank_account" and c.status == "no_match" for c in a3.checks)
 
-    # No STK -> bank_account_reputation remains in not_checked
     cfg4, st4, sid4 = _case(tmp_path / "t4", None, texts=("Bán iPhone 14",))
     cfg4.assistant.allow_network = False
     a4 = am.assess_case(st4, sid4, cfg4)
@@ -367,9 +332,6 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     assert "bank_account_reputation" in a4.not_checked
 
 
-# --------------------------------------------------------------------------- #
-# 7. live_intel.place_search key priority & 403 handling
-# --------------------------------------------------------------------------- #
 def test_live_intel_place_search_key_priority_and_403(monkeypatch):
     live_intel._places.clear()
     monkeypatch.delenv("GOOGLE_PLACE_API_KEY", raising=False)

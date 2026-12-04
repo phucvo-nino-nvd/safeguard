@@ -1,6 +1,7 @@
 from common.config import load_config
 from common.masking import Masker, mask_text
-from common.llm import LlmClient, _unmask_stream
+from common.llm.local import LocalClient
+from common.llm.main import LlmClient, _unmask_stream
 from common.schema import ChatResult
 
 
@@ -33,7 +34,7 @@ def test_client_sends_masked_and_returns_unmasked(monkeypatch):
         return ChatResult(content='{"quote": "STK [NUMBER_1]"}',
                           tool_calls=[{"name": "web_search", "arguments": {"q": "[PHONE_1]"}}])
 
-    monkeypatch.setattr(LlmClient, "_ollama_chat", fake)
+    monkeypatch.setattr(LocalClient, "chat", fake)
     res = LlmClient(cfg).chat([{"role": "system", "content": "sys"},
                                {"role": "user", "content": "STK 0123456789012, gọi 0912345678"}])
     wire = str(sent["messages"])

@@ -1,15 +1,3 @@
-"""Offline-first threat intelligence.
-
-The whole point of this module is that Scop3 gives a useful reputation verdict **with zero
-API keys and zero network**. It ships an embedded snapshot; on first run (or `scop3 feeds
-update`) it syncs free, no-key feeds into a local SQLite database; lookups are then instant,
-offline, and rate-limit-free. Keyed APIs (URLhaus, VirusTotal, Safe Browsing, AbuseIPDB) are
-strictly optional, OFF by default, and degrade gracefully to "unknown" when the key is absent.
-
-Guiding rule (from v2, preserved): **structure > liveness**. A feed being down or an IOC being
-unresolvable never lowers risk — it is reported as ``unknown``/``unresolvable``, never ``clean``.
-"""
-
 from __future__ import annotations
 
 import csv
@@ -28,10 +16,8 @@ import requests
 from common.runtime import http_get
 from common.config import ROOT, Config
 from common.domains import is_private_ip, registered_domain
-from common.logging import get_logger
 from common.textutils import fold_vi
 
-log = get_logger("threat_intel")
 
 SNAPSHOT_SEED_VERSION = "2"
 
@@ -86,7 +72,6 @@ _BANK_CLEANED_ORDERED: list[tuple[str, str]] = sorted(
 
 
 def _bank_key(bank: Optional[str]) -> Optional[str]:
-    """Normalize a Vietnamese bank name/BIN/short-code into a canonical short key."""
     cleaned = re.sub(r"[^a-z0-9]", "", fold_vi(bank or "")[0].lower())
     if not cleaned:
         return None
@@ -99,7 +84,6 @@ def _bank_key(bank: Optional[str]) -> Optional[str]:
 
 
 def normalize_phone(phone: Optional[str]) -> str:
-    """Normalize a phone string: VN +84/84 (11-12 digits) -> leading 0; keep foreign +prefix."""
     raw = (phone or "").strip()
     digits = re.sub(r"\D", "", raw)
     if not digits:
@@ -112,7 +96,6 @@ def normalize_phone(phone: Optional[str]) -> str:
 
 
 def normalize_bank_account(account: Optional[str], bank: Optional[str] = None) -> tuple[str, Optional[str]]:
-    """Return ``(digits, canonical_bank_key)`` from ``account`` (optionally ``bank:acct``) and ``bank``."""
     if account and ":" in account and not bank:
         bank_part, acct_part = account.split(":", 1)
     else:
@@ -120,14 +103,13 @@ def normalize_bank_account(account: Optional[str], bank: Optional[str] = None) -
     digits = re.sub(r"\D", "", acct_part or "")
     return digits, _bank_key(bank_part)
 
-# Free, no-key feeds. URLs are best-effort; a fetch failure degrades gracefully.
 _FEED_URLS = {
     "openphish": "https://openphish.com/feed.txt",
     "phishing_database": "https://raw.githubusercontent.com/mitchellkrogza/Phishing.Database/master/phishing-links-ACTIVE.txt",
     "phishunt": "https://phishunt.io/feed.txt",
     "phishstats": "https://phishstats.info/phish_score.csv",
     "chongluadao": "https://raw.githubusercontent.com/elliotwutingfeng/ChongLuaDao-Phishing-Blocklist/main/urls.txt",
-    "tranco": "https://tranco-list.eu/top-1m.csv.zip",  # allowlist base (zip of CSV)
+    "tranco": "https://tranco-list.eu/top-1m.csv.zip",
 }
 _TRANCO_LIMIT = 100_000
 _INTEL_INIT_LOCK = threading.Lock()
@@ -135,7 +117,6 @@ _INITIALIZED_INTEL_DBS: set[str] = set()
 
 
 class ThreatIntelStore:
-    """Local SQLite reputation store with offline-first bootstrap + optional live sync."""
 
     def __init__(self, config: Config):
         self.tcfg = config.threat_intel
@@ -143,7 +124,6 @@ class ThreatIntelStore:
         self.snapshot_path = ROOT / self.tcfg.snapshot_path
         self._conn: Optional[sqlite3.Connection] = None
 
-    # -- lifecycle -----------------------------------------------------------
     def connect(self) -> sqlite3.Connection:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +185,6 @@ class ThreatIntelStore:
 
     def _load_snapshot(self, conn: sqlite3.Connection) -> None:
         if not self.snapshot_path.is_file():
-            log.info("no embedded snapshot at %s", self.snapshot_path)
             return
         rows = []
         now = _now()
@@ -217,7 +196,7 @@ class ThreatIntelStore:
                 rec = json.loads(line)
                 value = rec.get("value")
                 if not isinstance(value, str) or not value:
-                    continue  # skip a malformed line rather than aborting the whole bootstrap
+                    continue
                 kind = rec.get("kind", "domain")
                 if kind == "phone":
                     norm = normalize_phone(value)
@@ -238,9 +217,7 @@ class ThreatIntelStore:
         conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('snapshot_seed_version', ?)",
                      (SNAPSHOT_SEED_VERSION,))
         conn.commit()
-        log.info("bootstrapped %d indicators from snapshot", len(rows))
 
-    # -- lookups (offline) ---------------------------------------------------
     def lookup_domain(self, domain: Optional[str]) -> dict:
         if not domain:
             return _rep("unknown")
@@ -260,7 +237,6 @@ class ThreatIntelStore:
             "SELECT verdict, source FROM indicators WHERE kind='url' AND value=?", (url.lower(),)).fetchall()
         res = self._verdict_from_rows(rows)
         if res["reputation"] in ("unknown", "clean"):
-            # fall back to the URL's domain reputation
             host = (urlsplit(url).hostname or "")
             dom = self.lookup_domain(host)
             if dom["reputation"] not in ("unknown", "clean"):
@@ -278,7 +254,6 @@ class ThreatIntelStore:
         return self._verdict_from_rows(rows)
 
     def lookup_phone(self, phone: Optional[str]) -> dict:
-        """Look up a normalized phone number in the local threat-intel store."""
         norm = normalize_phone(phone)
         if not norm:
             return _rep("unknown")
@@ -290,7 +265,6 @@ class ThreatIntelStore:
         return self._verdict_from_rows(rows)
 
     def lookup_bank_account(self, account: Optional[str], bank: Optional[str] = None) -> dict:
-        """Look up a bank account (optionally scoped by bank key) in the local store."""
         digits, bkey = normalize_bank_account(account, bank)
         if len(digits) < 6:
             return _rep("unknown")
@@ -316,7 +290,6 @@ class ThreatIntelStore:
         source: str = "community-report",
         bank: Optional[str] = None,
     ) -> dict:
-        """Validate, normalize, and persist an indicator into the local store."""
         if kind not in ("url", "domain", "ip", "phone", "bank_account"):
             raise ValueError(f"invalid kind: {kind}")
         if verdict not in ("malicious", "allow"):
@@ -363,9 +336,7 @@ class ThreatIntelStore:
         return {"total": total, "by_kind": by_kind, "last_sync": last[0] if last else None,
                 "db_path": str(self.db_path)}
 
-    # -- live sync (opt-in; `scop3 feeds update`) ----------------------------
     def sync(self) -> dict:
-        """Download the configured free/no-key feeds into the local DB. Best-effort."""
         conn = self.connect()
         results: dict[str, object] = {}
         headers = {"User-Agent": self.tcfg.user_agent}
@@ -384,7 +355,6 @@ class ThreatIntelStore:
                 conn.commit()
                 results[name] = len(rows)
             except Exception as exc:  # noqa: BLE001 — a down feed must not break the sync
-                log.warning("feed %s failed: %s", name, exc)
                 results[name] = f"error: {type(exc).__name__}"
         conn.execute("DELETE FROM indicators WHERE kind='domain' AND verdict='malicious' AND value IN "
                      "(SELECT value FROM indicators WHERE kind='domain' AND verdict='allow')")
@@ -400,16 +370,14 @@ class ThreatIntelStore:
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
-                if "://" in line:  # a URL
+                if "://" in line:
                     yield (line.lower(), "url", "malicious", name, now)
                     dom = registered_domain(_host(line))
                     if dom:
                         yield (dom, "domain", "malicious", name, now)
-                elif "." in line:  # a bare domain
+                elif "." in line:
                     yield (line.lower(), "domain", "malicious", name, now)
         elif name == "phishstats":
-            # Parse as real CSV: phishstats quotes the URL field, which often contains commas —
-            # a naive split shatters such URLs and stores a truncated (never-matching) fragment.
             for row in csv.reader(text.splitlines()):
                 url = next((p.strip() for p in row if p.strip().startswith("http")), None)
                 if not url:
@@ -436,7 +404,6 @@ class ThreatIntelStore:
                         yield parts[1].lower()
         except Exception:  # noqa: BLE001
             return
-
 
 
 def _host(url: str) -> str:

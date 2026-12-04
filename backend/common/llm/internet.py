@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import base64
+import json
+import os
+from typing import Any, Iterator, Optional
+
+from common.config import Config
+from common.runtime import detect_image_mime, http_post
+from common.schema import ChatResult
+
+URLS = {
+    "openai": "https://api.openai.com/v1/chat/completions",
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+}
+
+
+class InternetClient:
+    def __init__(self, config: Config):
+        self.ac = config.assistant
+
+    def key(self) -> Optional[str]:
+        return os.environ.get("OPENROUTER_API_KEY") if self.ac.backend == "openrouter" else os.environ.get("OPENAI_API_KEY")
+
+    def available(self) -> bool:
+        return bool(self.ac.allow_network and self.key())
+
+    def model_for(self, images, model_override: Optional[str] = None) -> str:
+        if images:
+            return self.ac.cloud_vision_model or self.ac.model
+        return model_override or self.ac.model
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.key()}", "Content-Type": "application/json"}
+
+    def payload(self, messages, images, tools, stream: bool, json_schema=None,
+                *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> dict:
+        payload: dict[str, Any] = {
+            "model": self.model_for(images, model_override=model_override),
+            "messages": _attach_images(wire_messages(messages), images),
+            "temperature": self.ac.temperature,
+            "max_tokens": max_tokens or 1600,
+            "stream": stream,
+        }
+        if self.ac.backend == "openai":
+            del payload["temperature"], payload["max_tokens"]
+            payload["max_completion_tokens"] = max_tokens or 8000
+        if tools:
+            payload["tools"] = [{"type": "function", "function": t} for t in tools]
+        if json_schema:
+            payload["response_format"] = {"type": "json_schema",
+                                          "json_schema": {"name": "reply", "schema": json_schema}}
+            if self.ac.backend == "openrouter":
+                payload["reasoning"] = {"effort": "low"}
+        return payload
+
+    def chat(self, messages, images, tools, json_schema=None,
+             *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
+        r = http_post(URLS[self.ac.backend], headers=self._headers(),
+                      json=self.payload(messages, images, tools, stream=False, json_schema=json_schema,
+                                        model_override=model_override, max_tokens=max_tokens),
+                      timeout=self.ac.timeout)
+        r.raise_for_status()
+        msg = r.json()["choices"][0]["message"]
+        return ChatResult(content=msg.get("content") or "", tool_calls=msg.get("tool_calls") or [])
+
+    def stream(self, messages, images, tools=None,
+               *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
+        content = []
+        calls: dict[int, dict] = {}
+        with http_post(URLS[self.ac.backend], headers=self._headers(),
+                       json=self.payload(messages, images, tools, stream=True,
+                                         model_override=model_override, max_tokens=max_tokens),
+                       timeout=self.ac.timeout, stream=True) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line or not line.startswith(b"data: "):
+                    continue
+                body = line[6:].decode("utf-8", "replace")
+                if body.strip() == "[DONE]":
+                    break
+                try:
+                    delta = json.loads(body)["choices"][0].get("delta", {})
+                except (json.JSONDecodeError, KeyError, IndexError):
+                    continue
+                if delta.get("content"):
+                    content.append(delta["content"])
+                    yield ("token", delta["content"])
+                for tc in delta.get("tool_calls") or []:
+                    c = calls.setdefault(tc.get("index", 0), {"function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        c["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    c["function"]["name"] += fn.get("name") or ""
+                    c["function"]["arguments"] += fn.get("arguments") or ""
+        yield ("done", ChatResult(content="".join(content), tool_calls=[calls[i] for i in sorted(calls)]))
+
+
+def _b64_image_mime(b64_str: str) -> str:
+    try:
+        return detect_image_mime(base64.b64decode(b64_str[:64] + "===", validate=False))
+    except Exception:  # noqa: BLE001
+        return "image/png"
+
+
+def _attach_images(messages: list[dict], images: Optional[list[str]]) -> list[dict]:
+    if not images:
+        return messages
+    out = [dict(m) for m in messages]
+    for m in reversed(out):
+        if m.get("role") == "user":
+            parts = [{"type": "text", "text": m.get("content", "")}]
+            parts += [{"type": "image_url", "image_url": {"url": f"data:{_b64_image_mime(b)};base64,{b}"}}
+                      for b in images]
+            m["content"] = parts
+            break
+    return out
+
+
+def wire_messages(messages: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    pending: list[str] = []
+    for m in messages:
+        m = dict(m)
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            calls = [{"id": c.get("id") or f"call_{i}", "type": "function",
+                      "function": {"name": c.get("name"), "arguments": json.dumps(c.get("arguments") or {})}}
+                     for i, c in enumerate(m["tool_calls"])]
+            m["tool_calls"] = calls
+            pending = [c["id"] for c in calls]
+        elif m.get("role") == "tool":
+            tid = m.get("tool_call_id") or (pending.pop(0) if pending else None)
+            if not tid:
+                continue
+            m["tool_call_id"] = tid
+        out.append(m)
+    return out

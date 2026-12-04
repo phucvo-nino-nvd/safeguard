@@ -1,5 +1,3 @@
-"""Tests for Issue #7 (Core #5): Call-Shield Audio Intake + Active Verification Copilot + TXN_EVADES_VERIFICATION."""
-
 from __future__ import annotations
 
 import json
@@ -17,9 +15,9 @@ from common.schema import Severity
 from common.schema import Fact, TransactionFacts
 from roles.extractor.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
 from common.schema import SourceType
-from common.llm import MockLlmClient
+from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
@@ -50,9 +48,6 @@ class _FakeResp:
             raise requests.HTTPError(f"HTTP {self.status_code}")
 
 
-# --------------------------------------------------------------------------- #
-# 1. Audio validation & transcribe_audio error handling
-# --------------------------------------------------------------------------- #
 def test_audio_validation_errors(tmp_path):
     cfg = _cfg(tmp_path, allow_network=True)
 
@@ -73,9 +68,6 @@ def test_audio_validation_errors(tmp_path):
         transcribe_audio(b"ID3dummy", "call.mp3", cfg)
 
 
-# --------------------------------------------------------------------------- #
-# 2. ingest_audio + POST /cases/{sid}/evidence + assess_case
-# --------------------------------------------------------------------------- #
 def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path, allow_network=True)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-key")
@@ -114,7 +106,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
     assert captured["json"]["messages"][0]["content"][1]["type"] == "input_audio"
     assert captured["json"]["messages"][0]["content"][1]["input_audio"]["format"] == "wav"
 
-    # End-to-end POST /cases/{sid}/evidence + assess_case
     st = SessionStore(cfg)
     st.connect()
     sid = st.create_session("Call shield test")["id"]
@@ -125,8 +116,8 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr(im, "open_session_store", _open_store)
-    monkeypatch.setattr(im.settings_store, "effective", lambda: cfg)
+    monkeypatch.setattr("roles.extractor.api.open_session_store", _open_store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
 
     client = TestClient(app)
     resp = client.post(
@@ -144,7 +135,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         assert atts[0]["kind"] == "audio"
         assert atts[0]["sha256"] is not None
 
-        # Run extractor (fallback rules will pick up verification refusal) + assess_case
         llm_payload = {
             "deal_type": "electronics",
             "product": {"value": "ThinkPad X1 Carbon", "source": body["artifact_id"], "quote": "ThinkPad X1 Carbon"},
@@ -174,9 +164,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         st2.close()
 
 
-# --------------------------------------------------------------------------- #
-# 3. TXN_EVADES_VERIFICATION & _verification_response_by_rule
-# --------------------------------------------------------------------------- #
 def test_txn_evades_verification_and_cooperative_and_rule_fallback():
     evasive = TransactionFacts(
         seller_verification_response=F("từ chối quay video", "Không tin thì thôi, khỏi mua, camera hỏng rồi"),
@@ -191,13 +178,11 @@ def test_txn_evades_verification_and_cooperative_and_rule_fallback():
     )
     assert not any(f.id == "TXN_EVADES_VERIFICATION" for f in detect_transaction(cooperative))
 
-    # Partial cooperation + explicit refusal must still fire
     mixed = TransactionFacts(
         seller_verification_response=F("đồng ý bán nhưng không quay", "Mình đồng ý giữ máy nhưng không quay video được đâu"),
     )
     assert any(f.id == "TXN_EVADES_VERIFICATION" for f in detect_transaction(mixed))
 
-    # Deterministic fallback skips [right] buyer lines and captures [left] evasion
     evidence = {
         "e1": "[right] Anh đừng hỏi nhiều hay không quay video được ạ?\n[left] Hỏi làm gì nhiều, không tin thì thôi.",
     }

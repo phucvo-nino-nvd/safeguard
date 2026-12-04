@@ -1,50 +1,3 @@
-"""URL forensics: score every link an email carries, with explainable reasons.
-
-Links are where phishing cashes out — the victim clicks and lands on a
-credential-capture page — so this analyzer's job is to explain *why* a link is
-suspicious in terms a reviewer can trust, without ever touching the payload.
-
-The highest-signal tells we score, in rough order of confidence:
-
-* **href-vs-display mismatch** — the visible text says one host, the ``href``
-  goes to a different registered domain. This is the classic tell and the whole
-  reason :class:`~scop3.core.models.UrlItem` keeps ``href`` and ``display_text``
-  separate.
-* **brand-in-subdomain** — a known brand token appears in the *subdomain* labels
-  of an unrelated registered domain (``paypal.com.secure-verify-desk.com`` puts
-  ``paypal`` and ``com`` to the left of ``secure-verify-desk.com``). The eye reads
-  left-to-right and stops at "paypal"; the browser only trusts the rightmost
-  labels. That gap is the attack.
-* **homoglyph / IDN / punycode** — a host whose ASCII *skeleton* collapses onto a
-  brand (``paypа1.com`` -> ``paypal.com``) or that is punycode-encoded at all.
-* **lookalike / typosquat** — the registered domain is a 1–2 edit away from a
-  brand but not an exact match (``paypa1.com``, ``micros0ft.com``).
-* **shorteners / wrappers** — the destination is hidden behind a known redirector;
-  we can only see it with network egress, so we say so.
-* **suspicious anatomy** — raw-IP hosts, ``user@`` userinfo in the authority,
-  excessive subdomain depth, ``data:``/``mailto:`` schemes, non-standard ports,
-  and percent/hex obfuscation.
-
-**Redirect resolution never touches the payload, and validates every hop.** Static
-analysis needs no network at all, so egress stays OFF unless *both*
-``config.url.allow_network`` and ``config.url.resolve_redirects`` are set. Even then we
-do **not** let ``requests`` follow redirects transparently — that would trust the
-attacker-controlled ``Location`` header. Instead we walk the chain ourselves with
-``allow_redirects=False`` and, *before each hop*, (1) require the host to be on
-``host_allowlist`` when one is configured and (2) reject any host that resolves to a
-private / loopback / link-local / reserved address. This blocks the SSRF path where an
-allowlisted shortener 30x-redirects into an internal service or the cloud metadata
-endpoint. HEAD asks only for response headers, so no HTML body is downloaded, no
-JavaScript is fetched or executed, and nothing renders; we cap the chain
-(``config.url.max_redirects``), enforce a timeout, and record only the final landing
-host. WHOIS-age and TLS intelligence sit behind their own toggles and optional
-dependencies; when those deps are absent we skip them with a single INFO note.
-
-The analyzer is pure and read-only: it never mutates the artifact, and every
-finding carries a **defanged** ``href`` so a rendered report can never surface a
-live, clickable link.
-"""
-
 from __future__ import annotations
 
 import re
@@ -67,12 +20,8 @@ from common.schema import Category, Finding, Severity
 from common.schema import EmailArtifact, UrlItem
 from common.textutils import ascii_skeleton, defang, levenshtein
 
-# Schemes we treat as "not a normal web link" and flag on sight.
 _ODD_SCHEMES = {"data", "javascript", "file", "vbscript"}
-# Ports a browser reaches over http/https without the user noticing.
 _STANDARD_PORTS = {"http": 80, "https": 443, "ftp": 21}
-# Lure keywords that, inside a *registered domain* label, signal a throwaway
-# credential/account-review property (not a brand, so lookalike rules miss them).
 _LURE_TOKENS = (
     "secure", "verify", "account", "review", "update", "confirm", "login",
     "signin", "billing", "invoice", "support", "portal", "recover", "unlock",
@@ -82,7 +31,6 @@ _PERCENT_HEX_RE = re.compile(r"%[0-9a-fA-F]{2}")
 
 
 class UrlAnalyzer(BaseAnalyzer):
-    """Score each URL for phishing tells with explainable, defanged evidence."""
 
     name = "url_analyzer"
     category = Category.URL
@@ -94,7 +42,6 @@ class UrlAnalyzer(BaseAnalyzer):
         for url in self._dedupe(artifact.urls):
             findings.extend(self._score_url(url, brands, config))
 
-        # Redirect resolution is a per-run capability, gated on explicit opt-in.
         findings.extend(self._resolve_redirects(artifact, config))
         return findings
 
@@ -134,12 +81,8 @@ class UrlAnalyzer(BaseAnalyzer):
                 ))
         return out
 
-    # ------------------------------------------------------------------ #
-    # Dedup
-    # ------------------------------------------------------------------ #
     @staticmethod
     def _dedupe(urls: list[UrlItem]) -> list[UrlItem]:
-        """One entry per ``href``, preferring the variant that carries display text."""
         best: dict[str, UrlItem] = {}
         for u in urls:
             cur = best.get(u.href)
@@ -147,9 +90,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 best[u.href] = u
         return list(best.values())
 
-    # ------------------------------------------------------------------ #
-    # Per-URL static scoring
-    # ------------------------------------------------------------------ #
     def _score_url(self, url: UrlItem, brands: list[str], config: Config) -> list[Finding]:
         out: list[Finding] = []
         host = (url.host or "").lower() or None
@@ -158,7 +98,6 @@ class UrlAnalyzer(BaseAnalyzer):
         if url.display_text:
             base_ev["display_text"] = url.display_text
 
-        # --- odd / dangerous schemes ---------------------------------- #
         if scheme in _ODD_SCHEMES:
             out.append(self.finding(
                 id="URL_DANGEROUS_SCHEME",
@@ -172,23 +111,18 @@ class UrlAnalyzer(BaseAnalyzer):
                 recommendation="Đừng mở. Chỉ kiểm tra nội dung trong môi trường cách ly.",
                 tags=["url", "scheme", scheme],
             ))
-            return out  # no host to reason about further
+            return out
 
         if not host:
-            return out  # mailto:/tel: and malformed links carry no host to score
+            return out
 
         reg = registered_domain(host)
         skel = ascii_skeleton(host)
         reg_skel = ascii_skeleton(reg) if reg else None
-        # Is the registered domain itself brand-owned (e.g. office365.com, amazon.com)?
-        # If so, brand tokens under it are legitimate nesting (outlook.office365.com,
-        # aws.amazon.com), not impersonation — suppress the brand-spoof heuristics.
         brand_owned = bool(reg) and reg.split(".")[0].lower() in brands
 
-        # --- href vs displayed text mismatch -------------------------- #
         out.extend(self._display_mismatch(url, host, reg, base_ev))
 
-        # --- brand-in-subdomain (credential capture) ------------------ #
         subs = [s.lower() for s in subdomain_labels(host)]
         matched_brands = [b for b in brands if b in subs]
         if matched_brands and reg and not brand_owned:
@@ -206,7 +140,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "brand-spoof", "credential-capture", matched_brands[0]],
             ))
 
-        # --- punycode / IDN homoglyph --------------------------------- #
         if is_punycode(host):
             out.append(self.finding(
                 id="URL_PUNYCODE_HOST",
@@ -221,7 +154,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "idn", "punycode", "homoglyph"],
             ))
 
-        # Homoglyph skeleton that collapses onto a brand (paypа1.com -> paypal).
         if reg and reg_skel and reg_skel != reg and not brand_owned:
             hit = next((b for b in brands if reg_skel.split(".")[0] == ascii_skeleton(b)), None)
             if hit:
@@ -239,11 +171,9 @@ class UrlAnalyzer(BaseAnalyzer):
                     tags=["url", "homoglyph", "brand-spoof", hit],
                 ))
 
-        # --- lookalike / typosquat ------------------------------------ #
         if not brand_owned:
             out.extend(self._typosquat(reg, reg_skel, brands, base_ev, host))
 
-        # --- shortener / wrapper -------------------------------------- #
         if reg and reg in {s.lower() for s in config.url.shorteners}:
             out.append(self.finding(
                 id="URL_SHORTENER",
@@ -260,21 +190,15 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "shortener", "wrapper"],
             ))
 
-        # --- suspicious anatomy --------------------------------------- #
         out.extend(self._anatomy(url, host, subs, base_ev))
 
-        # --- generic lure domain (no brand match, but throwaway smell) - #
         out.extend(self._lure_domain(reg, base_ev, host))
 
         return out
 
-    # ------------------------------------------------------------------ #
-    # Individual heuristics
-    # ------------------------------------------------------------------ #
     def _display_mismatch(
         self, url: UrlItem, host: str, reg: Optional[str], base_ev: dict
     ) -> list[Finding]:
-        """Flag when the visible text is itself a URL/host on a different domain."""
         text = (url.display_text or "").strip()
         if not text:
             return []
@@ -302,16 +226,13 @@ class UrlAnalyzer(BaseAnalyzer):
         self, reg: Optional[str], reg_skel: Optional[str],
         brands: list[str], base_ev: dict, host: str,
     ) -> list[Finding]:
-        """Registered domain a 1–2 edits from a brand but not an exact match."""
         if not reg or not reg_skel:
             return []
-        # Compare the domain's skeleton label against each brand's SKELETON (both sides
-        # normalised) so a digit-bearing brand like 'office365' compares like-for-like.
         label = reg_skel.split(".")[0]
         for brand in brands:
             brand_skel = ascii_skeleton(brand)
             if label == brand_skel:
-                return []  # exact skeleton match is not a typosquat here
+                return []
             dist = levenshtein(label, brand_skel)
             if 1 <= dist <= 2 and abs(len(label) - len(brand_skel)) <= 2 and len(brand_skel) >= 4:
                 return [self.finding(
@@ -333,11 +254,9 @@ class UrlAnalyzer(BaseAnalyzer):
     def _anatomy(
         self, url: UrlItem, host: str, subs: list[str], base_ev: dict
     ) -> list[Finding]:
-        """Low/medium structural tells: IP host, userinfo, deep subdomains, ports, obfuscation."""
         out: list[Finding] = []
         href = url.href
 
-        # Raw IP as host.
         bare = host.strip("[]")
         if is_ip(bare):
             priv = is_private_ip(bare)
@@ -354,7 +273,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "ip-host", *(["private-ip"] if priv else [])],
             ))
 
-        # userinfo "@" in the authority: http://paypal.com@evil.com
         authority = self._authority(href)
         if authority and "@" in authority:
             userinfo = authority.rsplit("@", 1)[0]
@@ -371,7 +289,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "userinfo", "deception"],
             ))
 
-        # Excessive subdomain depth.
         if len(subs) >= 4:
             out.append(self.finding(
                 id="URL_EXCESSIVE_SUBDOMAINS",
@@ -385,7 +302,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "subdomains"],
             ))
 
-        # Non-standard port.
         port = self._port(href)
         scheme = (url.scheme or "").lower()
         if port is not None and _STANDARD_PORTS.get(scheme) != port:
@@ -401,7 +317,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 tags=["url", "port"],
             ))
 
-        # Percent/hex obfuscation in the host portion of the URL.
         if _PERCENT_HEX_RE.search(host):
             out.append(self.finding(
                 id="URL_ENCODED_HOST",
@@ -417,11 +332,6 @@ class UrlAnalyzer(BaseAnalyzer):
         return out
 
     def _lure_domain(self, reg: Optional[str], base_ev: dict, host: str) -> list[Finding]:
-        """A registered domain built from account/verify-style lure keywords.
-
-        Catches throwaway credential-capture properties that impersonate no
-        specific brand (so lookalike rules stay silent), e.g. ``account-review-portal.co``.
-        """
         if not reg:
             return []
         label = ascii_skeleton(reg).split(".")[0]
@@ -442,25 +352,10 @@ class UrlAnalyzer(BaseAnalyzer):
             tags=["url", "lure", "credential-capture"],
         )]
 
-    # ------------------------------------------------------------------ #
-    # Safe redirect resolution (opt-in, HEAD-only, no body/JS)
-    # ------------------------------------------------------------------ #
     def _resolve_redirects(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
-        """Walk the redirect chain with HEAD-only requests, validating EVERY hop.
-
-        Egress stays off unless both toggles are set. Even then we do NOT let ``requests``
-        follow redirects transparently (that would trust the attacker's ``Location`` header):
-        we walk the chain ourselves and, before dialing each hop, (1) require the host to be
-        on ``host_allowlist`` when one is configured, and (2) reject any host that resolves to
-        a private / loopback / link-local / reserved address. That closes the SSRF hole where
-        an allowlisted shortener 30x-redirects into an internal service or the cloud metadata
-        endpoint (169.254.169.254). HEAD means no body or JavaScript is ever fetched.
-        (Residual: a DNS-rebind between our check and the dial is not fully closed; we resolve
-        and validate immediately before each request to keep that window minimal.)
-        """
         ucfg = config.url
         if not (ucfg.allow_network and ucfg.resolve_redirects and config.assistant.allow_network):
-            return []  # egress not authorised: emit nothing network-related
+            return []
 
         allowlist = {h.lower() for h in ucfg.host_allowlist}
         out: list[Finding] = []
@@ -567,11 +462,6 @@ class UrlAnalyzer(BaseAnalyzer):
 
     @staticmethod
     def _host_is_internal(host: str) -> bool:
-        """True if ``host`` is, or resolves to, a private/loopback/link-local/reserved IP.
-
-        Unresolvable hosts return True (treated as unsafe) so redirect resolution never
-        dials a name it could not vet. This is the per-hop SSRF guard.
-        """
         bare = host.strip("[]")
         if is_ip(bare):
             return is_private_ip(bare)
@@ -581,17 +471,12 @@ class UrlAnalyzer(BaseAnalyzer):
             return True
         return any(is_private_ip(info[4][0]) for info in infos)
 
-    # ------------------------------------------------------------------ #
-    # Small parsing helpers
-    # ------------------------------------------------------------------ #
     @staticmethod
     def _host_from_text(text: str) -> Optional[str]:
-        """Extract a host from display text that is itself a URL or a bare host."""
         text = text.strip()
         if "://" in text:
             host = urlsplit(text).hostname
             return host.lower() if host else None
-        # Bare "www.paypal.com/verify" or "paypal.com" style text.
         m = re.match(r"(?i)^(?:www\.)?([a-z0-9.\-]+\.[a-z]{2,})", text)
         if m and "." in m.group(1):
             return m.group(1).lower().rstrip(".")
@@ -608,6 +493,5 @@ class UrlAnalyzer(BaseAnalyzer):
         if not authority:
             return None
         hostport = authority.rsplit("@", 1)[-1]
-        # Ignore IPv6 bracket form for port sniffing simplicity; grab trailing :NNNN.
         m = re.search(r":(\d{1,5})$", hostport)
         return int(m.group(1)) if m else None

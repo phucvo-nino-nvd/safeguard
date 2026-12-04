@@ -1,5 +1,3 @@
-"""Case verdict: a critical sign stops the deal; missing facts are never 'safe'."""
-
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -9,7 +7,7 @@ from api.router import app
 from common.schema import CaseVerdict
 from common.config import Config
 from common.schema import Fact, TransactionFacts
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
@@ -34,7 +32,7 @@ def test_no_extraction_is_verification_required_not_safe(tmp_path):
     a = am.assess_case(st, sid, cfg)
     assert a.verdict == CaseVerdict.VERIFICATION_REQUIRED
     assert a.missing == ["facts_not_extracted"] and a.facts_version is None
-    assert a.not_checked  # never silently claims the unrun checks passed
+    assert a.not_checked
 
 
 def test_no_signs_is_low_risk_even_with_facts_missing(tmp_path):
@@ -85,7 +83,7 @@ def test_endpoint(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr(am, "open_session_store", _store)
+    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
     api = TestClient(app)
     assert api.get("/assess/nope").status_code == 404
     assert api.get(f"/assess/{sid}").json()["verdict"] == "verification_required"
@@ -102,7 +100,7 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr(am, "open_session_store", _store)
+    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
     api = TestClient(app)
     events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
     first = events()
@@ -112,7 +110,6 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
     assert api.get("/assess/nope/stream").status_code == 404
 
 
-# -- presentation: reasons point at the evidence --------------------------------
 def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
     facts = TransactionFacts(seller_requests=[F("gửi OTP", "gửi mình mã OTP")], based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts, texts=("[left] Bán iPhone 13\n[left] gửi mình mã OTP nhé",))
@@ -126,7 +123,7 @@ def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
 
 
 def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, monkeypatch):
-    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gui minh ma OTP")], based_on=["e1"])  # unaccented
+    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gui minh ma OTP")], based_on=["e1"])
     text = "[left] <script>alert(1)</script>\n[left] Gửi mình mã OTP nhé\n[right] ok"
     cfg, st, sid = _case(tmp_path, facts, texts=(text,))
     st.close()
@@ -136,29 +133,28 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
         s.connect()
         return s
 
-    monkeypatch.setattr(am, "open_session_store", _store)
+    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
     r = TestClient(app).get(f"/assess/{sid}/report")
     assert r.status_code == 200 and "script-src" not in r.headers["content-security-policy"]
     assert "default-src 'none'" in r.headers["content-security-policy"]
     html = r.text
-    assert "<script>" not in html and "&lt;script&gt;" in html          # seller text cannot run
-    assert 'class="b left"' in html and 'class="b right"' in html       # bubbles keep their side
-    assert ">Gửi mình mã OTP</mark>" in html                            # accent-insensitive mark, original shown
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert 'class="b left"' in html and 'class="b right"' in html
+    assert ">Gửi mình mã OTP</mark>" in html
     assert "Rủi ro cao" in html
 
 
 def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
     from roles.extractor.intake import evidence_text, ingest_url
-    from store import main as sm
+    from common.store import main as sm
 
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     cfg, st, sid = _case(tmp_path, texts=())
     st.add_attachment(sid, art.artifact_id, "link", "url", text=evidence_text(art),
                       artifact_json=art.model_dump_json())
-    sm._cache.clear()  # simulate a server restart: nothing in RAM
     a = am.assess_case(st, sid, cfg)
     hosts = [loc.quote for r in a.reasons for loc in r.where]
-    assert "viettelpost.vn-giaolai.com" in hosts  # URL findings came back from the structured artifact
+    assert "viettelpost.vn-giaolai.com" in hosts
 
 
 def test_same_words_same_kind_of_signal_count_once(tmp_path):
@@ -168,7 +164,7 @@ def test_same_words_same_kind_of_signal_count_once(tmp_path):
     cfg, st, sid = _case(tmp_path, facts, texts=(text,))
     ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
     assert {"TXN_OTP_REQUEST", "TXN_AVOIDS_MEETING"} <= ids
-    assert not ids & {"CONTENT_CREDENTIAL_REQUEST", "SCAM_BANK_OTP"}  # "mã OTP" already counted
+    assert not ids & {"CONTENT_CREDENTIAL_REQUEST", "SCAM_BANK_OTP"}
 
 
 def test_one_sentence_two_signals_are_both_kept(tmp_path):
@@ -177,7 +173,7 @@ def test_one_sentence_two_signals_are_both_kept(tmp_path):
                              seller_requests=[F("cọc giữ máy", q)], based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts, texts=(f"[left] {q}",))
     ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
-    assert {"TXN_DEPOSIT_BEFORE_INSPECTION", "TXN_PRESSURE"} <= ids  # different kinds: not merged
+    assert {"TXN_DEPOSIT_BEFORE_INSPECTION", "TXN_PRESSURE"} <= ids
 
 
 JEE = ("Jee's Portfolio: https://jeeagency.vn/\njee.talent@gmail.com\n0707 011 995\n"
@@ -197,7 +193,7 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
     cfg.assistant.allow_network = True
     on = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
     assert on[("jeeagency.vn", "domain_age")] == "tool_error"
-    assert on[("0707 011 995", "web_search")] == "tool_error"  # network refused in tests: tried, failed
+    assert on[("0707 011 995", "web_search")] == "tool_error"
 
 
 def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
@@ -345,20 +341,17 @@ def test_geocode_retries_without_the_house_number(monkeypatch):
 
 
 def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monkeypatch):
-    import store.main as sm
+    import common.store.main as sm
     cfg, st, sid = _case(tmp_path, texts=("Cọc trước 2tr nhé",))
     cfg.assistant.allow_network = False
     calls = []
     real = am.analyze_artifact
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: calls.append(1) or real(art, c))
     first = am.assess_case(st, sid, cfg)
-    sm._cache.clear()
     again = am.assess_case(st, sid, cfg)
     assert len(calls) == 1 and again.score == first.score
     monkeypatch.setattr(sm, "RESULT_VERSION", sm.RESULT_VERSION + 1)
-    sm._cache.clear()
     am.assess_case(st, sid, cfg)
-    sm._cache.clear()
     am.assess_case(st, sid, cfg)
     assert len(calls) == 2
 
@@ -386,7 +379,7 @@ def test_each_evidence_lists_the_key_facts_quoted_from_it():
 
 
 def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
-    from store.main import SessionStore
+    from common.store.main import SessionStore
     cfg = Config(); cfg.assistant.db_path = str(tmp_path / "s.sqlite")
     st = SessionStore(cfg); st.connect()
     img = tmp_path / "same.img"; img.write_bytes(b"x")
@@ -401,7 +394,7 @@ def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
 
 
 def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, monkeypatch):
-    import store.main as sm
+    import common.store.main as sm
     from detectors import web_live as W
     cfg, st, sid = _case(tmp_path, texts=())
     cfg.assistant.allow_network = True
@@ -412,7 +405,6 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
     monkeypatch.setattr(am, "_reextract", lambda store, s, c, only: extracts.append((s, only)))
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
     am.assess_case(st, sid, cfg)
-    sm._cache.clear()
     am.assess_case(st, sid, cfg)
     assert reads == ["https://shop.vn/a"] and extracts == [(sid, {"u1"})]
     assert st.get_attachments(sid)[0]["text"].endswith("Bán iPhone 13 giá 9.900.000đ")
@@ -473,6 +465,5 @@ def test_an_official_platform_link_with_no_signs_is_low_risk(tmp_path, monkeypat
     assert case.verdict == "low_risk" and "trang chính thức" in case.summary
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
     st.add_attachment(sid, "u2", "link", "url", text="https://agoda-sale.vn/hotel\nSwandor")
-    import store.main as sm
-    sm._cache.clear()
+    import common.store.main as sm
     assert am.assess_case(st, sid, cfg).verdict == "verification_required"

@@ -17,31 +17,21 @@ class ChatResult:
 
 
 class Model(BaseModel):
-    """Shared config: forbid silent typos, coerce enums to their string value.
-
-    ``validate_default=True`` matters here: with ``use_enum_values`` alone, pydantic coerces
-    *provided* enum values to strings but leaves enum *defaults* as enum objects, so a default
-    like ``verified_spf`` would render as ``AuthCheck.NOT_CHECKED`` instead of ``not_checked``.
-    Coercing defaults keeps every enum field a plain string end to end (safe: our enums subclass
-    ``str``, so ``"fail" == AuthCheck.FAIL`` still holds for analyzer comparisons).
-    """
 
     model_config = ConfigDict(use_enum_values=True, extra="forbid", validate_default=True)
 
 
 class SourceType(str, Enum):
-    """Channel an artifact came in on. Analyzers run the same regardless."""
 
     EMAIL = "email"
-    CHAT = "chat"        # WhatsApp/SMS/Telegram/Messenger/IG DM screenshot
-    WEB = "web"          # web-page screenshot
-    SOCIAL = "social"    # social profile / post screenshot
-    URL = "url"          # a bare URL pasted by the user
-    AUDIO = "audio"      # recorded phone call / voice message
+    CHAT = "chat"
+    WEB = "web"
+    SOCIAL = "social"
+    URL = "url"
+    AUDIO = "audio"
 
 
 class AuthCheck(str, Enum):
-    """Normalised outcome of an SPF/DKIM/DMARC evaluation."""
 
     PASS = "pass"
     FAIL = "fail"
@@ -54,7 +44,6 @@ class AuthCheck(str, Enum):
 
 
 class ReceivedHop(Model):
-    """One parsed ``Received:`` header, newest-first as they appear in the message."""
 
     index: int = Field(..., description="0 = topmost/newest hop")
     raw: str
@@ -71,14 +60,7 @@ class ReceivedHop(Model):
 
 
 class AuthResults(Model):
-    """Authentication state, split into what the message *claims* vs. what we *revalidate*.
 
-    ``declared_*`` come from ``Authentication-Results`` / ``Received-SPF`` headers already
-    present in the message (which an attacker upstream can forge). ``verified_*`` are the
-    results Scop3 computed independently. Divergence between the two is itself signal.
-    """
-
-    # As declared by the receiving infrastructure (trust the last trusted hop only).
     declared_spf: AuthCheck = AuthCheck.NOT_CHECKED
     declared_dkim: AuthCheck = AuthCheck.NOT_CHECKED
     declared_dmarc: AuthCheck = AuthCheck.NOT_CHECKED
@@ -86,7 +68,6 @@ class AuthResults(Model):
     arc_raw: list[str] = Field(default_factory=list)
     received_spf_raw: list[str] = Field(default_factory=list)
 
-    # Independently revalidated by Scop3 (may stay NOT_CHECKED when deps/network absent).
     verified_spf: AuthCheck = AuthCheck.NOT_CHECKED
     verified_dkim: AuthCheck = AuthCheck.NOT_CHECKED
     verified_dmarc: AuthCheck = AuthCheck.NOT_CHECKED
@@ -99,11 +80,6 @@ class AuthResults(Model):
 
 
 class UrlItem(Model):
-    """A URL as it appeared, keeping *href* and *displayed text* separate on purpose.
-
-    The gap between where a link says it goes (display text) and where it actually goes
-    (href) is one of the highest-signal phishing tells, so we never collapse the two.
-    """
 
     href: str
     display_text: Optional[str] = None
@@ -113,7 +89,6 @@ class UrlItem(Model):
 
 
 class Attachment(Model):
-    """A non-inline attachment. Raw bytes travel as base64 for lossless round-trip."""
 
     filename: Optional[str] = None
     content_type: Optional[str] = Field(None, description="MIME type as *declared* in the part")
@@ -139,7 +114,6 @@ class Attachment(Model):
 
 
 class InlineImage(Model):
-    """An inline (``cid:``) image, kept distinct from real attachments."""
 
     content_id: Optional[str] = None
     filename: Optional[str] = None
@@ -149,8 +123,6 @@ class InlineImage(Model):
 
 
 class ChatTurn(Model):
-    """Consecutive OCR lines on one side of a chat screenshot. Layout only — intake does not decide
-    roles: in a screenshot the uploader took, ``left`` is the other party and ``right`` is the uploader."""
 
     side: Literal["left", "right", "center"]
     text: str
@@ -165,20 +137,12 @@ class OcrBox(Model):
 
 
 class EmailArtifact(Model):
-    """Normalised, analyzer-ready representation of one message.
-
-    Despite the name, this is the **universal** artifact: an ``.eml``, an OCR'd chat/social screenshot, a fetched
-    web page, or a bare URL all normalise to this shape, so every analyzer runs unchanged over
-    any channel. ``source_type`` records where it came from; channel-specific fields
-    (``phones``, ``handles``, OCR metadata) stay empty for email.
-    """
 
     artifact_id: str = Field(..., description="Stable id (sha256 of the raw message, truncated)")
     source_path: Optional[str] = None
     source_format: str = Field("eml", description="'eml', 'msg', 'image', 'url', 'html', 'audio'")
     source_type: SourceType = Field(SourceType.EMAIL, description="channel: email/chat/web/social/url/audio")
 
-    # Envelope / addressing.
     from_addr: Optional[str] = None
     from_name: Optional[str] = None
     to: list[str] = Field(default_factory=list)
@@ -195,7 +159,6 @@ class EmailArtifact(Model):
     received_chain: list[ReceivedHop] = Field(default_factory=list)
     auth_results: AuthResults = Field(default_factory=AuthResults)
 
-    # All raw headers, preserving order and multiplicity (name -> list of values).
     headers: dict[str, list[str]] = Field(default_factory=dict)
 
     body_text: Optional[str] = None
@@ -205,7 +168,6 @@ class EmailArtifact(Model):
     attachments: list[Attachment] = Field(default_factory=list)
     inline_images: list[InlineImage] = Field(default_factory=list)
 
-    # --- multichannel (OCR / chat / social); empty for plain email ---
     phones: list[str] = Field(default_factory=list, description="Phone numbers / short-codes extracted")
     emails: list[str] = Field(default_factory=list, description="Email addresses written in the text")
     addresses: list[str] = Field(default_factory=list, description="Street addresses / 📍 locations, not the buyer's lines")
@@ -228,27 +190,24 @@ class EmailArtifact(Model):
 
 @dataclass
 class OcrToken:
-    """One recognised text span. ``bbox`` is ``(x, y, w, h)`` with a top-left origin."""
 
     text: str
     bbox: tuple[int, int, int, int]
-    conf: Optional[float] = None  # 0..1, or None when the engine gives no per-token score
+    conf: Optional[float] = None
 
 
 @dataclass
 class OcrResult:
-    """Normalised OCR output for one image."""
 
     tokens: list[OcrToken] = field(default_factory=list)
     text: str = ""
     mean_confidence: Optional[float] = None
     engine: Optional[str] = None
-    theme: str = "unknown"  # 'light' | 'dark' | 'unknown'
+    theme: str = "unknown"
     warnings: list[str] = field(default_factory=list)
 
 
 class Severity(str, Enum):
-    """Ordered severity ladder. ``rank`` gives a monotonic numeric weight."""
 
     INFO = "info"
     LOW = "low"
@@ -262,7 +221,6 @@ class Severity(str, Enum):
 
 
 class Category(str, Enum):
-    """Which dimension a finding belongs to (drives grouping + weighting)."""
 
     HEADER = "header"
     AUTH = "auth"
@@ -270,15 +228,14 @@ class Category(str, Enum):
     ATTACHMENT = "attachment"
     CONTENT = "content"
     AI_AUTHORSHIP = "ai_authorship"
-    SCAM = "scam"            # messaging scam patterns (smishing, BEC, romance, ...)
-    WEB = "web"             # live web analysis (DNS/RDAP/TLS/CT/page structure)
-    BRAND = "brand"         # platform/brand impersonation verification
-    INTEL = "intel"         # threat-intel reputation (feeds / keyed APIs)
+    SCAM = "scam"
+    WEB = "web"
+    BRAND = "brand"
+    INTEL = "intel"
     OTHER = "other"
 
 
 class Finding(Model):
-    """A single observation from an analyzer. Findings are the atoms of scoring."""
 
     id: str = Field(..., description="Stable code, e.g. 'HEADER_FROM_RETURNPATH_MISMATCH'")
     analyzer: str = Field(..., description="Module that produced it, e.g. 'header_forensics'")
@@ -295,7 +252,6 @@ class Finding(Model):
 
 
 class AuthorshipResult(Model):
-    """Output of the AI-authorship detector. Probabilistic — a signal, never proof."""
 
     model_config = ConfigDict(use_enum_values=True, extra="ignore", validate_default=True)
 
@@ -313,7 +269,6 @@ class AuthorshipResult(Model):
 
 
 class IOC(Model):
-    """A residual indicator of compromise extracted during analysis (for the report/appendix)."""
 
     type: str = Field(..., description="'url' | 'domain' | 'ip' | 'email' | 'phone' | 'sha256'")
     value: str
@@ -324,7 +279,6 @@ class IOC(Model):
 
 
 class Fact(Model):
-    """One fact with provenance. ``quote`` must appear verbatim in evidence ``source``."""
 
     value: str = Field(..., description="The fact in a few words, original language")
     source: str = Field(..., description="id of the evidence block the quote is copied from")
@@ -332,7 +286,6 @@ class Fact(Model):
 
 
 class ChannelProfile(Model):
-    """Seller channel/group/profile metadata observed in screenshots or listings."""
 
     channel_kind: Literal["fb_group", "fb_profile", "chotot_profile", "shop_page", "other"] = "other"
     name: Optional[Fact] = Field(None, description="Group, shop, or seller profile name")
@@ -353,7 +306,6 @@ ManipulationTechnique = Literal[
 
 
 class ManipulationCue(Model):
-    """A grounded social-engineering / psychological manipulation tactic quoted from seller evidence."""
 
     technique: ManipulationTechnique
     source: str = Field(..., description="id of the evidence block the quote is copied from")
@@ -377,14 +329,12 @@ ScamFamily = Literal[
 
 
 class ScamSignal(Model):
-    """How likely the case plays out one known scam script, as judged by the classifier model."""
 
     family: ScamFamily
     probability: float = Field(..., ge=0, le=1)
 
 
 class ExtractedFacts(Model):
-    """What the LLM fills (its reply is constrained to this JSON schema). Not stated -> null / []."""
 
     deal_type: Literal["electronics", "lodging", "rental", "other"] = Field(
         "other",
@@ -424,7 +374,6 @@ class ExtractedFacts(Model):
 
 
 class TransactionFacts(ExtractedFacts):
-    """Extractor output: grounded facts + code-derived numbers + what this version was built from."""
 
     asking_price_vnd: Optional[int] = Field(None, description="Parsed from the quote by code, never by the LLM")
     deposit_vnd: Optional[int] = Field(None, description="Parsed from the quote by code, never by the LLM")
@@ -455,7 +404,6 @@ class Verdict(str, Enum):
 
 
 class SignalContribution(Model):
-    """How much one signal moved the final score — the backbone of explainability."""
 
     signal: str
     category: Category
@@ -467,7 +415,6 @@ class SignalContribution(Model):
 
 
 class AnalysisResult(Model):
-    """Terminal artifact of the pipeline: verdict + score + the reasons behind them."""
 
     artifact_ref: str = Field(..., description="EmailArtifact.artifact_id")
     source_type: SourceType = SourceType.EMAIL
@@ -490,17 +437,14 @@ class AnalysisResult(Model):
 
 
 class CaseVerdict(str, Enum):
-    """Case-level outcome. There is deliberately no 'safe': the lowest level is ``low_risk``,
-    and it is only reachable when the buyer can inspect before paying."""
 
-    HIGH_RISK = "high_risk"                          # stop: critical sign or score >= likely threshold
-    SUSPICIOUS = "suspicious"                        # score >= suspicious threshold
-    VERIFICATION_REQUIRED = "verification_required"  # no strong red flag, but key facts unknown
-    LOW_RISK = "low_risk"                            # facts known, pay-after-inspection, no medium+ sign
+    HIGH_RISK = "high_risk"
+    SUSPICIOUS = "suspicious"
+    VERIFICATION_REQUIRED = "verification_required"
+    LOW_RISK = "low_risk"
 
 
 class Location(Model):
-    """Where a reason was seen: which piece of evidence, and the exact words when known."""
 
     evidence_id: str
     file: Optional[str] = None
@@ -509,7 +453,6 @@ class Location(Model):
 
 
 class Reason(Model):
-    """One suspicious point, ready to show the user: what, why, what to do, and where."""
 
     finding_id: str
     severity: str
@@ -548,7 +491,6 @@ class Check(Model):
 
 
 class TransferGate(Model):
-    """Pre-transfer decision gate derived from verdict, findings, facts, and decoded VietQR."""
 
     action: Literal["stop", "caution", "verify_and_cap"]
     title: str

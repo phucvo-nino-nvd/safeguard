@@ -1,11 +1,3 @@
-"""Tests for the WebLiveAnalyzer.
-
-The base install has network OFF, so these exercise (a) the ``WEB_LIVE_SKIPPED`` gate that
-must fire on every artifact when ``web_live.allow_network`` is False, and (b) the pure helpers
-that carry the detection logic — ``detect_credential_form``, ``is_external_action`` and
-``decode_tracking_params`` — driven directly with strings so no egress is ever needed.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -29,9 +21,6 @@ def _smishing_artifact():
     return ingest_text(text, SourceType.CHAT)
 
 
-# --------------------------------------------------------------------------- #
-# Network-off gate
-# --------------------------------------------------------------------------- #
 def _offline() -> Config:
     cfg = Config()
     cfg.assistant.allow_network = False
@@ -80,20 +69,17 @@ def test_analyze_never_raises_and_is_readonly():
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     before = art.model_dump_json()
     findings = WebLiveAnalyzer().analyze(art, _offline())
-    assert findings  # at least the skip finding
-    assert art.model_dump_json() == before  # artifact untouched
+    assert findings
+    assert art.model_dump_json() == before
 
 
 def test_analyzer_contract_identity():
     a = WebLiveAnalyzer()
-    assert a.name == "web_live"                 # equals a Config.analyzers toggle
+    assert a.name == "web_live"
     assert hasattr(Config().analyzers, "web_live")
     assert a.category == Category.WEB
 
 
-# --------------------------------------------------------------------------- #
-# detect_credential_form
-# --------------------------------------------------------------------------- #
 def test_detect_credential_form_password_input():
     html = '<form action="/login"><input type="password" name="p"></form>'
     assert detect_credential_form(html) is True
@@ -114,9 +100,6 @@ def test_detect_credential_form_empty():
     assert detect_credential_form("<p>no forms here</p>") is False
 
 
-# --------------------------------------------------------------------------- #
-# is_external_action
-# --------------------------------------------------------------------------- #
 def test_external_action_to_other_domain():
     assert is_external_action("https://evil-collect.com/steal", "login.mybank.com") is True
 
@@ -130,9 +113,6 @@ def test_relative_action_is_internal():
         assert is_external_action(action, "mybank.com") is False
 
 
-# --------------------------------------------------------------------------- #
-# decode_tracking_params
-# --------------------------------------------------------------------------- #
 def test_decode_base64_redirect_param():
     import base64
 

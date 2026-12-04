@@ -1,10 +1,3 @@
-"""Classification metrics + brand-styled SVG charts, both dependency-free.
-
-Metrics (precision/recall/F1, ROC-AUC, confusion) are computed in pure Python so the
-benchmark runs on the base install. Charts are emitted as self-contained SVG in the pelud1n
-palette, so the README has visuals whether or not matplotlib is installed.
-"""
-
 from __future__ import annotations
 
 from typing import Sequence
@@ -37,7 +30,6 @@ def precision_recall_f1(tp: int, fp: int, tn: int, fn: int) -> dict[str, float]:
 
 
 def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
-    """AUC via the Mann-Whitney U statistic (rank-based; handles ties)."""
     pairs = sorted(zip(y_score, y_true), key=lambda z: z[0])
     ranks = [0.0] * len(pairs)
     i = 0
@@ -45,7 +37,7 @@ def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
         j = i
         while j < len(pairs) and pairs[j][0] == pairs[i][0]:
             j += 1
-        avg_rank = (i + j - 1) / 2.0 + 1.0  # 1-based average rank for the tie group
+        avg_rank = (i + j - 1) / 2.0 + 1.0
         for k in range(i, j):
             ranks[k] = avg_rank
         i = j
@@ -59,7 +51,6 @@ def roc_auc(y_true: Sequence[int], y_score: Sequence[float]) -> float:
 
 
 def roc_curve(y_true: Sequence[int], y_score: Sequence[float]) -> list[tuple[float, float]]:
-    """Return (fpr, tpr) points sweeping the threshold from high to low."""
     order = sorted(range(len(y_score)), key=lambda i: y_score[i], reverse=True)
     p = sum(1 for t in y_true if t == 1) or 1
     n = sum(1 for t in y_true if t == 0) or 1
@@ -74,9 +65,6 @@ def roc_curve(y_true: Sequence[int], y_score: Sequence[float]) -> list[tuple[flo
     return points
 
 
-# --------------------------------------------------------------------------- #
-# SVG charts (self-contained, brand palette)
-# --------------------------------------------------------------------------- #
 def svg_roc(points: list[tuple[float, float]], auc: float) -> str:
     size, pad = 300, 34
     inner = size - 2 * pad
@@ -134,7 +122,7 @@ def svg_bars(items: list[tuple[str, float]], title: str = "SIGNAL ABLATION (AUC 
     width, row_h, pad_top, pad_left = 380, 26, 40, 130
     height = pad_top + row_h * len(items) + 16
     maxv = max((abs(v) for _, v in items), default=1.0) or 1.0
-    bar_area = width - pad_left - 62  # reserve room so value labels never clip
+    bar_area = width - pad_left - 62
     rows = []
     for i, (name, val) in enumerate(items):
         y = pad_top + i * row_h

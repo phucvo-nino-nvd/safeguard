@@ -1,5 +1,3 @@
-"""Offline EMVCo VietQR (NAPAS247) & legacy MoMo personal QR decoder / builder."""
-
 from __future__ import annotations
 
 import re
@@ -63,12 +61,10 @@ _NAPAS_GUID = "A000000727"
 
 
 def format_vnd(amount: int) -> str:
-    """Format an integer VND amount as e.g. '5.000.000 đ'."""
     return f"{int(amount):,}".replace(",", ".") + " đ"
 
 
 def crc16_ccitt(data: bytes) -> str:
-    """CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) as 4 uppercase hex digits."""
     crc = 0xFFFF
     for b in data:
         crc ^= b << 8
@@ -85,7 +81,6 @@ def _tlv(tag: str, val: str) -> str:
 
 
 def parse_tlv(raw: str) -> dict[str, str]:
-    """Strict bounds-checked EMVCo TLV parser; returns {} on any malformed input."""
     if not isinstance(raw, str) or not raw:
         return {}
     out: dict[str, str] = {}
@@ -114,7 +109,6 @@ def build_vietqr(
     purpose: Optional[str] = None,
     receiver_name: Optional[str] = None,
 ) -> str:
-    """Build a valid EMVCo NAPAS247 VietQR payload string with CRC-16/CCITT-FALSE."""
     acct_info = _tlv("00", bank_bin) + _tlv("01", account_number)
     tag38 = _tlv("00", _NAPAS_GUID) + _tlv("01", acct_info) + _tlv("02", "QRIBFTTA")
     parts = [
@@ -179,7 +173,6 @@ def _find_napas_sub(tlv: dict[str, str]) -> Optional[dict[str, str]]:
 
 
 def parse_vietqr(raw: str) -> Optional[dict]:
-    """Decode an EMVCo VietQR or legacy MoMo personal QR string, or return None."""
     if not isinstance(raw, str):
         return None
     s = raw.strip()
@@ -244,7 +237,6 @@ def parse_vietqr(raw: str) -> Optional[dict]:
 
 
 def format_vietqr_line(info: dict) -> str:
-    """Render a compact single-line summary for evidence_text and quotes."""
     bank = info.get("bank_name") or info.get("bank_bin") or "?"
     acct = info.get("account_number") or "?"
     parts = [f"[vietqr] Ngân hàng: {bank} | STK: {acct}"]

@@ -1,5 +1,3 @@
-"""Tests for Issue #14 (Option A cost & ops hardening): persistent caches, fallbacks, WAL/indexes, pruning, 413, demo lock, rate limit, healthz."""
-
 from __future__ import annotations
 
 import struct
@@ -9,7 +7,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from common import settings_store as S
+from common import config as S
 from common.config import load_config
 
 
@@ -47,9 +45,6 @@ def _temp_settings(tmp_path, name: str = "app", **assistant_overrides):
         S.reload()
 
 
-# --------------------------------------------------------------------------- #
-# 1. OCR & Audio SHA-256 persistent cache
-# --------------------------------------------------------------------------- #
 def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     from roles.extractor import audio as intake_audio
     from roles.extractor import intake as intake_main
@@ -85,7 +80,6 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     assert art2.body_text == art1.body_text
     assert "Cọc trước 500k giữ máy" in art2.body_text
 
-    # Audio STT SHA-256 cache
     post_calls = 0
 
     def fake_http_post(url, **kwargs):
@@ -101,7 +95,7 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     wav = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32
 
     t1 = intake_audio.transcribe_audio(wav, "call.wav", cfg)
-    cfg.assistant.allow_network = False  # second call must hit disk cache offline
+    cfg.assistant.allow_network = False
     t2 = intake_audio.transcribe_audio(wav, "call.wav", cfg)
 
     assert post_calls == 1
@@ -109,9 +103,6 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     assert t2 == "Cọc ngay 1tr"
 
 
-# --------------------------------------------------------------------------- #
-# 2. Web search & Google Places caching with normalized queries
-# --------------------------------------------------------------------------- #
 def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
     from detectors import live_intel
     from detectors.web_live import WebLiveAnalyzer
@@ -146,7 +137,6 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
     assert r1 == r2
     assert r1[0]["url"] == "https://example.com/t14"
 
-    # Places cache
     live_intel._places.clear()
     monkeypatch.setenv("GOOGLE_PLACE_API_KEY", "k")
     place_calls = 0
@@ -171,14 +161,11 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
         live_intel._places.clear()
 
 
-# --------------------------------------------------------------------------- #
-# 3. Datalab failure falls back gracefully & skip_cloud_ocr
-# --------------------------------------------------------------------------- #
 def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monkeypatch):
     from api.router import app
     from roles.extractor import intake as intake_main
     from common.schema import SourceType
-    from store import main as store_main
+    from common.store import main as store_main
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "ocr_fallback.sqlite")
@@ -190,7 +177,6 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
     monkeypatch.setenv("DATALAB_API_KEY", "k")
     media_dir = tmp_path / "media"
     monkeypatch.setattr(store_main, "MEDIA_DIR", media_dir)
-    monkeypatch.setattr(intake_main, "MEDIA_DIR", media_dir)
     monkeypatch.setattr(intake_main, "_preprocess", lambda data, c: (data, "light"))
     monkeypatch.setattr(intake_main, "_decode_qr", lambda data, c: [])
     monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (200, 100))
@@ -215,7 +201,7 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
 
     art_skip = intake_main.ingest_image(png, SourceType.CHAT, cfg, skip_cloud_ocr=True)
     assert art_skip.ocr_engine == "skipped_product"
-    assert datalab_calls == 1  # _datalab_tokens was NOT invoked
+    assert datalab_calls == 1
 
     with _temp_settings(tmp_path, "ev_fallback", allow_network=True, allow_cloud_ocr=True):
         client = TestClient(app)
@@ -228,12 +214,9 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
         assert resp.json()["kind"] == "image"
 
 
-# --------------------------------------------------------------------------- #
-# 4. SQLite WAL mode & ThreatIntelStore retains idx_ind_kind across connects
-# --------------------------------------------------------------------------- #
 def test_sqlite_wal_and_threat_intel_retains_idx_ind_kind(tmp_path):
     from common.threat_feeds import ThreatIntelStore
-    from store.main import SessionStore
+    from common.store.main import SessionStore
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "sess.sqlite")
@@ -267,7 +250,6 @@ def test_sqlite_wal_and_threat_intel_retains_idx_ind_kind(tmp_path):
     finally:
         intel.close()
 
-    # Re-open via a second connect() and verify idx_ind_kind is still present
     intel2 = ThreatIntelStore(cfg)
     try:
         iconn2 = intel2.connect()
@@ -282,12 +264,9 @@ def test_sqlite_wal_and_threat_intel_retains_idx_ind_kind(tmp_path):
         intel2.close()
 
 
-# --------------------------------------------------------------------------- #
-# 5. prune_old_sessions, safe _drop_unused, and cleanup_orphan_media
-# --------------------------------------------------------------------------- #
 def test_prune_old_sessions_and_safe_drop_unused(tmp_path, monkeypatch):
-    from store import main as store_main
-    from store.main import SessionStore, cleanup_orphan_media
+    from common.store import main as store_main
+    from common.store.main import SessionStore, cleanup_orphan_media
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
@@ -331,14 +310,11 @@ def test_prune_old_sessions_and_safe_drop_unused(tmp_path, monkeypatch):
             store.close()
 
 
-# --------------------------------------------------------------------------- #
-# 6. Chunked upload limit returns 413 on oversized files
-# --------------------------------------------------------------------------- #
 def test_chunked_upload_returns_413_on_oversized_file(tmp_path, monkeypatch):
     from api.router import app
     from roles.extractor import intake as intake_main
 
-    monkeypatch.setattr(intake_main, "MAX_UPLOAD", 64)
+    monkeypatch.setattr("roles.extractor.api.MAX_UPLOAD", 64)
     with _temp_settings(tmp_path, "upload413", max_upload_bytes=64):
         client = TestClient(app)
         sid = client.post("/assistant/sessions").json()["id"]
@@ -354,9 +330,6 @@ def test_chunked_upload_returns_413_on_oversized_file(tmp_path, monkeypatch):
         assert r_ev.status_code == 413
 
 
-# --------------------------------------------------------------------------- #
-# 7. Demo settings lock blocks PATCH /settings and POST /feeds/update
-# --------------------------------------------------------------------------- #
 def test_demo_settings_lock_blocks_patch_and_feeds_update(tmp_path, monkeypatch):
     from api.router import app
 
@@ -375,9 +348,6 @@ def test_demo_settings_lock_blocks_patch_and_feeds_update(tmp_path, monkeypatch)
         assert r_feeds.status_code == 403
 
 
-# --------------------------------------------------------------------------- #
-# 8. Rate limiter unit & middleware 429
-# --------------------------------------------------------------------------- #
 def test_rate_limiter_unit_and_middleware_429(tmp_path, monkeypatch):
     from api import router as api_main
     from common.runtime import SlidingWindowRateLimiter
@@ -405,9 +375,6 @@ def test_rate_limiter_unit_and_middleware_429(tmp_path, monkeypatch):
         api_main._rate_limiter.reset()
 
 
-# --------------------------------------------------------------------------- #
-# 9. /healthz reports DB ok
-# --------------------------------------------------------------------------- #
 def test_healthz_reports_db_ok(tmp_path, monkeypatch):
     from api.router import app
 

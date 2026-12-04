@@ -1,5 +1,3 @@
-"""Evaluation harness tests: metrics correctness + a small synthetic benchmark run."""
-
 from __future__ import annotations
 
 import tempfile
@@ -21,7 +19,7 @@ def test_confusion_and_prf():
 
 def test_roc_auc_perfect_and_random():
     assert M.roc_auc([0, 0, 1, 1], [0.1, 0.2, 0.8, 0.9]) == 1.0
-    assert M.roc_auc([0, 1, 0, 1], [0.5, 0.5, 0.5, 0.5]) == 0.5  # all ties -> 0.5
+    assert M.roc_auc([0, 1, 0, 1], [0.5, 0.5, 0.5, 0.5]) == 0.5
 
 
 def test_svg_charts_are_svg():

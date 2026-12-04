@@ -1,21 +1,3 @@
-"""Evaluation harness: run the pipeline over a labeled corpus and measure it honestly.
-
-Reports precision / recall / F1, ROC-AUC and a confusion matrix, plus a per-signal ablation
-(how much AUC each analyzer contributes, measured by dropping that category's findings before
-re-scoring). Emits ``metrics.json``, brand-styled SVG charts, and a Markdown summary.
-
-Why recall vs precision matters here: in detection you usually tune the operating threshold
-to the cost of the two errors. Missing a real phish (false negative) is often far costlier
-than a false alarm (false positive), so a triage deployment favours **recall**; an
-auto-quarantine deployment that annoys users on false positives favours **precision**. The
-harness reports the full ROC so you can pick the threshold deliberately instead of hard-coding
-one.
-
-Usage:
-    python -m eval.benchmark --synthesize            # demo on a seeded synthetic set
-    python -m eval.benchmark --labels labels.csv
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -25,13 +7,10 @@ from pathlib import Path
 from typing import Optional
 
 from common.config import load_config
-from common.logging import get_logger
 from common.schema import Category
 from roles.extractor.parser import parse_file
 from eval import metrics as M
 from roles.guardrail.main import MODEL_PATH, RiskEngine, analyze_artifact, feature_vector
-
-log = get_logger("benchmark")
 
 
 def load_labels(labels_csv: str | Path) -> list[tuple[Path, int]]:
@@ -72,8 +51,7 @@ def run(
         try:
             artifact = parse_file(path)
             result = analyze_artifact(artifact, config)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("skipping %s: %s", path.name, exc)
+        except Exception:  # noqa: BLE001
             n_err += 1
             continue
         y_true.append(label)
@@ -91,7 +69,6 @@ def run(
     auc = M.roc_auc(y_true, y_score)
     roc = M.roc_curve(y_true, y_score)
 
-    # -- ablation: drop each category's findings, re-score, measure AUC loss --
     ablation: dict[str, float] = {}
     for cat in [c.value for c in Category if c != Category.OTHER]:
         ablated_scores = []
@@ -110,7 +87,6 @@ def run(
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "roc.svg").write_text(M.svg_roc(roc, auc), encoding="utf-8")
     (out_dir / "confusion.svg").write_text(M.svg_confusion(tp, fp, tn, fn), encoding="utf-8")
-    # Chart is mean per-signal contribution on phishing mail; name it truthfully.
     (out_dir / "contribution.svg").write_text(
         M.svg_bars(contrib_items, title="MEAN SIGNAL CONTRIBUTION · phishing mail"), encoding="utf-8")
     _maybe_matplotlib(roc, auc, out_dir)
@@ -128,8 +104,6 @@ def run(
     }
     (out_dir / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (out_dir / "metrics.md").write_text(_markdown(report), encoding="utf-8")
-    log.info("benchmark: n=%d AUC=%.3f F1=%.3f P=%.3f R=%.3f",
-             len(y_true), auc, prf["f1"], prf["precision"], prf["recall"])
     return report
 
 
@@ -151,14 +125,12 @@ def _markdown(rep: dict) -> str:
 
 
 def _maybe_train_ml(feats_rows: list[dict]) -> Optional[dict]:
-    """Train an optional logistic-regression classifier, reported ALONGSIDE the rules score."""
     try:
         import joblib  # type: ignore
         import numpy as np  # type: ignore
         from sklearn.linear_model import LogisticRegression  # type: ignore
         from sklearn.model_selection import cross_val_score  # type: ignore
     except ImportError:
-        log.info("ML training skipped (install scop3[ai] for scikit-learn)")
         return {"status": "skipped: scikit-learn not installed"}
 
     if not feats_rows:
@@ -172,7 +144,6 @@ def _maybe_train_ml(feats_rows: list[dict]) -> Optional[dict]:
     folds = min(5, int(min(sum(y), len(y) - sum(y))))
     cv_auc = float(cross_val_score(model, X, y, cv=max(2, folds), scoring="roc_auc").mean())
     model.fit(X, y)
-    # Save to the package-relative path the pipeline loader reads (not CWD-relative).
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump({"model": model, "features": feat_names}, MODEL_PATH)
     return {"status": "ok", "cv_auc": round(cv_auc, 4), "features": feat_names}

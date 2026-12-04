@@ -1,33 +1,7 @@
-"""Multichannel ingest: turn a screenshot (or a bare URL) into a universal artifact.
-
-A screenshot of a WhatsApp smishing message, an Instagram DM, or a fake web page becomes the
-**same** :class:`~common.schema.EmailArtifact` an ``.eml`` produces, so every existing
-analyzer (URL, brand, NLP/pretext, scam-patterns, threat-intel) runs over it unchanged.
-
-The OCR is "intelligent" in a few concrete ways, all best-effort and degrading gracefully:
-
-- **Structured detections.** Each engine returns tokens (text + bbox + confidence), not a flat
-  string, which lets us drop low-confidence noise, rebuild human reading order, and attribute a
-  sender from the chat header.
-- **Dark-mode aware.** White-on-dark chat themes are auto-inverted before thresholding.
-- **QR decoding (quishing).** QR codes in the image are decoded (OpenCV, no extra dependency)
-  and their URLs flow into the URL/brand/intel analyzers.
-- **Confidence carried forward.** A robust median confidence is stored; the pipeline dampens
-  downstream findings when OCR quality is poor rather than passing garbage as certainty.
-- **Fuzzy URL correction, validated.** Classic OCR confusions (``rn``->``m``, ``0``<->``o``,
-  ``1``<->``l``) are repaired, but a corrected variant is only kept if it resolves to a real
-  registrable domain.
-
-Everything heavy (OpenCV, the OCR engines) is optional and guarded: :func:`ingest_text` and
-:func:`ingest_url` run on the base install; :func:`ingest_image` raises a clear, actionable error
-when no OCR engine is installed.
-"""
-
 from __future__ import annotations
 
 import base64
 import hashlib
-import inspect
 import os
 import re
 import statistics
@@ -35,37 +9,18 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
-
-from common.schema import AnalysisResult
 from common.runtime import cache_get, cache_set, http_post
-from common import settings_store
 from common.config import Config
 from common.domains import registered_domain
-from common.logging import get_logger
 from common.textutils import fold_vi
-from detectors.live_intel import reverse_image
-from detectors.vision_inspect import inspect_product_image
-from roles.extractor.audio import AUDIO_EXTENSIONS, ingest_audio
-from roles.extractor.parser import parse_bytes
 from roles.extractor.ocr_layout import chat_turns, reading_order, sender_hint
 from common.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
 from common.vietqr import format_vietqr_line, parse_vietqr
-from store.main import MEDIA_DIR, open_session_store, remember
 
-log = get_logger("ocr_ingest")
-router = APIRouter(tags=["intake"])
 _RAPID_OCR = None
 
-# Loose enough to catch OCR-mangled hosts (digit-corrupted TLDs like 'c0m'), but the TLD must
-# START with a letter so prices ('1.99') and versions ('18.00') are not mistaken for domains.
-# Structured as bounded labels (<=8 labels, each <=63 chars, path <=2048) so a long delimiter-
-# free token cannot trigger catastrophic (quadratic) backtracking — a DoS on adversarial OCR/paste.
 _URL_RE = re.compile(
     r"""(?xi)(?<![a-z0-9.\-])((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
-# Hard cap on text scanned for entities — OCR of a dense image (or a pasted blob) can be huge.
 MAX_INGEST_CHARS = 20000
 _PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s.\-]?)?(?:\d[\s.\-]?){6,12}\d(?!\d)")
 _HANDLE_RE = re.compile(r"(?<![\w@])@([A-Za-z0-9_.]{2,30})")
@@ -95,42 +50,8 @@ _ADDRESS_RE = re.compile(
 _PIN_RE = re.compile(r"📍[ \t]*([^\n]+)(?:\n[ \t]*\(([^\n)]*)\))?")
 _MAX_ADDRESSES = 3
 
-# OCR confusions to try when a token doesn't look like a valid domain yet.
 _OCR_FIXES = [("rn", "m"), ("0", "o"), ("1", "l"), ("|", "l"), ("5", "s"), ("vv", "w")]
-MAX_UPLOAD = 30 * 1024 * 1024  # 30 MiB
-_IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
-
-
-async def _read_upload_bounded(file: UploadFile, max_bytes: int, empty_msg: str = "empty upload") -> bytes:
-    """Read an uploaded file in 64 KiB chunks, aborting immediately if size exceeds ``max_bytes``."""
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(65536)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > max_bytes:
-            raise HTTPException(status_code=413, detail=f"file exceeds {max_bytes} bytes")
-        chunks.append(chunk)
-    raw = b"".join(chunks)
-    if not raw:
-        raise HTTPException(status_code=400, detail=empty_msg)
-    return raw
-
-
-# --------------------------------------------------------------------------- #
-# Entity extraction (+ fuzzy URL correction)
-# --------------------------------------------------------------------------- #
 def _fix_url(raw: str, host: str) -> Optional[str]:
-    """Return ``raw`` with an OCR-corrected host that resolves to a real registrable domain, else None.
-
-    Applied even when the raw host already 'looks like' a domain, because OCR often turns a real
-    domain into a *different, still-valid-looking* one (``rnicrosoft.com`` for ``microsoft.com``,
-    ``paypa1.com`` for ``paypal.com``). We keep both raw and fixed so the URL/brand analyzers can
-    score whichever is the real destination — but we only emit the correction when it validates
-    to a registrable domain, so noise corrections that resolve to nothing are dropped.
-    """
     fixed = host
     for bad, good in _OCR_FIXES:
         fixed = fixed.replace(bad, good)
@@ -141,8 +62,7 @@ def _fix_url(raw: str, host: str) -> Optional[str]:
 
 
 def extract_entities(text: str) -> dict:
-    """Extract URLs (raw + OCR-corrected), phones and handles from noisy text."""
-    text = (text or "")[:MAX_INGEST_CHARS]  # bound work on huge OCR/paste blobs
+    text = (text or "")[:MAX_INGEST_CHARS]
     urls: list[str] = []
     seen: set[str] = set()
     for m in _URL_RE.finditer(_EMAIL_RE.sub(lambda e: " " * len(e.group()), text)):
@@ -160,7 +80,6 @@ def extract_entities(text: str) -> dict:
 
 
 def extract_addresses(text: str) -> list[str]:
-    """Street addresses and 📍 locations, skipping the buyer's own [right] lines."""
     text = "\n".join(ln for ln in (text or "")[:MAX_INGEST_CHARS].splitlines() if not ln.lstrip().startswith("[right]"))
     found: list[str] = []
     for m in _PIN_RE.finditer(text):
@@ -181,9 +100,6 @@ def _url_item(url: str, source: str) -> UrlItem:
                    scheme=href.split("://", 1)[0])
 
 
-# --------------------------------------------------------------------------- #
-# Artifact construction
-# --------------------------------------------------------------------------- #
 def _artifact_from_text(
     text: str,
     source_type: SourceType,
@@ -218,7 +134,6 @@ def _artifact_from_text(
 
 
 def evidence_text(art) -> str:
-    """Screenshot -> one '[side] text' line per turn; anything else -> subject + body as-is."""
     if art.turns:
         base = "\n".join(f"[{t.side}] {line}" for t in art.turns for line in t.text.split("\n"))
     else:
@@ -235,14 +150,12 @@ def looks_like_product(artifact: EmailArtifact) -> bool:
 
 
 def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailArtifact:
-    """Build an artifact from already-extracted text (pasted content / tests). No OCR."""
     return _artifact_from_text(text, source_type, raw_size=len(text.encode("utf-8", "ignore")))
 
 
 def ingest_url(url: str) -> EmailArtifact:
-    """Build an artifact from a bare URL the user pasted."""
     art = _artifact_from_text(url, SourceType.URL, raw_size=len(url))
-    if not art.urls:  # ensure the URL is present even if it didn't match the loose regex
+    if not art.urls:
         art.urls = [_url_item(url, "user")]
     return art
 
@@ -254,7 +167,6 @@ def ingest_image(
     *,
     skip_cloud_ocr: bool = False,
 ) -> EmailArtifact:
-    """OCR a screenshot into an artifact. Requires an installed OCR engine (optional extra)."""
     image_sha256 = hashlib.sha256(data).hexdigest()
 
     image, theme = _preprocess(data, config) if config.ocr.preprocess else (data, "unknown")
@@ -300,7 +212,6 @@ def ingest_image(
 
 
 def _merge_vietqr(artifact: EmailArtifact, qr_strings: list[str]) -> list[str]:
-    """Decode VietQR / MoMo payment QR strings onto ``artifact.vietqr`` and return remaining strings."""
     if not qr_strings:
         return []
     existing = {
@@ -325,7 +236,6 @@ def _merge_vietqr(artifact: EmailArtifact, qr_strings: list[str]) -> list[str]:
 
 
 def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
-    """Add URLs recovered from decoded QR codes as UrlItem(source='qr')."""
     if not qr_strings:
         return
     existing = {u.href for u in artifact.urls}
@@ -357,7 +267,6 @@ def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:
 
 
 def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
-    """Fold an inferred sender (@handle / phone) into handles/phones so analyzers see it."""
     if not sender:
         return
     if sender.startswith("@"):
@@ -368,11 +277,7 @@ def _merge_sender(artifact: EmailArtifact, sender: Optional[str]) -> None:
             artifact.phones.append(sender)
 
 
-# --------------------------------------------------------------------------- #
-# Preprocessing + OCR engines (all optional, guarded)
-# --------------------------------------------------------------------------- #
 def _preprocess(data: bytes, config: Config):
-    """Upscale / (invert if dark) / denoise / threshold with OpenCV. Returns (image, theme)."""
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
@@ -381,22 +286,20 @@ def _preprocess(data: bytes, config: Config):
         if arr is None:
             return data, "unknown"
         h, w = arr.shape[:2]
-        if max(h, w) < 1000:  # upscale small mobile screenshots
+        if max(h, w) < 1000:
             scale = 1000 / max(h, w)
             arr = cv2.resize(arr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
         theme = "dark" if float(arr.mean()) < config.ocr.dark_luminance_threshold else "light"
         if theme == "dark":
-            arr = cv2.bitwise_not(arr)  # white-on-dark -> dark-on-light for THRESH_BINARY
+            arr = cv2.bitwise_not(arr)
         arr = cv2.fastNlMeansDenoising(arr, h=10)
         arr = cv2.adaptiveThreshold(arr, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11)
         return arr, theme
-    except Exception as exc:  # noqa: BLE001 — preprocessing is best-effort
-        log.debug("preprocess skipped: %s", exc)
+    except Exception:  # noqa: BLE001 — preprocessing is best-effort
         return data, "unknown"
 
 
 def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
-    """(width, height) px of the OCR'd image (token bbox space), for sender/bubble attribution."""
     shape = getattr(image, "shape", None)
     if shape:
         return int(shape[1]), int(shape[0])
@@ -455,8 +358,7 @@ def _rapidocr_tokens(
             return None
         med = statistics.median(confs) if confs else None
         return tokens, med
-    except Exception as exc:  # noqa: BLE001
-        log.debug("rapidocr skipped: %s", exc)
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -504,8 +406,7 @@ def _tesseract_tokens(
             return None
         med = statistics.median(confs) if confs else None
         return tokens, med
-    except Exception as exc:  # noqa: BLE001
-        log.debug("tesseract skipped: %s", exc)
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -547,8 +448,7 @@ def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
         data = resp.json()
         txt = ((data.get("message") or {}).get("content") or "").strip()
         return txt or None
-    except Exception as exc:  # noqa: BLE001
-        log.debug("ollama vision ocr skipped: %s", exc)
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -583,8 +483,7 @@ def _run_ocr(
         try:
             tokens = _datalab_tokens(raw, size)
             res_ocr = OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("datalab OCR failed, falling back: %s", exc)
+        except Exception:  # noqa: BLE001
             warnings.append(
                 "Cloud OCR (Datalab) tạm lỗi/hết quota — hệ thống tự chuyển fallback để không gián đoạn phân tích VietQR/AI Vision/văn bản."
             )
@@ -639,10 +538,6 @@ def _run_ocr(
 
 
 def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
-    """Datalab cloud OCR (same SDK as master-thpt). Sends the original bytes, not the binarised copy.
-
-    One token per layout block (≈ one chat bubble), rescaled into ``size`` so side attribution works.
-    """
     import tempfile
     from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
@@ -662,7 +557,6 @@ def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> li
 
 
 def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:
-    """Leaf blocks of Datalab JSON -> tokens; bbox ``[x0, y0, x1, y1]`` in page space -> ``(x, y, w, h)``."""
     import html as _html
 
     out: list[OcrToken] = []
@@ -692,7 +586,6 @@ def _datalab_blocks(doc: dict, size: tuple[Optional[int], Optional[int]]) -> lis
 
 
 def _decode_qr(data: bytes, config: Config) -> list[str]:
-    """Decode QR codes from the ORIGINAL colour image (thresholding destroys finder patterns)."""
     if config.ocr.decode_qr_lib == "pyzbar":
         try:
             from io import BytesIO
@@ -702,8 +595,8 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
 
             out = [r.data.decode("utf-8", "replace") for r in zbar_decode(Image.open(BytesIO(data)))]
             return [s for s in out if s]
-        except Exception as exc:  # noqa: BLE001 — fall through to OpenCV
-            log.debug("pyzbar QR decode failed: %s", exc)
+        except ImportError:
+            pass
     try:
         import cv2  # type: ignore
         import numpy as np  # type: ignore
@@ -725,175 +618,5 @@ def _decode_qr(data: bytes, config: Config) -> list[str]:
             if val:
                 results = [val]
         return results
-    except Exception as exc:  # noqa: BLE001 — best-effort
-        log.debug("OpenCV QR decode failed: %s", exc)
+    except Exception:  # noqa: BLE001 — best-effort
         return []
-
-
-
-
-# --------------------------------------------------------------------------- #
-# Endpoints: upload -> intake -> full static chain (assessor). Ported from scop3/api/app.py.
-# --------------------------------------------------------------------------- #
-
-def _respond(artifact: EmailArtifact, result: AnalysisResult) -> JSONResponse:
-    remember(artifact, result)
-    payload = {"id": artifact.artifact_id, "result": result.model_dump(mode="json")}
-    if artifact.image_sha256:  # OCR metadata (not part of the AnalysisResult)
-        payload["ocr"] = {
-            "engine": artifact.ocr_engine, "confidence": artifact.ocr_confidence,
-            "theme": artifact.ocr_theme, "sender_hint": artifact.sender_hint,
-        }
-    return JSONResponse(payload)
-
-
-@router.post("/analyze")
-async def analyze(file: UploadFile = File(...)) -> JSONResponse:
-    from roles.guardrail.main import analyze_bytes
-    raw = await _read_upload_bounded(file, MAX_UPLOAD)
-    cfg = settings_store.effective()
-    try:
-        artifact, result = await run_in_threadpool(analyze_bytes, raw, cfg, source_path=file.filename)
-    except Exception as exc:  # noqa: BLE001
-        log.exception("analysis failed")
-        raise HTTPException(status_code=422, detail=f"could not analyze: {exc}") from exc
-    return await run_in_threadpool(_respond, artifact, result)
-
-
-@router.post("/scan/url")
-async def scan_url(url: str = Form(...)) -> JSONResponse:
-    from roles.guardrail.main import analyze_artifact
-    url = (url or "").strip()
-    if not url:
-        raise HTTPException(status_code=400, detail="empty url")
-    cfg = settings_store.effective()
-
-    def _run() -> JSONResponse:
-        artifact = ingest_url(url)
-        result = analyze_artifact(artifact, cfg)
-        return _respond(artifact, result)
-
-    try:
-        return await run_in_threadpool(_run)
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=f"could not analyze url: {exc}") from exc
-
-
-@router.post("/scan/image")
-async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
-    from roles.guardrail.main import analyze_artifact
-    raw = await _read_upload_bounded(file, MAX_UPLOAD)
-    cfg = settings_store.effective()
-    try:
-        artifact = await run_in_threadpool(ingest_image, raw, SourceType.CHAT, cfg)
-    except RuntimeError as exc:  # no OCR engine installed — actionable, not a 500
-        raise HTTPException(status_code=501, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=422, detail=f"could not OCR image: {exc}") from exc
-    return await run_in_threadpool(lambda: _respond(artifact, analyze_artifact(artifact, cfg)))
-
-
-@router.post("/cases/{session_id}/evidence")
-async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
-                       text: Optional[str] = Form(None), url: Optional[str] = Form(None),
-                       product: bool = Form(False)) -> JSONResponse:
-    from roles.guardrail.main import analyze_artifact
-    """Add ONE piece of evidence to a case: a file (screenshot / .eml / .txt), pasted text, or a URL.
-
-    Each is normalised by its own intake path, analysed on its own, and stored with both the tagged
-    text (for the extractor) and the full structured artifact. A URL is analysed statically — it is
-    never visited. Works without the chat assistant.
-    """
-    given = [x for x in (file, (text or "").strip(), (url or "").strip()) if x]
-    if len(given) != 1:
-        raise HTTPException(status_code=400, detail="send exactly one of: file, text, url")
-    cfg = settings_store.effective()
-
-    raw: Optional[bytes] = None
-    name = ""
-    ctype = ""
-    if file is not None:
-        raw = await _read_upload_bounded(file, min(MAX_UPLOAD, cfg.assistant.max_upload_bytes))
-        name = file.filename or "upload"
-        ctype = (file.content_type or "").lower()
-
-    def _process() -> JSONResponse:
-        store = open_session_store()
-        try:
-            if store.get_session(session_id) is None:
-                raise HTTPException(status_code=404, detail="unknown session")
-            bytes_ref = None
-            if url and url.strip():
-                from detectors.web_live import page_text
-                page = page_text(url.strip(), cfg)
-                artifact = ingest_text(f"{url.strip()}\n{page}", SourceType.URL) if page else ingest_url(url.strip())
-                kind, ev_name = "url", url.strip()[:200]
-            elif text and text.strip():
-                artifact, kind, ev_name = ingest_text(text.strip(), SourceType.CHAT), "text", "pasted text"
-            else:
-                assert raw is not None
-                ev_name = name
-                lname = name.lower()
-                if ctype.startswith("image/") or lname.endswith(_IMAGE_EXT):
-                    try:
-                        sig = inspect.signature(ingest_image)
-                        if "skip_cloud_ocr" in sig.parameters or any(
-                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                        ):
-                            artifact = ingest_image(raw, SourceType.CHAT, cfg, skip_cloud_ocr=product)
-                        else:
-                            artifact = ingest_image(raw, SourceType.CHAT, cfg)
-                    except RuntimeError as exc:  # no OCR engine installed
-                        raise HTTPException(status_code=501, detail=str(exc)) from exc
-                    kind = "image"
-                    if product:
-                        artifact.product_photo = True
-                        sha = artifact.image_sha256 or ""
-                        if cfg.assistant.allow_network:
-                            with ThreadPoolExecutor(max_workers=2) as pool:
-                                f_web = pool.submit(reverse_image, raw, sha)
-                                f_vis = pool.submit(inspect_product_image, raw, sha, cfg)
-                                try:
-                                    status, detail, pages = f_web.result()
-                                    artifact.image_web = {"status": status, "detail": detail, "pages": pages}
-                                except Exception as exc:  # noqa: BLE001
-                                    artifact.image_web = {"status": "tool_error", "detail": type(exc).__name__, "pages": []}
-                                try:
-                                    artifact.product_vision = f_vis.result()
-                                except Exception as exc:  # noqa: BLE001
-                                    artifact.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
-                        else:
-                            artifact.image_web = {"status": "not_checked", "detail": "tắt mạng", "pages": []}
-                            artifact.product_vision = {"status": "not_checked", "detail": "tắt mạng"}
-                    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-                    ref = MEDIA_DIR / f"{artifact.artifact_id}.img"
-                    ref.write_bytes(raw)
-                    bytes_ref = str(ref)
-                elif ctype.startswith("audio/") or lname.endswith(AUDIO_EXTENSIONS):
-                    try:
-                        artifact = ingest_audio(raw, name, cfg, content_type=ctype)
-                    except ValueError as exc:
-                        raise HTTPException(status_code=413 if "15MB" in str(exc) else 400, detail=str(exc)) from exc
-                    except RuntimeError as exc:
-                        raise HTTPException(status_code=501, detail=str(exc)) from exc
-                    kind = "audio"
-                elif lname.endswith((".eml", ".msg")):
-                    artifact, kind = parse_bytes(raw, source_path=name), "eml"
-                else:
-                    artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
-            result = analyze_artifact(artifact, cfg)
-            remember(artifact, result)
-            store.add_attachment(
-                session_id, artifact.artifact_id, ev_name, kind,
-                sha256=artifact.image_sha256 or (hashlib.sha256(raw).hexdigest() if (kind == "audio" and raw is not None) else None),
-                bytes_ref=bytes_ref,
-                text=evidence_text(artifact),
-                artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
-                result_json=result.model_dump_json())
-            verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
-            return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind, "verdict": verdict,
-                                 "score": result.score})
-        finally:
-            store.close()
-
-    return await run_in_threadpool(_process)

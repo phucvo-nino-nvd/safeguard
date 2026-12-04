@@ -1,12 +1,3 @@
-"""Layout heuristics over OCR tokens: reading order, sender attribution, chat-bubble sides.
-
-Pure Python (operates on :class:`~scop3.ingest.ocr_types.OcrToken` lists — no numpy/opencv), so
-it runs and is fully unit-testable on the base install. Deliberately heuristic, not ML: chat
-screenshots have a predictable shape (a header with the contact/handle at the very top, then
-message lines), which is enough to (a) put tokens back in reading order and (b) guess who the
-message is *from* so the scam/intel analyzers can reason about an anomalous sender.
-"""
-
 from __future__ import annotations
 
 import re
@@ -24,7 +15,6 @@ def _center_y(t: OcrToken) -> float:
 
 
 def group_lines(tokens: list[OcrToken]) -> list[list[OcrToken]]:
-    """Cluster tokens into lines by vertical proximity; each line sorted left-to-right."""
     toks = [t for t in tokens if t.text and t.text.strip()]
     if not toks:
         return []
@@ -47,7 +37,6 @@ def group_lines(tokens: list[OcrToken]) -> list[list[OcrToken]]:
 
 
 def reading_order(tokens: list[OcrToken]) -> str:
-    """Reconstruct human reading order (top-to-bottom, left-to-right) as text."""
     lines = group_lines(tokens)
     return "\n".join(
         " ".join(t.text.strip() for t in line if t.text.strip()) for line in lines
@@ -55,11 +44,6 @@ def reading_order(tokens: list[OcrToken]) -> str:
 
 
 def sender_hint(tokens: list[OcrToken], image_height: Optional[int]) -> Optional[str]:
-    """Best-effort sender from the top ~18% of the image (the chat header).
-
-    Prefers an ``@handle``, then a phone number, then the first non-timestamp header line.
-    Returns None when nothing plausible is in the header region.
-    """
     if not tokens or not image_height:
         return None
     top = [t for t in tokens if _center_y(t) < image_height * 0.18 and t.text and t.text.strip()]
@@ -81,13 +65,6 @@ def sender_hint(tokens: list[OcrToken], image_height: Optional[int]) -> Optional
 
 
 def chat_turns(tokens: list[OcrToken], image_width: Optional[int]) -> list[tuple[str, str]]:
-    """Split a chat screenshot into turns ``(side, text)`` by horizontal alignment.
-
-    Messenger/Zalo/iMessage put the other party's bubbles against the LEFT edge and the
-    uploader's against the RIGHT; timestamps / system notices are centred. Each line is
-    classified by which edge it hugs (gap difference > 8% of the width), and consecutive
-    lines on the same side are merged into one turn. Lines that hug neither edge -> ``center``.
-    """
     if not tokens or not image_width:
         return []
     margin = 0.08 * image_width

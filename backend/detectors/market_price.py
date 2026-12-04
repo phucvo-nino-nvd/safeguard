@@ -1,5 +1,3 @@
-"""Deterministic market-price valuation via hybrid web search + VND extraction."""
-
 from __future__ import annotations
 
 import re
@@ -50,7 +48,6 @@ _ACCESSORY_TITLE = re.compile(
 
 
 def _clean_product_name(name: str) -> str:
-    """Strip listing fluff and embedded price tokens, normalize spaces, and cap at 60 chars."""
     s = _PRICE_TOKEN_RE.sub(" ", name or "")
     s = _FLUFF_RE.sub(" ", s)
     s = re.sub(r"[\s,|:/\-]+$", "", re.sub(r"^[\s,|:/\-]+", "", s))
@@ -58,7 +55,6 @@ def _clean_product_name(name: str) -> str:
 
 
 def build_queries(product: str, deal_type: str) -> list[str]:
-    """Build market-price web search queries tailored to the product and deal type."""
     clean = _clean_product_name(product) or (product or "").strip()
     if deal_type == "lodging":
         return [f"giá phòng {clean} 1 đêm", f"đặt phòng {clean} giá bao nhiêu"]
@@ -66,7 +62,6 @@ def build_queries(product: str, deal_type: str) -> list[str]:
 
 
 def extract_vnd_amounts(text: str) -> list[int]:
-    """Extract plausible non-overlapping VND price integers (100k..500M) from text."""
     folded_raw, nfc = fold_vi(text or "")
     folded = folded_raw.lower()
     used_spans: list[tuple[int, int]] = []
@@ -127,7 +122,6 @@ def extract_price_samples(
     asking_price_vnd: int,
     deal_type: str = "other",
 ) -> list[dict]:
-    """Deduplicate search hits, drop accessory/outlier prices, and emit one median sample per URL."""
     seen: set[str] = set()
     samples: list[dict] = []
     upper = max(500_000_000, asking_price_vnd * 10)
@@ -165,7 +159,6 @@ def check_market_price(
     facts: Optional[TransactionFacts],
     config: Config,
 ) -> tuple[list[Finding], list[Check]]:
-    """Compare seller asking price against deterministic web search market samples."""
     if (
         facts is None
         or facts.product is None

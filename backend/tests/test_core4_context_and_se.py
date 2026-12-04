@@ -1,6 +1,3 @@
-"""Tests for Issue #5 (Core #4): contextual deposit softening, lodging fraud rules,
-seller-only manipulation cue grounding, and overlap deduplication."""
-
 from __future__ import annotations
 
 import json
@@ -14,9 +11,9 @@ from common.config import Config
 from roles.guardrail.rules import detect_transaction
 from common.schema import Category, Finding, Severity
 from common.schema import Fact, ManipulationCue, TransactionFacts
-from common.llm import MockLlmClient
+from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
@@ -67,9 +64,6 @@ def _addr_result(eid: str, *, check: str = "geocode", status: str = "ok") -> Ana
     )
 
 
-# --------------------------------------------------------------------------- #
-# 1. Contextual deposit softening for non-lodging (trusted ThinkPad shop)
-# --------------------------------------------------------------------------- #
 def test_trusted_shop_small_hold_deposit_softens_to_low_risk(tmp_path):
     eid = "e_shop_tp"
     facts = TransactionFacts(
@@ -125,7 +119,6 @@ def test_contextual_deposit_negative_controls_stay_medium_or_high():
         seller_requests=[F("cọc giữ máy", "cọc trước 500k giữ máy cuối tuần qua lấy")],
     )
 
-    # 1) place_reviews hit -> not softened
     complaint_checks = [
         Check(target="123 Lê Thanh Nghị", kind="address", check="geocode", status="ok"),
         Check(target="123 Lê Thanh Nghị", kind="address", check="place_reviews", status="hit"),
@@ -134,19 +127,16 @@ def test_contextual_deposit_negative_controls_stay_medium_or_high():
     dep1 = next(f for f in f1 if f.id == "TXN_DEPOSIT_BEFORE_INSPECTION")
     assert dep1.severity in (Severity.MEDIUM, Severity.HIGH)
 
-    # 2) high deposit (3,000,000 > 1,000,000 and > 15%) -> not softened
     high_dep = {**base, "deposit": F("3 triệu", "cọc trước 3tr"), "deposit_vnd": 3_000_000}
     ok_checks = [Check(target="123 Lê Thanh Nghị", kind="address", check="geocode", status="ok")]
     f2 = detect_transaction(TransactionFacts(**high_dep), checks=ok_checks)
     dep2 = next(f for f in f2 if f.id == "TXN_DEPOSIT_BEFORE_INSPECTION")
     assert dep2.severity in (Severity.MEDIUM, Severity.HIGH)
 
-    # 3) no verified address check -> not softened
     f3 = detect_transaction(TransactionFacts(**base), checks=None)
     dep3 = next(f for f in f3 if f.id == "TXN_DEPOSIT_BEFORE_INSPECTION")
     assert dep3.severity in (Severity.MEDIUM, Severity.HIGH)
 
-    # 4) in-person inspection phrasing carried inside deposit_reason (when payment_method is None) still softens
     from_reason = TransactionFacts(
         deal_type="electronics",
         product=F("ThinkPad T14"),
@@ -159,7 +149,6 @@ def test_contextual_deposit_negative_controls_stay_medium_or_high():
     dep4 = next(f for f in detect_transaction(from_reason, checks=ok_checks) if f.id == "TXN_DEPOSIT_BEFORE_INSPECTION")
     assert dep4.severity == Severity.LOW and dep4.confidence == 0.45
 
-    # 5) Truncated quote 'giữ máy cuối tuần qua shop' + verified shop address still softens; 'không cho qua shop' blocks softening
     short_reason = TransactionFacts(
         deal_type="electronics",
         product=F("ThinkPad T14"),
@@ -186,7 +175,6 @@ def test_contextual_deposit_negative_controls_stay_medium_or_high():
     assert "TXN_AVOIDS_MEETING" in f5_bad
     assert f5_bad["TXN_DEPOSIT_BEFORE_INSPECTION"].severity == Severity.HIGH
 
-    # 6) Extractor deterministic fallback captures 'qua shop xem máy trực tiếp' when LLM omitted it
     extracted = ex.extract(
         {
             "e1": "Bán ThinkPad T14 giá 12tr, cọc trước 500k giữ máy cuối tuần qua shop xem máy trực tiếp thoải mái."
@@ -203,9 +191,6 @@ def test_contextual_deposit_negative_controls_stay_medium_or_high():
     assert any("qua shop xem máy" in c.quote.lower() for c in extracted.seller_claims)
 
 
-# --------------------------------------------------------------------------- #
-# 2. Lodging-specific rules
-# --------------------------------------------------------------------------- #
 def test_lodging_personal_account_and_urgent_deposit_raise_high_risk(tmp_path):
     eid = "e_hotel_scam"
     q_holder = "STK 09123456789 chủ TK NGUYEN VAN TUAN"
@@ -280,9 +265,6 @@ def test_lodging_benign_corporate_account_without_urgency_raises_no_lodging_or_d
     assert "TXN_DEPOSIT_BEFORE_INSPECTION" not in ids
 
 
-# --------------------------------------------------------------------------- #
-# 3. Extractor grounding of manipulation_cues, carry-over, and _infer_deal_type
-# --------------------------------------------------------------------------- #
 def test_extract_grounds_seller_cues_drops_buyer_and_hallucinated_and_carries_over():
     ev = {
         "e1": (
@@ -304,9 +286,9 @@ def test_extract_grounds_seller_cues_drops_buyer_and_hallucinated_and_carries_ov
         "manipulation_cues": [
             {"technique": "artificial_scarcity", "source": "e1", "quote": "[left] Chỉ còn đúng 1 máy cuối cùng thôi bạn"},
             {"technique": "unverified_upfront", "source": "e1", "quote": "Chuyển khoản trước 500k giữ máy cuối tuần qua lấy nha"},
-            {"technique": "time_pressure", "source": "e1", "quote": "Đừng hối mình nữa nhé"},  # from [right] buyer line!
-            {"technique": "time_pressure", "source": "e1", "quote": "[right] Đừng hối mình nữa nhé"},  # explicit [right]
-            {"technique": "authority_spoof", "source": "e1", "quote": "Shop uy tín bảo hành 10 năm"},  # hallucinated
+            {"technique": "time_pressure", "source": "e1", "quote": "Đừng hối mình nữa nhé"},
+            {"technique": "time_pressure", "source": "e1", "quote": "[right] Đừng hối mình nữa nhé"},
+            {"technique": "authority_spoof", "source": "e1", "quote": "Shop uy tín bảo hành 10 năm"},
         ],
     }
     facts = ex.extract(ev, _client(reply), model="m")
@@ -320,7 +302,6 @@ def test_extract_grounds_seller_cues_drops_buyer_and_hallucinated_and_carries_ov
         ("unverified_upfront", "Chuyển khoản trước 500k giữ máy cuối tuần qua lấy nha"),
     ]
 
-    # Carry-over when follow-up LLM reply omits fields while quotes stay in evidence
     followup = ex.extract(ev, _client({}), model="m", previous=facts)
     assert followup.deal_type == "electronics"
     assert followup.deposit_reason.quote == "giữ máy cuối tuần qua lấy"
@@ -351,9 +332,6 @@ def test_infer_deal_type_fallback_for_lodging_rental_and_electronics():
     assert elec_facts.deal_type == "electronics"
 
 
-# --------------------------------------------------------------------------- #
-# 4. _drop_overlaps across _FAMILY and all 6 TXN_SE_* rules
-# --------------------------------------------------------------------------- #
 def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     engine = am.RiskEngine(Config())
 
@@ -380,7 +358,6 @@ def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     kept1 = am._drop_overlaps([(f_pressure, None), (f_se_dup, None)], engine)
     assert [f.id for f in kept1] == ["TXN_PRESSURE"]
 
-    # Distinct phrase: TXN_SE_TIME_PRESSURE survives and drops duplicate CONTENT_URGENCY
     f_se_distinct = Finding(
         id="TXN_SE_TIME_PRESSURE",
         analyzer="transaction",

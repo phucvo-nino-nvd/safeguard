@@ -1,5 +1,3 @@
-"""Offline tests for Issue #8: parallel case lookups + 8s timeout, local OCR fallback."""
-
 from __future__ import annotations
 
 import sys
@@ -19,7 +17,7 @@ from api.router import app
 from common.config import Config
 from common.schema import Fact, TransactionFacts
 from common.schema import OcrToken
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def _fact(value: str, quote: str | None = None, source: str = "e1") -> Fact:
@@ -39,9 +37,6 @@ def _setup_case(tmp_path, facts: TransactionFacts | None = None):
     return cfg, store, sid
 
 
-# --------------------------------------------------------------------------- #
-# 1. Parallel Case Lookups + Hard Timeout
-# --------------------------------------------------------------------------- #
 def test_assess_case_runs_lookups_in_parallel(tmp_path, monkeypatch):
     facts = TransactionFacts(
         product=_fact("ThinkPad T14"),
@@ -155,9 +150,6 @@ def test_assess_case_times_out_slow_bank_lookup_emits_tool_error(tmp_path, monke
         store.close()
 
 
-# --------------------------------------------------------------------------- #
-# 2. Local Offline OCR Fallback Order
-# --------------------------------------------------------------------------- #
 def _png_bytes(width: int = 200, height: int = 100) -> bytes:
     img = np.full((height, width, 3), 240, dtype=np.uint8)
     ok, buf = cv2.imencode(".png", img)
@@ -171,7 +163,6 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
     cfg.assistant.allow_cloud_ocr = False
     cfg.assistant.backend = "openrouter"
 
-    # 1) RapidOCR wins when available
     monkeypatch.setattr(
         im,
         "_rapidocr_tokens",
@@ -185,7 +176,6 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
     assert res1.mean_confidence == pytest.approx(0.85)
     assert "Cọc 500k" in res1.text
 
-    # 2) Tesseract runs when RapidOCR returns None
     monkeypatch.setattr(im, "_rapidocr_tokens", lambda r, size: None)
     monkeypatch.setattr(
         im,
@@ -197,7 +187,6 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
     assert res2.mean_confidence == pytest.approx(0.72)
     assert res2.text == "STK"
 
-    # 3) Ollama Vision runs ONLY when backend == "ollama"
     monkeypatch.setattr(im, "_tesseract_tokens", lambda img, r, size: None)
     monkeypatch.setattr(im, "_ollama_vision_ocr", lambda r, c: "Chuyển khoản 1tr" if c.assistant.backend == "ollama" else None)
 
@@ -210,7 +199,6 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
     assert res3.text == "Chuyển khoản 1tr"
     assert res3.mean_confidence is None
 
-    # 4) None when all unavailable
     monkeypatch.setattr(im, "_ollama_vision_ocr", lambda r, c: None)
     res4 = im._run_ocr(None, cfg, "light", raw)
     assert res4.engine is None
@@ -229,7 +217,6 @@ def test_rapidocr_tokens_and_bboxes_rescale(monkeypatch):
     monkeypatch.setattr(im, "_RAPID_OCR", None)
     monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=FakeRapidOCR))
 
-    # Rescale 200x100 -> 1000x500 (5x)
     out = im._rapidocr_tokens(raw, (1000, 500))
     assert out is not None
     toks, med = out
@@ -282,7 +269,6 @@ def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
     assert toks[0].bbox == (20, 10, 60, 24)
     assert med == pytest.approx(0.85)
 
-    # Ollama vision OCR gating
     cfg = Config()
     cfg.assistant.backend = "openrouter"
     assert im._ollama_vision_ocr(raw, cfg) is None
@@ -309,9 +295,6 @@ def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
     assert posted[-1][1]["think"] is False
 
 
-# --------------------------------------------------------------------------- #
-# 3. Requirements split check
-# --------------------------------------------------------------------------- #
 def test_requirements_local_and_railway_split():
     backend_dir = Path(__file__).resolve().parent.parent
     safeguard_dir = backend_dir.parent
@@ -324,12 +307,9 @@ def test_requirements_local_and_railway_split():
     assert "pytesseract" not in railway_req.lower()
 
 
-# --------------------------------------------------------------------------- #
-# 5. Ollama Diagnostics, Thinking-Model Toggle & Model Discovery
-# --------------------------------------------------------------------------- #
 def test_format_client_error_diagnostics():
     import requests
-    from common.llm import _format_client_error
+    from common.llm.main import _format_client_error
 
     resp_404 = SimpleNamespace(
         status_code=404,
@@ -371,27 +351,26 @@ def test_format_client_error_diagnostics():
 
 
 def test_ollama_payload_disables_thinking_for_thinking_models():
-    from common.llm import LlmClient
+    from common.llm.local import LocalClient
 
     cfg = Config()
     cfg.assistant.backend = "ollama"
     cfg.assistant.model = "qwen3.5:4b"
-    payload_qwen3 = LlmClient(cfg)._ollama_payload([{"role": "user", "content": "hi"}], None, None, stream=False)
+    payload_qwen3 = LocalClient(cfg).payload([{"role": "user", "content": "hi"}], None, None, stream=False)
     assert payload_qwen3["think"] is False
 
     cfg.assistant.model = "llama3.1"
-    payload_llama = LlmClient(cfg)._ollama_payload([{"role": "user", "content": "hi"}], None, None, stream=False)
+    payload_llama = LocalClient(cfg).payload([{"role": "user", "content": "hi"}], None, None, stream=False)
     assert "think" not in payload_llama
 
 
 def test_settings_ollama_models_endpoint(monkeypatch):
     import requests
-    import roles.investigator.chat as inv_main
 
     cfg = Config()
     cfg.assistant.backend = "ollama"
     cfg.assistant.base_url = "http://localhost:11434"
-    monkeypatch.setattr(inv_main.settings_store, "effective", lambda: cfg)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
 
     monkeypatch.setattr(
         requests,

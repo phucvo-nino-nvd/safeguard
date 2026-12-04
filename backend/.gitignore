@@ -1,5 +1,6 @@
 # runtime state (recreated automatically) — ship only the curated datasets
 common/data/*
+common/store/data/
 !common/data/official_domains.yaml
 !common/data/feeds_snapshot.jsonl
 eval/datasets/*

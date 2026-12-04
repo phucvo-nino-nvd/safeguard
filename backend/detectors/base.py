@@ -1,15 +1,3 @@
-"""The analyzer contract.
-
-Every analyzer is a small class that takes an immutable :class:`EmailArtifact` plus the
-:class:`Config` and returns a list of :class:`Finding`. Analyzers never mutate the artifact
-and never talk to each other — that decoupling is what lets them run in any order (or in
-parallel) and be tested in isolation.
-
-Analyzers **degrade gracefully**: if an optional dependency or network egress is missing,
-they emit an ``INFO`` finding explaining what was skipped rather than raising. The pipeline
-records this in ``AnalysisResult.analyzer_status``.
-"""
-
 from __future__ import annotations
 
 from typing import Optional
@@ -19,7 +7,6 @@ from common.schema import Category, Finding, Severity
 
 
 class BaseAnalyzer:
-    """Base class for all analyzers."""
 
     name: str = "base"
     category: Category = Category.OTHER

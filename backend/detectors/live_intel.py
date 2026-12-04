@@ -194,7 +194,6 @@ def _nominatim(query: str) -> Optional[dict]:
 
 
 def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
-    """(status, detail, province, province code). status: ok = found on the map, miss = not found, tool_error."""
     q = " ".join(_NOISE.sub(" ", place).split())
     norm_key = q.lower()
     cached = _geo.get(norm_key)
@@ -224,7 +223,6 @@ _PLACE_FIELDS = ",".join(f"places.{f}" for f in (
 
 
 def place_search(query: str) -> tuple[str, list[dict]]:
-    """Google Places text search: (status, places). Uses GOOGLE_PLACE_API_KEY, falling back to GOOGLE_VISION_API_KEY."""
     place_key = os.environ.get("GOOGLE_PLACE_API_KEY")
     key = place_key or os.environ.get("GOOGLE_VISION_API_KEY")
     if not key:

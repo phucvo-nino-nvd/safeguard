@@ -1,26 +1,3 @@
-"""Assessor: fold findings into one auditable verdict + run the full static chain.
-
-Ported from ``scop3/scoring/risk_engine.py`` (RiskEngine) and the second half of
-``scop3/pipeline.py`` (``analyze_artifact``: intake artifact -> detectors -> score -> IOCs).
-Original RiskEngine notes:
-Explainable risk scoring: many findings -> one auditable 0-100 verdict.
-
-The analyst needs a number *and* the "why". Two design choices deliver that:
-
-- **Noisy-OR combination.** Each finding is treated as an independent piece of evidence with
-  a probability-like weight ``p = severity_points * confidence * category_weight / 100``.
-  The overall risk is ``1 - Π(1 - p_i)``. This is bounded to [0, 1], monotonic (more evidence
-  never lowers the score), and has natural diminishing returns — ten weak signals don't
-  masquerade as one catastrophic one, and a single ``critical`` still dominates.
-
-- **Additive attribution.** The final score is decomposed back onto the categories by their
-  marginal contribution (score minus the score you'd get with that category removed), then
-  renormalised to sum to the total. That yields the "top contributing factors" a report can
-  show without hand-waving.
-
-An optional data-driven score can be reported *alongside* (never instead of) the rules score.
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,18 +9,13 @@ from math import prod
 from pathlib import Path
 from typing import Optional, Union
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
-
 from common.threat_feeds import ThreatIntelStore
 from common.config import Config
-from common.logging import get_logger
-from roles.guardrail.explore import based_on, exploration_checks, exploration_finding, explore_case
-from roles.guardrail.report import CSP, render_report
+from roles.guardrail.explore import based_on, exploration_checks, exploration_finding
 from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, TransferGate, Verdict)
 from common.schema import AuthorshipResult, Category, Finding, Severity
-from common import settings_store
+from common import config as settings
 from common.textutils import defang, fold_vi, match_phrases
 from roles.guardrail.rules import KEYWORD_GUESSES, _SAFE_PAYMENT, detect, detect_transaction
 from detectors.market_price import check_market_price
@@ -52,19 +24,13 @@ from roles.extractor.main import parse_bytes, parse_file
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
 from detectors.websearch import web_search
-from store.main import SessionStore, get_artifact, open_session_store, remember
+from common.store.main import SessionStore
 
-log = get_logger("risk_engine")
-router = APIRouter(tags=["assessor"])
 
-# Single source of truth for the optional trained-model location (writer in
-# eval/benchmark.py and reader here must agree, regardless of CWD).
 MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
 _LIVE_LOOKUP_TIMEOUT = 8.0
 _BOOT = str(time.time())
 
-# ponytail: verifiers for these are not wired yet; replace with their real NO_MATCH /
-# NOT_CHECKED / TOOL_ERROR statuses when they are.
 NOT_CHECKED = ["bank_account_reputation", "market_price", "reverse_image"]
 
 _KEY_FACTS = ("product", "asking_price", "payment_method")
@@ -80,8 +46,6 @@ _NO_SIGNS_SUMMARY = ("Chưa thấy dấu hiệu rủi ro nào. Vẫn chỉ trả
 _OFFICIAL_SUMMARY = ("Link thuộc trang chính thức của nền tảng và chưa thấy dấu hiệu rủi ro. "
                      "Chỉ thanh toán ngay trên trang hoặc ứng dụng đó, đừng chuyển khoản riêng cho ai.")
 
-# Generic analyzer findings that describe the same KIND of signal as a transaction rule (or as each
-# other). Only within a family, and only on the same words, is a finding a duplicate.
 _FAMILY = {
     "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
     "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
@@ -98,7 +62,6 @@ class RiskEngine:
         self.sev_points = config.scoring.severity_points
         self.weights = config.scoring.weights
 
-    # -- per-finding probability-like weight ---------------------------------
     def _finding_p(self, f: Finding) -> float:
         points = float(self.sev_points.get(f.severity, 0.0))
         weight = float(self.weights.get(self._cat_value(f.category), 1.0))
@@ -125,7 +88,6 @@ class RiskEngine:
         per_finding = {id(f): self._finding_p(f) for f in findings}
         final_score = round(100.0 * self._noisy_or(list(per_finding.values())), 1)
 
-        # Group by category for attribution.
         by_cat: dict[str, list[Finding]] = {}
         for f in findings:
             by_cat.setdefault(self._cat_value(f.category), []).append(f)
@@ -193,11 +155,6 @@ class RiskEngine:
 
 
 def feature_vector(findings: list[Finding], config: Config) -> dict[str, float]:
-    """Flat features for the OPTIONAL ML classifier (trained in eval/benchmark.py).
-
-    Deliberately simple and interpretable: per-category max severity rank + finding count.
-    Reported *alongside* the rules score, never replacing it.
-    """
     feats: dict[str, float] = {}
     for c in (c.value for c in Category):
         cat_findings = [f for f in findings if f.category == c]
@@ -207,12 +164,8 @@ def feature_vector(findings: list[Finding], config: Config) -> dict[str, float]:
     return feats
 
 
-# --------------------------------------------------------------------------- #
-# Full static chain (was scop3/pipeline.py)
-# --------------------------------------------------------------------------- #
 def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
-    """Run every enabled analyzer over an artifact and fold the findings into a verdict."""
-    config = config or settings_store.effective()
+    config = config or settings.effective()
     findings, status, authorship = detect(artifact, config)
 
     ml_score = None
@@ -225,8 +178,6 @@ def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -
     )
     result.source_type = artifact.source_type
     result.iocs = _extract_iocs(artifact, findings)
-    log.info("analyzed %s [%s] -> %s (%.1f)", artifact.artifact_id, result.source_type,
-             result.verdict, result.score)
     return result
 
 
@@ -245,7 +196,6 @@ def analyze_bytes(
 
 
 def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
-    """Collect residual IOCs, annotated with the reputation threat_intel recorded (None = not looked up)."""
     from roles.guardrail.iocs import extract_iocs
 
     seen = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
@@ -253,10 +203,6 @@ def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
 
 
 def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float]:
-    """Load a persisted sklearn model (trained by eval/benchmark.py) if present.
-
-    Reported *alongside* the rules score, never instead of it. Absent model -> None.
-    """
     if not MODEL_PATH.is_file():
         status["ml"] = "skipped:no trained model"
         return None
@@ -275,22 +221,16 @@ def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float
         return None
 
 
-# --------------------------------------------------------------------------- #
-# Case-level assessment (a session = one purchase)
-# --------------------------------------------------------------------------- #
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
-    """Per-evidence analysis: cached upload-time result, else re-run on the stored structured artifact
-    (links from QR codes, OCR meta...), else — for rows stored before that existed — on the text."""
     from roles.extractor.main import ingest_text, refresh_entities
 
-    hit = get_artifact(att["artifact_id"])
-    if hit is None and (saved := store.get_result_json(session_id, att["artifact_id"])):
-        hit = (None, AnalysisResult.model_validate_json(saved))
-    live_skipped = hit is not None and hit[1].analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
+    saved = store.get_result_json(session_id, att["artifact_id"])
+    hit = AnalysisResult.model_validate_json(saved) if saved else None
+    live_skipped = hit is not None and hit.analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     page_links = att.get("kind") == "url" and bool(raw) and len(json.loads(raw).get("urls") or []) > 1
     if hit is not None and not (live_skipped and config.assistant.allow_network) and not page_links:
-        return hit[1]
+        return hit
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
     if raw:
@@ -303,7 +243,6 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
         artifact.urls = artifact.urls[:1]
         store.set_evidence(session_id, att["artifact_id"], att.get("text") or "", artifact.model_dump_json())
     result = analyze_artifact(artifact, config)
-    remember(artifact, result)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
     return result
 
@@ -328,7 +267,6 @@ def _read_page(
 
 
 def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) -> bool:
-    """Fetch page text for any bare URL attachments so extraction only runs once."""
     if not (config.assistant.allow_network or config.web_live.allow_network):
         return False
     hydrated = False
@@ -341,17 +279,13 @@ def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) ->
 
 def _reextract(store: SessionStore, session_id: str, config: Config, only: set[str]) -> None:
     from roles.extractor.main import extract_session
-    from common.llm import make_client
+    from common.llm.main import make_client
     if not store.get_facts(session_id):
         return
-    try:
-        extract_session(store, session_id, make_client(config), config.assistant.model, only)
-    except Exception as exc:  # noqa: BLE001
-        log.debug("re-extract after page read failed: %s", exc)
+    extract_session(store, session_id, make_client(config), config.assistant.model, only)
 
 
 def _quotes(f: Finding) -> list[str]:
-    """The words an analyzer matched (phrases, the suspicious host), to point at in the evidence."""
     ev = f.evidence or {}
     out = [q for q in (ev.get("matched_phrases") or []) if isinstance(q, str)]
     return out + ([ev["host"]] if isinstance(ev.get("host"), str) else [])
@@ -372,7 +306,7 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
             notes = (f.evidence or {}).get("phrase_notes") or {}
             where.setdefault(f.id, []).extend(
                 Location(evidence_id=a["artifact_id"], file=a.get("filename"), quote=q, note=notes.get(q)) for q in qs)
-    for f in findings:  # transaction rules cite their facts' source + quote
+    for f in findings:
         for c in (f.evidence or {}).get("facts", []):
             where.setdefault(f.id, []).append(
                 Location(evidence_id=c["source"], file=files.get(c["source"]), quote=c["quote"]))
@@ -389,7 +323,6 @@ _AGE = {"WEB_DOMAIN_YOUNG": "hit", "WEB_DOMAIN_AGE": "no_match",
 
 
 def _vision_detail(ev: dict) -> Optional[str]:
-    """Summarize AI Vision condition, visible defects, missing angles, and authenticity flags."""
     if ev.get("status") != "ok":
         return None
     parts: list[str] = []
@@ -516,13 +449,6 @@ def _area_key(area: str) -> str:
 
 
 def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngine) -> list[Finding]:
-    """Drop a generic finding when ALL the words it matched, in its evidence, already sit inside a
-    quote of a transaction finding or a stronger generic finding of the SAME family.
-
-    ``tagged`` = (finding, evidence_id) for per-evidence findings, (finding, None) for transaction
-    ones. Transaction findings are never dropped: one seller sentence can carry two different
-    signals ("cọc trước …, kẻo người khác mua"), which word overlap alone would wrongly merge.
-    """
     def spots(f: Finding, ev: Optional[str]) -> list[tuple[str, str]]:
         if ev is None:
             return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
@@ -545,7 +471,6 @@ def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngi
 
 
 def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
-    """Same cue on several screenshots of one chat is one signal, not several (noisy-OR would stack it)."""
     best: dict[str, Finding] = {}
     for f in findings:
         if f.id not in best or engine._finding_p(f) > engine._finding_p(best[f.id]):
@@ -554,7 +479,6 @@ def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
 
 
 def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
-    """Collect decoded VietQR payloads from stored artifacts, attaching _source and _quote."""
     out: list[dict] = []
     for a in atts:
         raw = store.get_artifact_json(session_id, a["artifact_id"])
@@ -573,7 +497,6 @@ def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> lis
 
 
 def _case_product_visions(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
-    """Collect stored AI Vision product inspection reports (status=='ok') with provenance."""
     out: list[dict] = []
     for a in atts:
         raw = store.get_artifact_json(session_id, a["artifact_id"])
@@ -593,7 +516,6 @@ def _case_product_visions(store: SessionStore, session_id: str, atts: list[dict]
 
 
 def _vietqr_checks(vietqrs: list[dict], findings: list[Finding]) -> list[Check]:
-    """Emit one Check(kind='vietqr', check='vietqr') per decoded VietQR."""
     hit = any(f.id in ("TXN_VIETQR_AMOUNT_MISMATCH", "TXN_VIETQR_ACCOUNT_MISMATCH") for f in findings)
     out: list[Check] = []
     for q in vietqrs:
@@ -631,7 +553,6 @@ def bank_account_reputation(
     vietqrs: list[dict],
     config: Config,
 ) -> tuple[list[Finding], list[Check]]:
-    """Two-tier reputation check for receiving bank accounts (offline SQLite -> optional web search)."""
     accounts: dict[str, dict] = {}
 
     def register(raw_acct: Optional[str], bank_name: Optional[str], eid: Optional[str], quote: Optional[str]) -> None:
@@ -779,7 +700,6 @@ def bank_account_reputation(
 
 
 def _channel_checks(facts: Optional[TransactionFacts], findings: list[Finding]) -> list[Check]:
-    """Emit Check(kind='channel', check='channel_trust') when channel metadata was extracted."""
     if facts is None or facts.channel_profile is None:
         return []
     ch = facts.channel_profile
@@ -806,7 +726,6 @@ def _transfer_gate(
     facts: Optional[TransactionFacts],
     vietqrs: list[dict],
 ) -> Optional[TransferGate]:
-    """Build the pre-transfer decision gate when payment/deposit/STK/VietQR signals exist."""
     txn_triggers = {
         "TXN_DEPOSIT_BEFORE_INSPECTION",
         "TXN_HIGH_DEPOSIT_RATIO",
@@ -932,11 +851,6 @@ def _keyword_guesses(tagged: list, read_by_llm: set) -> list:
 
 
 def assess_steps(store: SessionStore, session_id: str, config: Config):
-    """Fold every piece of evidence + the latest extracted facts into one case verdict.
-
-    Deterministic, no LLM call: it reads what the evidence upload and /extract stored.
-    Generator: yields each stage ("detect", "lookup", "score") as it starts, returns the CaseAssessment.
-    """
     yield "detect"
     atts = store.get_attachments(session_id)
     engine = RiskEngine(config)
@@ -1034,7 +948,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
                                 and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
                                                   _SAFE_PAYMENT))
     if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
-        verdict = CaseVerdict.HIGH_RISK  # a critical sign alone stops the deal (noisy-OR caps it near 59)
+        verdict = CaseVerdict.HIGH_RISK
     elif scored.score >= config.scoring.suspicious_threshold:
         verdict = CaseVerdict.SUSPICIOUS
     elif scored.score < config.scoring.low_risk_threshold and (official_listing or (facts is not None and not stale)):
@@ -1090,121 +1004,3 @@ def case_json(store: SessionStore, session_id: str, config: Config) -> str:
 
 def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     return CaseAssessment.model_validate_json(case_json(store, session_id, config))
-
-
-# --------------------------------------------------------------------------- #
-# Endpoints
-# --------------------------------------------------------------------------- #
-
-@router.get("/result/{artifact_id}")
-def result(artifact_id: str) -> JSONResponse:
-    pair = get_artifact(artifact_id)
-    if pair is None:
-        raise HTTPException(status_code=404, detail="unknown or expired artifact id")
-    return JSONResponse(pair[1].model_dump(mode="json"))
-
-
-@router.get("/assess/{session_id}", response_model=CaseAssessment)
-def assess(session_id: str) -> Response:
-    store = open_session_store()
-    try:
-        if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
-        return Response(case_json(store, session_id, settings_store.effective()), media_type="application/json")
-    finally:
-        store.close()
-
-
-@router.get("/assess/{session_id}/stream")
-def assess_stream(session_id: str) -> StreamingResponse:
-    store = open_session_store()
-    if store.get_session(session_id) is None:
-        store.close()
-        raise HTTPException(status_code=404, detail="unknown session")
-    steps = case_steps(store, session_id, settings_store.effective())
-
-    def gen():
-        try:
-            while True:
-                yield f"data: {json.dumps({'type': 'status', 'stage': 'assessing', 'name': next(steps)})}\n\n"
-        except StopIteration as stop:
-            yield f'data: {{"type": "case", "assessment": {stop.value}}}\n\n'
-        except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
-            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
-        finally:
-            yield "data: [DONE]\n\n"
-            store.close()
-
-    return StreamingResponse(gen(), media_type="text/event-stream")
-
-
-@router.post("/cases/{session_id}/explore")
-def explore(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
-        nodes = explore_case(store, session_id, settings_store.effective())
-        return JSONResponse({"nodes": nodes})
-    finally:
-        store.close()
-
-
-@router.post("/cases/{session_id}/evidence/{artifact_id}/product")
-def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
-    from detectors.live_intel import reverse_image
-    from detectors.vision_inspect import inspect_product_image
-
-    cfg = settings_store.effective()
-    if not cfg.assistant.allow_network:
-        raise HTTPException(status_code=409, detail="Cần bật kết nối mạng để tìm ảnh trùng và soi tình trạng máy.")
-    store = open_session_store()
-    try:
-        att = next((a for a in store.get_attachments(session_id)
-                    if a["artifact_id"] == artifact_id and a.get("bytes_ref")), None)
-        saved = store.get_artifact_json(session_id, artifact_id) if att else None
-        if not att or not saved:
-            raise HTTPException(status_code=404, detail="không tìm thấy ảnh")
-        raw = Path(att["bytes_ref"]).read_bytes()
-        artifact = EmailArtifact.model_validate_json(saved)
-        sha = artifact.image_sha256 or att.get("sha256") or ""
-        status, detail, pages = reverse_image(raw, sha)
-        artifact.product_photo = True
-        artifact.image_web = {"status": status, "detail": detail, "pages": pages}
-        artifact.product_vision = inspect_product_image(raw, sha, cfg)
-        store.set_evidence(session_id, artifact_id, att.get("text") or "", artifact.model_dump_json())
-        result = analyze_artifact(artifact, cfg)
-        remember(artifact, result)
-        store.set_result_json(session_id, artifact_id, result.model_dump_json())
-        return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
-    finally:
-        store.close()
-
-
-@router.get("/cases/{session_id}/explore")
-def get_explore(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        explored = store.get_exploration(session_id)
-        fresh = bool(explored) and explored["based_on"] == based_on(store, session_id)
-        return JSONResponse({"nodes": explored["nodes"] if fresh else [], "fresh": fresh})
-    finally:
-        store.close()
-
-
-@router.get("/assess/{session_id}/report", response_class=HTMLResponse)
-def assess_report(session_id: str) -> HTMLResponse:
-    """The case verdict as a page: reasons with locations + the evidence with suspicious words marked."""
-    store = open_session_store()
-    try:
-        if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
-        atts = store.get_attachments(session_id)
-        versions = store.get_facts(session_id)
-        facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
-        vietqrs = _case_vietqrs(store, session_id, atts)
-        assessment = cached_case(store, session_id, settings_store.effective())
-        html = render_report(assessment, atts, facts=facts, vietqrs=vietqrs)
-    finally:
-        store.close()
-    return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})

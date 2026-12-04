@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 import api.router as api_main
-import store.main as store_main
+import common.store.main as store_main
 from api.router import app
 
 

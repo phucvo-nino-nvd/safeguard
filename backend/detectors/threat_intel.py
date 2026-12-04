@@ -1,12 +1,3 @@
-"""Threat-intel analyzer: cross-check the artifact's indicators against reputation data.
-
-Thin analyzer over :class:`~common.threat_feeds.ThreatIntelStore`. It pulls the domains,
-URLs and IPs out of any artifact (email, OCR'd chat, web) and asks the offline-first store for
-their reputation. Malicious hits are strong signals; allowlist hits are informational (they
-never *lower* the score — structure still rules); unresolvable IPs are reported as such, never
-as clean. Optional keyed APIs and geo-IP enrich but are never required.
-"""
-
 from __future__ import annotations
 
 import re
@@ -95,7 +86,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
                 id="INTEL_SKIPPED", severity=Severity.INFO,
                 title="Bỏ qua tra cứu bổ sung",
                 description=reason,
-                evidence={"enable": "run `scop3 feeds update` and keep data/scop3_intel.sqlite writable"},
+                evidence={"enable": "keep store/data/threat_intel.sqlite writable"},
                 confidence=1.0, tags=["intel", "degraded"],
             )]
 
@@ -216,7 +207,6 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             recommendation="Mở các trang đó đọc kỹ nội dung tố cáo trước khi giao dịch." if scored else None,
         )
 
-    # ------------------------------------------------------------------ #
     def _check_domains(self, artifact, store) -> list[Finding]:
         out: list[Finding] = []
         seen: set[str] = set()
@@ -327,7 +317,6 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         return out
 
     def _image_vision(self, artifact) -> list[Finding]:
-        """Emit INFO vision inspection finding and score only explicit authenticity flags."""
         vis = getattr(artifact, "product_vision", None)
         if not vis:
             return []
@@ -373,7 +362,6 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         return out
 
     def _check_phones(self, artifact, rec: _Recorded) -> list[Finding]:
-        """Check extracted phones against the offline blacklist and abnormal prefix rules."""
         out: list[Finding] = []
         for phone in dict.fromkeys(artifact.phones):
             rep = rec.lookup_phone(phone)

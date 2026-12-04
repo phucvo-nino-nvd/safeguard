@@ -1,5 +1,3 @@
-"""Regression tests for defects found in the v3 adversarial review (keep them fixed)."""
-
 from __future__ import annotations
 
 import tempfile
@@ -23,15 +21,12 @@ def _sev(text: str, fid: str):
     return None
 
 
-# -- scam-pattern false positives on legitimate messages ---------------------
 def test_legit_courier_notice_not_high():
-    # a real courier notice links to the courier's OWN domain -> not HIGH
     assert _sev("Viettel Post: Đơn hàng của bạn giao không thành công, chúng tôi sẽ giao lại vào ngày mai. "
                 "Tra cứu tại https://viettelpost.com.vn/tra-cuu", "SCAM_PARCEL_SMISHING") != "high"
 
 
 def test_legit_bank_alert_not_high():
-    # a real bank alert ('verify your account') with an on-brand link -> not HIGH without a hard tell
     assert _sev("Vietcombank: Phát hiện giao dịch bất thường trên tài khoản của bạn. "
                 "Vui lòng xác minh tài khoản tại https://www.vietcombank.com.vn", "SCAM_BANK_OTP") != "high"
 
@@ -43,9 +38,8 @@ def test_real_smishing_still_high():
     assert (f.severity if isinstance(f.severity, str) else f.severity.value) == "high"
 
 
-# -- ReDoS: adversarial delimiter-free token must not hang -------------------
 def test_url_extraction_is_not_redos_prone():
-    adversarial = "a." * 40000 + "!"  # 80k chars, the quadratic-backtracking trigger
+    adversarial = "a." * 40000 + "!"
     start = time.time()
     extract_entities(adversarial)
     assert time.time() - start < 1.0
@@ -53,25 +47,24 @@ def test_url_extraction_is_not_redos_prone():
 
 def test_fuzzy_correction_survived_regex_hardening():
     urls = extract_entities("rnicrosoft-verify.com và paypa1.c0m và 1.99 USD")["urls"]
-    assert any("microsoft-verify.com" in u for u in urls)  # rn->m
-    assert any("paypal.com" in u for u in urls)            # digit-TLD fix
-    assert not any("1.99" in u for u in urls)              # price not a URL
+    assert any("microsoft-verify.com" in u for u in urls)
+    assert any("paypal.com" in u for u in urls)
+    assert not any("1.99" in u for u in urls)
 
 
-# -- threat-intel robustness -------------------------------------------------
 def test_snapshot_bootstrap_skips_malformed_line():
     from common.threat_feeds import ThreatIntelStore
 
     with tempfile.TemporaryDirectory() as d:
         snap = Path(d) / "snap.jsonl"
-        snap.write_text('{"value": 12345, "kind": "domain"}\n'          # non-string value
+        snap.write_text('{"value": 12345, "kind": "domain"}\n'
                         '{"value": "evil.example", "verdict": "malicious"}\n', encoding="utf-8")
         cfg = load_config()
         cfg.threat_intel.db_path = str(Path(d) / "t.sqlite")
         cfg.threat_intel.snapshot_path = str(snap)
         store = ThreatIntelStore(cfg)
         try:
-            store.connect()  # must not raise on the bad line
+            store.connect()
             assert store.stats()["total"] == 1
             assert store.lookup_domain("evil.example")["reputation"] == "malicious"
         finally:
@@ -112,15 +105,14 @@ def test_phishstats_csv_keeps_comma_urls_whole():
     store = ThreatIntelStore(load_config())
     rows = list(store._parse_feed("phishstats", _Resp()))
     urls = [r[0] for r in rows if r[1] == "url"]
-    assert "https://login.fake/verify?ref=abc,uid=999" in urls  # not truncated at the comma
+    assert "https://login.fake/verify?ref=abc,uid=999" in urls
 
 
-# -- web_live peer-IP helper + SSRF resolve guard ----------------------------
 def test_safe_resolve_rejects_private_and_peer_ip_is_graceful():
     from detectors.web_live import WebLiveAnalyzer, _peer_ip
 
     az = WebLiveAnalyzer()
-    assert az._safe_resolve("127.0.0.1") is None        # loopback rejected
-    assert az._safe_resolve("169.254.169.254") is None  # cloud metadata rejected
-    assert az._safe_resolve("8.8.8.8") == ["8.8.8.8"]   # public literal ok
-    assert _peer_ip(object()) is None                    # never raises on a non-response
+    assert az._safe_resolve("127.0.0.1") is None
+    assert az._safe_resolve("169.254.169.254") is None
+    assert az._safe_resolve("8.8.8.8") == ["8.8.8.8"]
+    assert _peer_ip(object()) is None

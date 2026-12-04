@@ -1,17 +1,3 @@
-"""Keyless web search for the assistant, to cross-check domains/brands live.
-
-Two providers, no API key: **SearXNG** (a user-configured JSON endpoint, possibly self-hosted)
-and **DuckDuckGo HTML**. The public DuckDuckGo fetch goes through Scop3's SSRF-safe fetch
-(:meth:`~detectors.web_live.WebLiveAnalyzer._safe_fetch` — per-hop private-IP guard, size
-cap, no JS). ``searxng_url`` is UI-settable, so the SearXNG fetch refuses any host resolving to a
-private/internal address (unless the operator opts in with ``SCOP3_ALLOW_LOCAL_SEARXNG`` for a real
-localhost instance) and disables redirects — a settings value cannot be repointed at 127.0.0.1 /
-169.254.169.254 / RFC1918 to exfiltrate internal responses.
-
-Never raises — returns ``[]`` on any failure. The ``allow_web_search`` permission is enforced by
-the tool layer, not here.
-"""
-
 from __future__ import annotations
 
 import os
@@ -24,9 +10,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 from common.runtime import cache_get, cache_set, http_get
 from common.config import Config
 from common.domains import is_ip, is_private_ip
-from common.logging import get_logger
 
-log = get_logger("llm.websearch")
 
 _RESULT_A_RE = re.compile(r'result__a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 _SNIPPET_RE = re.compile(r'result__snippet[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
@@ -34,7 +18,6 @@ _TAG_RE = re.compile(r"<[^>]+>")
 
 
 def web_search(query: str, config: Config) -> list[dict]:
-    """Return ``[{title, url, snippet}]`` (best effort, never raises)."""
     ac = config.assistant
     q_norm = " ".join((query or "").split())
     limit = ac.max_search_results
@@ -55,12 +38,6 @@ def web_search(query: str, config: Config) -> list[dict]:
 
 
 def _searxng_host_allowed(host: Optional[str]) -> bool:
-    """Reject a SearXNG endpoint that resolves to a private/internal address (SSRF guard).
-
-    ``searxng_url`` is operator-settable from the UI, so a private host must not be dialed
-    unless the operator explicitly opts in via the ``SCOP3_ALLOW_LOCAL_SEARXNG`` env var (for a
-    genuine localhost self-hosted instance).
-    """
     if os.environ.get("SCOP3_ALLOW_LOCAL_SEARXNG"):
         return True
     if not host:
@@ -78,17 +55,14 @@ def _searxng_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bo
     base = config.assistant.searxng_url.rstrip("/")
     host = urlsplit(base if "://" in base else "http://" + base).hostname
     if not _searxng_host_allowed(host):
-        log.warning("searxng host %r blocked (private/internal); set SCOP3_ALLOW_LOCAL_SEARXNG to allow", host)
         return [], False
     url = f"{base}/search?{urlencode({'q': query, 'format': 'json'})}"
     try:
-        # allow_redirects=False: a public endpoint must not 30x us onto an internal address.
         r = http_get(url, timeout=config.web_live.request_timeout, allow_redirects=False,
                      headers={"User-Agent": config.web_live.user_agent})
         r.raise_for_status()
         results = r.json().get("results") or []
-    except Exception as exc:  # noqa: BLE001
-        log.debug("searxng search failed: %s", exc)
+    except Exception:  # noqa: BLE001
         return [], False
     return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": i.get("content", "")}
             for i in results[:limit]], True
@@ -115,7 +89,6 @@ def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict],
 
 
 def _unwrap(href: str) -> Optional[str]:
-    """DuckDuckGo wraps results as //duckduckgo.com/l/?uddg=<urlencoded>; unwrap to the real URL."""
     if "uddg=" in href:
         try:
             normalized = href if "://" in href else ("https:" + href if href.startswith("//") else "https://x" + href)

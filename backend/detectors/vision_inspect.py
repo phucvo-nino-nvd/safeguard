@@ -1,5 +1,3 @@
-"""OpenRouter multimodal VLM inspector strictly for seller product photos."""
-
 from __future__ import annotations
 
 import base64
@@ -29,7 +27,6 @@ _PROMPT = (
 
 
 class ProductVisionReport(BaseModel):
-    """Structured VLM inspection report for one uploaded product photo."""
 
     item_detected: str = ""
     visible_defects: list[str] = Field(default_factory=list)
@@ -40,12 +37,10 @@ class ProductVisionReport(BaseModel):
 
 
 def _prepare_image_bytes(data: bytes) -> tuple[bytes, str]:
-    """Downscale oversized images to max 1280px JPEG on a best-effort basis."""
     return prepare_vision_image(data, max_dim=1280, quality=85)
 
 
 def _parse_json_reply(content: str) -> ProductVisionReport:
-    """Extract JSON object from VLM reply (tolerating markdown fences) and validate."""
     text = (content or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
@@ -58,7 +53,6 @@ def _parse_json_reply(content: str) -> ProductVisionReport:
 
 
 def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
-    """Inspect a product photo via OpenRouter multimodal VLM with sha256 TTL caching."""
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return {"status": "not_checked", "detail": "thiếu OPENROUTER_API_KEY"}

@@ -6,10 +6,8 @@ from typing import Optional
 from typesafe_sdk import Noul, TypeSafeClient, TypeSafeError
 
 from common.config import Config
-from common.logging import get_logger
 from common.schema import ScamSignal
 
-log = get_logger(__name__)
 
 TASK = (
     "Evidence from a Vietnamese buyer-protection case: chats (screenshot lines tagged [left] = the other party, "
@@ -88,7 +86,6 @@ def judge_scams(evidence: dict[str, str], config: Config) -> tuple[list[ScamSign
             state={"task": TASK, "evidence": evidence}, questions=QUESTIONS, timeout=60,
         )
         signals = [ScamSignal(family=f, probability=round(res.nouls[f].noul, 3)) for f in QUESTIONS]
-    except (TypeSafeError, KeyError) as exc:
-        log.warning("scam judge failed: %s", exc)
+    except (TypeSafeError, KeyError):
         return [], None
     return signals, model

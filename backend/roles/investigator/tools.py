@@ -1,13 +1,3 @@
-"""Permissioned tool registry for the assistant.
-
-Each tool wraps an existing, safe Scop3 capability with a JSON schema (advertised to the model)
-and a **permission key**. Two gates apply before a tool runs: it must be listed in
-``config.assistant.allowed_tools`` AND pass :func:`_permitted` (its permission is on, and any
-network‑touching tool additionally requires the master ``allow_network``). The model is only
-shown schemas it is actually allowed to call, so it cannot even name a blocked tool. Tools never
-raise — they return ``{"error": ...}``.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -18,18 +8,13 @@ from urllib.parse import urlsplit
 from langchain_core.tools import BaseTool, StructuredTool
 
 from common.config import Config
-from common.logging import get_logger
 from roles.investigator.schema import Resolver, Tool
 
-log = get_logger("llm.tools")
 
 _SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
-# --------------------------------------------------------------------------- #
-# Helpers
-# --------------------------------------------------------------------------- #
 
 
 def _sev(f) -> str:
@@ -57,9 +42,6 @@ def _excerpt(html: str, limit: int = 600) -> str:
     return " ".join(text.split())[:limit]
 
 
-# --------------------------------------------------------------------------- #
-# Tool implementations
-# --------------------------------------------------------------------------- #
 def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.schema import SourceType
     from roles.extractor.main import ingest_text, ingest_url
@@ -68,22 +50,18 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     kind = (args.get("kind") or "text").lower()
     value = (args.get("value") or "").strip()
     aid = (args.get("artifact_id") or "").strip()
-    # An attached file is ALREADY analyzed: if an artifact_id is supplied (or kind=artifact),
-    # always return that stored analysis, whatever `kind` says — never re-analyze the filename
-    # sitting in `value` (that would score the literal string, not the email).
     if aid or kind == "artifact":
         rid = aid or value
-        pair = resolver(rid) if resolver else None
-        if not pair:
+        res = resolver(rid) if resolver else None
+        if not res:
             return {"error": f"unknown artifact_id {rid!r}; use the id from the attachments note"}
-        return _summarize(pair[1])
+        return _summarize(res)
     if kind == "url":
         return _summarize(analyze_artifact(ingest_url(value), config))
     if kind in ("eml", "email", "eml_base64"):
         raw = base64.b64decode(value) if kind == "eml_base64" else value.encode("utf-8", "ignore")
         return _summarize(analyze_bytes(raw, config)[1])
     return _summarize(analyze_artifact(ingest_text(value, SourceType.CHAT), config))
-
 
 
 def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
@@ -258,9 +236,6 @@ def _t_find_place(args: dict, config: Config, resolver: Resolver) -> dict:
     } for p in places]}
 
 
-# --------------------------------------------------------------------------- #
-# Registry + dispatch
-# --------------------------------------------------------------------------- #
 def _obj(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required}
 
@@ -345,14 +320,12 @@ def _permitted(tool: Tool, config: Config) -> bool:
 
 
 def enabled_tools(config: Config) -> list[dict]:
-    """Function schemas the model may call now (in allowed_tools AND permitted)."""
     ac = config.assistant
     return [{"name": t.name, "description": t.description, "parameters": t.parameters}
             for t in REGISTRY.values() if t.name in ac.allowed_tools and _permitted(t, config)]
 
 
 def call_tool(name: str, arguments: dict, config: Config, resolver: Resolver = None) -> dict:
-    """Run a tool if allowed + permitted; compact JSON result. Never raises."""
     tool = REGISTRY.get(name)
     if tool is None:
         return {"error": f"unknown tool: {name}"}
@@ -363,7 +336,6 @@ def call_tool(name: str, arguments: dict, config: Config, resolver: Resolver = N
     try:
         return tool.fn(arguments or {}, config, resolver)
     except Exception as exc:  # noqa: BLE001 — a tool must never crash the loop
-        log.debug("tool %s failed: %s", name, exc)
         return {"status": "tool_error", "detail": type(exc).__name__, "error": f"{type(exc).__name__}: {exc}"}
 
 

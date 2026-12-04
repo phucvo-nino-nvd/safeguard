@@ -1,11 +1,3 @@
-"""Persistent chat sessions + memory for the assistant (local SQLite).
-
-Mirrors :class:`~common.threat_feeds.ThreatIntelStore` (connect / _ensure_schema). Stores sessions, their message history, and file attachments (by ``artifact_id`` so
-a screenshot analysed once can be re-referenced in later turns). ``build_memory`` reconstructs the
-prior conversation for the model, prefixed with a note listing the artifacts it may analyze.
-The DB (``data/scop3_sessions.sqlite``) is auto-gitignored.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,37 +8,28 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from collections import OrderedDict
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Optional
 
-from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
 
 from common.config import ROOT, Config
-from common.logging import get_logger
-from common import settings_store
-from store.schema import SESSIONS_DDL
+from common import config as settings
+from common.store.schema import SESSIONS_DDL
 
 if TYPE_CHECKING:
     from common.schema import AnalysisResult
-    from common.schema import EmailArtifact
 
-log = get_logger("llm.sessions")
-MEDIA_DIR = ROOT / "data" / "sessions_media"
-CACHE_CAP = 64
-_IMAGE_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"GIF8", "image/gif"), (b"BM", "image/bmp"))
+MEDIA_DIR = ROOT / "store" / "data" / "sessions_media"
+CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
+RESULT_VERSION = 8
 _DB_INIT_LOCK = threading.Lock()
 _INITIALIZED_SESSION_DBS: set[str] = set()
-_CACHE_LOCK = threading.Lock()
-CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-RESULT_VERSION = 8
 
 class SessionStore:
     def __init__(self, config: Config):
@@ -63,8 +46,6 @@ class SessionStore:
                     or not self.db_path.is_file()
                     or self.db_path.stat().st_size == 0
                 )
-                # check_same_thread=False: an SSE generator is stepped across threadpool workers, so
-                # the connection outlives its creating thread.
                 conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
                 try:
                     conn.execute("PRAGMA journal_mode=WAL")
@@ -88,7 +69,7 @@ class SessionStore:
     def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(SESSIONS_DDL)
         have = {r[1] for r in conn.execute("PRAGMA table_info(attachments)")}
-        for col in ("text", "artifact", "result"):  # DBs created before these columns existed
+        for col in ("text", "artifact", "result"):
             if col not in have:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
         if "result_v" not in have:
@@ -101,7 +82,6 @@ class SessionStore:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sess_user ON sessions(user_id, updated)")
         conn.commit()
 
-    # -- sessions ------------------------------------------------------------
     def create_session(self, title: Optional[str] = None, *, titled: bool = False, sid: Optional[str] = None) -> dict:
         sid, now = sid or uuid.uuid4().hex[:16], _now()
         title = title or "New session"
@@ -203,7 +183,6 @@ class SessionStore:
             conn.commit()
 
     def _maybe_autotitle(self, conn: sqlite3.Connection, sid: str, role: str, content: Optional[str]) -> None:
-        """Name a still-default session after its first user message."""
         if role != "user" or not content:
             return
         row = conn.execute("SELECT title FROM sessions WHERE id=?", (sid,)).fetchone()
@@ -211,7 +190,6 @@ class SessionStore:
             conn.execute("UPDATE sessions SET title=? WHERE id=?",
                          (" ".join(content.split())[:48] or "New session", sid))
 
-    # -- messages ------------------------------------------------------------
     def add_message(self, sid: str, role: str, content: Optional[str] = None,
                     tool_calls: Optional[list] = None, tool_name: Optional[str] = None) -> None:
         conn = self.connect()
@@ -237,7 +215,6 @@ class SessionStore:
         return [{"role": r[0], "content": r[1], "tool_calls": json.loads(r[2]) if r[2] else None,
                  "tool_name": r[3], "created": r[4]} for r in rows]
 
-    # -- attachments ---------------------------------------------------------
     def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
                        sha256: Optional[str] = None, bytes_ref: Optional[str] = None,
                        text: Optional[str] = None, artifact_json: Optional[str] = None,
@@ -255,14 +232,13 @@ class SessionStore:
     def get_attachments(self, sid: str) -> list[dict]:
         rows = self.connect().execute(
             "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact FROM attachments "
-            "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()  # upload order (id is a random hex)
+            "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()
         return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
                  "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7],
                  "image": bool(r[5]), "boxes": json.loads(r[8]).get("ocr_boxes", []) if r[8] else []}
                 for r in rows]
 
     def get_artifact_json(self, sid: str, artifact_id: str) -> Optional[str]:
-        """The stored structured artifact (JSON) of one piece of evidence, if any."""
         r = self.connect().execute(
             "SELECT artifact FROM attachments WHERE session_id=? AND artifact_id=? AND artifact IS NOT NULL "
             "ORDER BY rowid DESC LIMIT 1", (sid, artifact_id)).fetchone()
@@ -286,7 +262,6 @@ class SessionStore:
                      (result_json, RESULT_VERSION, sid, artifact_id))
         conn.commit()
 
-    # -- extracted facts (versions) -----------------------------------------
     def add_facts(self, sid: str, based_on: list[str], facts_json: str, model: Optional[str]) -> dict:
         conn = self.connect()
         now = _now()
@@ -298,7 +273,6 @@ class SessionStore:
         return {"version": n, "created": now}
 
     def get_facts(self, sid: str) -> list[dict]:
-        """Every extraction of this session, oldest first; ``version`` is 1-based."""
         rows = self.connect().execute(
             "SELECT facts,created FROM facts WHERE session_id=? ORDER BY id", (sid,)).fetchall()
         return [{"version": i, "created": r[1], "facts": json.loads(r[0])} for i, r in enumerate(rows, 1)]
@@ -332,63 +306,23 @@ class SessionStore:
         conn.execute("INSERT OR REPLACE INTO assessments(session_id,stamp,data) VALUES(?,?,?)", (sid, stamp, data))
         conn.commit()
 
-    # -- memory --------------------------------------------------------------
-    def build_memory(self, sid: str) -> list[dict]:
-        """Reconstruct up to the last 16 turns as LLM messages, prefixed with an attachment note."""
-        raw_msgs = [m for m in self.get_messages(sid)[-16:] if m["role"] in ("user", "assistant", "tool")]
-        while raw_msgs and raw_msgs[0]["role"] == "tool":
-            raw_msgs.pop(0)
-        out: list[dict] = []
-        pending_tools = 0
-        for m in raw_msgs:
-            role = m["role"]
-            content = m.get("content") or ""
-            if role == "user":
-                pending_tools = 0
-                out.append({"role": "user", "content": content})
-            elif role == "assistant":
-                msg: dict = {"role": "assistant", "content": content}
-                if m.get("tool_calls"):
-                    msg["tool_calls"] = m["tool_calls"]
-                    pending_tools = len(m["tool_calls"])
-                else:
-                    pending_tools = 0
-                out.append(msg)
-            elif role == "tool":
-                if pending_tools > 0:
-                    pending_tools -= 1
-                    out.append({"role": "tool", "content": content[:800]})
-        attachments = self.get_attachments(sid)
-        if attachments:
-            note = "Attached evidence in <case>: " + ", ".join(
-                f"{a['artifact_id']} ({a['kind']}: {a['filename']})" for a in attachments
-            )
-            out.insert(0, {"role": "system", "content": note})
-        return out
 
+def get_result(artifact_id: str) -> "Optional[AnalysisResult]":
+    from common.schema import AnalysisResult
 
-# --------------------------------------------------------------------------- #
-# Analysed-artifact cache (was api/app.py _cache). In-memory ring, NOT persisted:
-# ponytail: lost on restart; persist AnalysisResult to SQLite when cases need multi-turn memory.
-# --------------------------------------------------------------------------- #
-_cache: "OrderedDict[str, tuple[EmailArtifact, AnalysisResult]]" = OrderedDict()
-
-
-def remember(artifact: "EmailArtifact", result: "AnalysisResult") -> None:
-    with _CACHE_LOCK:
-        _cache[artifact.artifact_id] = (artifact, result)
-        _cache.move_to_end(artifact.artifact_id)
-        while len(_cache) > CACHE_CAP:
-            _cache.popitem(last=False)
-
-
-def get_artifact(artifact_id: str) -> "Optional[tuple[EmailArtifact, AnalysisResult]]":
-    with _CACHE_LOCK:
-        return _cache.get(artifact_id)
+    store = open_session_store()
+    try:
+        user = CURRENT_USER.get()
+        r = store.connect().execute(
+            "SELECT a.result FROM attachments a JOIN sessions s ON s.id=a.session_id "
+            "WHERE a.artifact_id=? AND a.result IS NOT NULL AND a.result_v=? AND (? IS NULL OR s.user_id=?) "
+            "ORDER BY a.rowid DESC LIMIT 1", (artifact_id, RESULT_VERSION, user, user)).fetchone()
+    finally:
+        store.close()
+    return AnalysisResult.model_validate_json(r[0]) if r else None
 
 
 def cleanup_orphan_media(min_age_seconds: float = 60.0) -> int:
-    """Remove unreferenced files in MEDIA_DIR older than ``min_age_seconds``."""
     if not MEDIA_DIR.is_dir():
         return 0
     store = open_session_store()
@@ -424,103 +358,6 @@ def cleanup_orphan_media(min_age_seconds: float = 60.0) -> int:
 
 
 def open_session_store() -> SessionStore:
-    store = SessionStore(settings_store.effective())
+    store = SessionStore(settings.effective())
     store.connect()
     return store
-
-
-# --------------------------------------------------------------------------- #
-# Endpoints: session CRUD
-# --------------------------------------------------------------------------- #
-router = APIRouter(tags=["store"])
-
-
-@router.get("/assistant/sessions")
-def assistant_sessions() -> JSONResponse:
-    store = open_session_store()
-    try:
-        return JSONResponse({"sessions": store.list_sessions()})
-    finally:
-        store.close()
-
-
-@router.post("/assistant/sessions")
-def assistant_create_session(title: str = Form(None), id: str = Form(None, pattern=r"^[0-9a-f]{16}$")) -> JSONResponse:
-    store = open_session_store()
-    try:
-        return JSONResponse(store.create_session(title, sid=id))
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "session id taken")
-    finally:
-        store.close()
-
-
-@router.delete("/assistant/session/{session_id}")
-def assistant_delete_session(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        return JSONResponse({"deleted": session_id if store.delete_session(session_id) else None})
-    finally:
-        store.close()
-
-
-@router.get("/assistant/session/{session_id}")
-def assistant_get_session(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        s = store.get_session(session_id)
-        if not s:
-            raise HTTPException(status_code=404, detail="unknown session")
-        return JSONResponse({"session": s, "messages": store.get_messages(session_id),
-                             "attachments": store.get_attachments(session_id)})
-    finally:
-        store.close()
-
-
-@router.delete("/assistant/session/{session_id}/evidence/{attachment_id}")
-def delete_evidence(session_id: str, attachment_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        if not store.delete_attachment(session_id, attachment_id):
-            raise HTTPException(status_code=404, detail="unknown evidence")
-        return JSONResponse({"deleted": attachment_id})
-    finally:
-        store.close()
-
-
-@router.get("/assistant/session/{session_id}/evidence/{attachment_id}/image")
-def evidence_image(session_id: str, attachment_id: str) -> FileResponse:
-    store = open_session_store()
-    try:
-        att = next((a for a in store.get_attachments(session_id) if a["id"] == attachment_id), None)
-    finally:
-        store.close()
-    ref = Path(att["bytes_ref"]).resolve() if att and att["bytes_ref"] else None
-    if not ref or not ref.is_relative_to(MEDIA_DIR.resolve()) or not ref.is_file():
-        raise HTTPException(status_code=404, detail="no image for this evidence")
-    head = ref.read_bytes()[:12]
-    media = next((t for m, t in _IMAGE_MAGIC if head.startswith(m)), None)
-    if media is None and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
-        media = "image/webp"
-    if media is None:
-        raise HTTPException(status_code=415, detail="stored evidence is not an image")
-    return FileResponse(ref, media_type=media, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"})
-
-
-@router.patch("/assistant/session/{session_id}")
-async def assistant_rename_session(session_id: str, request: Request) -> JSONResponse:
-    try:
-        body = await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="invalid JSON body") from exc
-    title = (body or {}).get("title") if isinstance(body, dict) else None
-    if not title or not str(title).strip():
-        raise HTTPException(status_code=400, detail="title required")
-    store = open_session_store()
-    try:
-        if not store.rename_session(session_id, str(title)):
-            raise HTTPException(status_code=404, detail="unknown session")
-        return JSONResponse({"id": session_id, "title": store.get_session(session_id)["title"]})
-    finally:
-        store.close()
-

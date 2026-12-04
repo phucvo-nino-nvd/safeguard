@@ -1,14 +1,6 @@
-"""Configuration loading for Scop3.
-
-Precedence (low -> high): built-in defaults  <  ``config.yaml``  <  model env vars (``_ENV_MODELS``).
-
-Secrets (API keys) are **only ever** read from environment variables named in the config;
-they are never stored in ``config.yaml`` and never logged. This keeps the repo safe to
-publish under a real identity.
-"""
-
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -17,18 +9,13 @@ import yaml
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-# backend/common: config.yaml lives here and relative data paths (data/...) resolve against it.
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT.parent / ".env")
 
-# --------------------------------------------------------------------------- #
-# Typed config schema
-# --------------------------------------------------------------------------- #
 
 
 class AnalyzerToggles(BaseModel):
     url_analyzer: bool = True
-    # v3 multichannel analyzers
     scam_patterns: bool = True
     platform_verify: bool = True
     web_live: bool = True
@@ -36,7 +23,6 @@ class AnalyzerToggles(BaseModel):
 
 
 class ScoringConfig(BaseModel):
-    # Category weights: how much each analyzer's signal counts toward the 0-100 score.
     weights: dict[str, float] = Field(
         default_factory=lambda: {
             "header": 1.0,
@@ -50,7 +36,6 @@ class ScoringConfig(BaseModel):
             "intel": 1.35,
         }
     )
-    # Points contributed by a finding of each severity (pre-weight).
     severity_points: dict[str, float] = Field(
         default_factory=lambda: {
             "info": 0.0,
@@ -60,7 +45,6 @@ class ScoringConfig(BaseModel):
             "critical": 55.0,
         }
     )
-    # Verdict thresholds on the final 0-100 score.
     low_risk_threshold: float = 10.0
     suspicious_threshold: float = 25.0
     likely_phishing_threshold: float = 60.0
@@ -82,44 +66,40 @@ class UrlAnalyzerConfig(BaseModel):
 
 
 class OcrConfig(BaseModel):
-    """OCR ingest for chat / social / web screenshots. Engines are optional (heavy)."""
 
-    preprocess: bool = True          # OpenCV/Pillow: upscale, denoise, contrast, deskew
-    enable_qr: bool = True           # decode QR codes in the image (quishing)
-    decode_qr_lib: str = "opencv"    # 'opencv' (no extra dep) | 'pyzbar' (needs zbar system lib)
-    dark_luminance_threshold: int = 110  # mean luminance below this -> treat as dark theme, invert
-    low_ocr_threshold: float = 0.45  # below this mean confidence -> emit OCR_LOW_CONFIDENCE
-    confidence_floor: float = 0.6    # lowest multiplier applied to findings on very poor OCR
+    preprocess: bool = True
+    enable_qr: bool = True
+    decode_qr_lib: str = "opencv"
+    dark_luminance_threshold: int = 110
+    low_ocr_threshold: float = 0.45
+    confidence_floor: float = 0.6
 
 
 class WebLiveConfig(BaseModel):
-    """Live web analysis; each check individually gated."""
 
     allow_network: bool = False
-    enable_dns: bool = True          # only fires when allow_network is also true
-    enable_rdap: bool = True         # domain age via RDAP (free, no key)
-    enable_crtsh: bool = True        # Certificate Transparency via crt.sh (free JSON)
-    enable_tls: bool = True          # TLS cert issuer/dates
-    enable_fetch: bool = True        # SAFE static GET: no JS, no form submit, size-capped
+    enable_dns: bool = True
+    enable_rdap: bool = True
+    enable_crtsh: bool = True
+    enable_tls: bool = True
+    enable_fetch: bool = True
     request_timeout: float = 6.0
-    crtsh_timeout: float = 20.0     # crt.sh routinely needs ~10s
+    crtsh_timeout: float = 20.0
     max_fetch_bytes: int = 1_500_000
     max_redirects: int = 5
     user_agent: str = "Scop3/0.2 (+defensive-anti-fraud; contact: local)"
 
 
 class PlatformVerifyConfig(BaseModel):
-    """Official-domain verification + typosquat generation."""
 
     official_domains_path: str = "data/official_domains.yaml"
-    enable_live_check: bool = True  # DNS/RDAP check of which typosquats are registered
+    enable_live_check: bool = True
     max_permutations: int = 64
 
 
 class ThreatIntelConfig(BaseModel):
-    """Offline-first reputation. Local SQLite is always used; keyed APIs are opt-in."""
 
-    db_path: str = "data/scop3_intel.sqlite"
+    db_path: str = "store/data/threat_intel.sqlite"
     snapshot_path: str = "data/feeds_snapshot.jsonl"
     user_agent: str = "Scop3/0.2 (+defensive-anti-fraud)"
     feeds: list[str] = Field(default_factory=lambda: [
@@ -129,15 +109,9 @@ class ThreatIntelConfig(BaseModel):
 
 
 class AssistantConfig(BaseModel):
-    """Optional local-LLM phishing analyst. Everything OFF by default; egress gated.
-
-    A UI settings panel edits a runtime JSON overlay (``settings_path``) applied on top of this
-    — see ``common.settings_store``. API keys come only from the environment (OPENAI_API_KEY,
-    OPENROUTER_API_KEY); the panel cannot set keys.
-    """
 
     enable_assistant: bool = True
-    backend: str = "openrouter"             # 'openrouter' | 'ollama' | 'openai' | 'mock'
+    backend: str = "openrouter"
     model: str = "openai/gpt-oss-120b"
     vision_model: str = "qwen3.5:4b"
     cloud_vision_model: str = "google/gemini-3.5-flash-lite"
@@ -150,26 +124,23 @@ class AssistantConfig(BaseModel):
     num_ctx: int = 8192
     max_iterations: int = 6
     memory_enabled: bool = True
-    # --- permissions (network-touching tools also require allow_network) ---
-    allow_network: bool = True              # master egress gate for the assistant's tools
+    allow_network: bool = True
     allow_web_search: bool = True
     allow_web_fetch: bool = True
-    allow_cloud_ocr: bool = True            # upload screenshots to Datalab OCR (needs allow_network + key)
+    allow_cloud_ocr: bool = True
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "analyze_content", "fetch_page", "web_search", "check_url_reputation", "expand_short_link",
         "check_official_domain", "lookup_threat_intel", "check_bank_account", "check_market_price",
         "parse_vietqr", "find_place",
     ])
-    # --- web search (keyless) ---
-    searxng_url: str = ""                    # '' -> DuckDuckGo HTML
-    web_search_provider: str = "duckduckgo"  # 'duckduckgo' | 'searxng'
+    searxng_url: str = ""
+    web_search_provider: str = "duckduckgo"
     max_search_results: int = 5
-    # --- storage ---
     max_upload_bytes: int = 15 * 1024 * 1024
-    db_path: str = "data/scop3_sessions.sqlite"
-    settings_path: str = "data/scop3_settings.json"
+    db_path: str = "store/data/sessions.sqlite"
+    settings_path: str = "store/data/settings.json"
     verdict_mode: str = "agent"
-    agent_memory_path: str = "data/agent_memory.sqlite"
+    agent_memory_path: str = "store/data/agent_memory.sqlite"
 
 
 class Config(BaseModel):
@@ -192,14 +163,10 @@ class Config(BaseModel):
     )
 
     def cloud_ocr_allowed(self) -> bool:
-        """Screenshots leave the machine only with both opt-ins and a key."""
         a = self.assistant
         return bool(a.allow_network and a.allow_cloud_ocr and os.environ.get("DATALAB_API_KEY"))
 
 
-# --------------------------------------------------------------------------- #
-# Loading
-# --------------------------------------------------------------------------- #
 _ENV_MODELS = {
     "LLM_BACKEND": "backend",
     "INVESTIGATOR_MODEL": "model",
@@ -212,7 +179,6 @@ _ENV_MODELS = {
 
 
 def load_config() -> Config:
-    """Load ``config.yaml`` next to this file (built-in defaults when it is missing)."""
     data: dict[str, Any] = {}
     cfg_path = ROOT / "config.yaml"
     if cfg_path.is_file():
@@ -226,3 +192,102 @@ def load_config() -> Config:
         if os.getenv(env):
             assistant[field] = os.environ[env]
     return Config.model_validate({**data, "assistant": assistant})
+
+
+EDITABLE_KEYS: frozenset[str] = frozenset({
+    "enable_assistant", "backend", "model", "vision_model", "cloud_vision_model", "extract_model", "local_model",
+    "base_url", "temperature", "timeout",
+    "num_ctx", "max_iterations", "memory_enabled", "allow_network", "allow_web_search",
+    "allow_web_fetch", "allow_cloud_ocr", "allowed_tools", "searxng_url", "web_search_provider",
+    "max_search_results", "max_upload_bytes",
+})
+_VALID_LANGS = ("vi", "en")
+
+
+def _settings_file(config: Config) -> Path:
+    return ROOT / config.assistant.settings_path
+
+
+def load_overrides(config: Config) -> dict[str, Any]:
+    path = _settings_file(config)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — a corrupt overlay must never break startup
+        return {}
+    allowed = EDITABLE_KEYS | {"language"}
+    return {k: v for k, v in data.items() if k in allowed} if isinstance(data, dict) else {}
+
+
+def apply_overrides(config: Config) -> Config:
+    overrides = load_overrides(config)
+    if not overrides:
+        return config
+    updated = config.model_copy(deep=True)
+    asst_over = {k: v for k, v in overrides.items() if k in EDITABLE_KEYS}
+    if asst_over:
+        merged = {**config.assistant.model_dump(), **asst_over}
+        try:
+            updated.assistant = AssistantConfig.model_validate(merged)
+        except Exception:  # noqa: BLE001 — bad overlay -> fall back to base config
+            return config
+    if overrides.get("language") in _VALID_LANGS:
+        updated.language = overrides["language"]
+    return updated
+
+
+def effective_assistant(config: Config) -> dict[str, Any]:
+    data = config.assistant.model_dump()
+    return {k: data[k] for k in EDITABLE_KEYS if k in data}
+
+
+def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:
+    patch = patch or {}
+    clean = {k: v for k, v in patch.items() if k in EDITABLE_KEYS}
+    if patch.get("language") is not None:
+        if patch["language"] not in _VALID_LANGS:
+            raise ValueError(f"invalid language: {patch['language']!r}")
+        clean["language"] = patch["language"]
+    if not clean:
+        raise ValueError("no editable settings in patch")
+    combined_overlay = {**load_overrides(config), **clean}
+    asst_subset = {k: v for k, v in combined_overlay.items() if k in EDITABLE_KEYS}
+    validated = AssistantConfig.model_validate({**config.assistant.model_dump(), **asst_subset})
+    path = _settings_file(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(combined_overlay, indent=2), encoding="utf-8")
+    out = {k: getattr(validated, k) for k in EDITABLE_KEYS}
+    if "language" in clean:
+        out["language"] = clean["language"]
+    return out
+
+
+def local_when_offline(config: Config) -> Config:
+    a = config.assistant
+    if a.allow_network or a.backend not in ("openrouter", "openai"):
+        return config
+    out = config.model_copy(deep=True)
+    out.assistant.backend = "ollama"
+    out.assistant.model = a.local_model or a.model
+    out.assistant.extract_model = ""
+    return out
+
+
+CONFIG: Config = load_config()
+_saved: Config = apply_overrides(CONFIG)
+_effective: Config = local_when_offline(_saved)
+
+
+def effective() -> Config:
+    return _effective
+
+
+def saved() -> Config:
+    return _saved
+
+
+def reload() -> None:
+    global _saved, _effective
+    _saved = apply_overrides(CONFIG)
+    _effective = local_when_offline(_saved)

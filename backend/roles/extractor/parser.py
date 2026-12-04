@@ -1,21 +1,3 @@
-"""Email parser: raw ``.eml`` / ``.msg`` -> normalised :class:`EmailArtifact`.
-
-Garbage-in-garbage-out is the whole game here: every downstream signal is only as good
-as this normalisation. Two deliberate choices worth calling out:
-
-- **The ``Received`` chain is parsed into structured hops** (from / by / with / id / time),
-  because reconstructing the delivery path and its timings is the backbone of spoof
-  attribution — you cannot reason about an impossible hop you never parsed.
-
-- **A URL's ``href`` and its displayed text are stored separately** (see
-  :class:`~scop3.core.models.UrlItem`). The classic phishing tell is a link whose visible
-  text says ``paypal.com`` while its ``href`` points elsewhere; collapse the two and you
-  destroy that signal before any analyzer can see it.
-
-Only the standard library is required for ``.eml``. ``.msg`` support is optional and gated
-behind the ``extract-msg`` package; its absence degrades gracefully with a clear error.
-"""
-
 from __future__ import annotations
 
 import email
@@ -30,10 +12,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable, Optional, Union
 
-from common.logging import get_logger
 from common.schema import Attachment, AuthCheck, AuthResults, EmailArtifact, InlineImage, ReceivedHop, UrlItem
 
-log = get_logger("parser")
 
 _URL_RE = re.compile(
     r"""(?xi)\b(
@@ -61,37 +41,30 @@ _AUTH_CHECKS = {
 }
 
 
-# --------------------------------------------------------------------------- #
-# Header helpers
-# --------------------------------------------------------------------------- #
 def _decode(value: Optional[str]) -> str:
-    """Decode an RFC 2047 encoded-word header into a clean unicode string."""
     if not value:
         return ""
     try:
         return str(make_header(decode_header(value)))
-    except Exception:  # malformed encoded-word — fall back to the raw text
+    except Exception:
         return value
 
 
 def _addr_list(raw_values: Iterable[str]) -> list[str]:
-    """Return normalised ``local@domain`` addresses from header values."""
     return [addr.strip().lower() for _, addr in getaddresses(list(raw_values)) if "@" in addr]
 
 
 def _parse_authentication_results(values: list[str]) -> dict[str, AuthCheck]:
-    """Extract the first declared spf/dkim/dmarc verdict from Authentication-Results."""
     found: dict[str, AuthCheck] = {}
     for value in values:
         for method, result in _AR_METHOD_RE.findall(value):
             method = method.lower()
-            if method not in found:  # keep the first (topmost/most-trusted) result
+            if method not in found:
                 found[method] = _AUTH_CHECKS.get(result.lower(), AuthCheck.NOT_CHECKED)
     return found
 
 
 def _parse_received(values: list[str]) -> list[ReceivedHop]:
-    """Parse each ``Received:`` header into a structured hop (index 0 = newest)."""
     hops: list[ReceivedHop] = []
     for i, raw in enumerate(values):
         raw_clean = " ".join(raw.split())
@@ -122,9 +95,6 @@ def _parse_received(values: list[str]) -> list[ReceivedHop]:
                 timestamp=timestamp,
             )
         )
-    # Delay per hop: newer hop time minus the next (older) hop time. Real chains mix
-    # tz-aware (+0000) and tz-naive (-0000 / "no meaningful zone") timestamps; treat any
-    # naive value as UTC so the subtraction never raises and aborts the whole parse.
     for i in range(len(hops) - 1):
         t_new, t_old = hops[i].timestamp, hops[i + 1].timestamp
         if t_new and t_old:
@@ -139,11 +109,7 @@ def _parse_received(values: list[str]) -> list[ReceivedHop]:
     return hops
 
 
-# --------------------------------------------------------------------------- #
-# HTML link extraction (stdlib, no bs4 dependency)
-# --------------------------------------------------------------------------- #
 class _LinkExtractor(HTMLParser):
-    """Collect (href, displayed-text) pairs from an HTML body."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -182,30 +148,20 @@ class _LinkExtractor(HTMLParser):
 
 def _extract_html(html: str) -> list[tuple[str, str]]:
     parser = _LinkExtractor()
-    try:
-        parser.feed(html)
-        parser.close()
-    except Exception as exc:  # malformed HTML — keep whatever we gathered
-        log.debug("HTML parse degraded: %s", exc)
+    parser.feed(html)
+    parser.close()
     return parser.links
 
 
 def _url_parts(href: str) -> tuple[Optional[str], Optional[str]]:
-    """Best-effort (scheme, host) without importing urllib for mailto/data URIs.
-
-    The host is the authority to the RIGHT of any ``userinfo@`` and with any ``:port``
-    stripped. This matters for phishing: ``https://paypal.com@evil.com`` must resolve to
-    ``evil.com`` (the real destination), not ``paypal.com@evil.com`` — otherwise every
-    host-based check would attribute the link to the wrong, brand-looking host.
-    """
     href = href.strip()
     if href.lower().startswith(("mailto:", "tel:", "data:")):
         return href.split(":", 1)[0].lower(), None
     m = re.match(r"(?i)^([a-z][a-z0-9+.\-]*)://([^/\\?#]+)", href)
     if m:
         scheme = m.group(1).lower()
-        hostport = m.group(2).rsplit("@", 1)[-1]  # drop userinfo before the last '@'
-        if hostport.startswith("["):              # IPv6 literal, e.g. [::1] or [::1]:443
+        hostport = m.group(2).rsplit("@", 1)[-1]
+        if hostport.startswith("["):
             host = hostport[: hostport.find("]") + 1]
         else:
             host = hostport.rsplit(":", 1)[0] if ":" in hostport else hostport
@@ -215,9 +171,6 @@ def _url_parts(href: str) -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
-# --------------------------------------------------------------------------- #
-# Body / part walking
-# --------------------------------------------------------------------------- #
 def _decode_part_text(part: EmailMessage) -> str:
     payload = part.get_payload(decode=True)
     if payload is None:
@@ -255,15 +208,10 @@ def _collect_urls(text_body: str, html_body: str) -> list[UrlItem]:
     return items
 
 
-# --------------------------------------------------------------------------- #
-# Public entry points
-# --------------------------------------------------------------------------- #
 def parse_bytes(raw: bytes, source_path: Optional[str] = None) -> EmailArtifact:
-    """Parse raw RFC 822 message bytes into an :class:`EmailArtifact`."""
     warnings: list[str] = []
     msg: EmailMessage = email.message_from_bytes(raw, policy=email.policy.default)  # type: ignore[assignment]
 
-    # Preserve every header, in order, with multiplicity.
     headers: dict[str, list[str]] = {}
     for key, value in msg.items():
         decoded = _decode(value)
@@ -339,7 +287,6 @@ def parse_bytes(raw: bytes, source_path: Optional[str] = None) -> EmailArtifact:
 
 
 def _walk_bodies(msg: EmailMessage) -> tuple[str, str]:
-    """Collect concatenated text/plain and text/html bodies (skipping attachments)."""
     text_parts: list[str] = []
     html_parts: list[str] = []
     for part in msg.walk():
@@ -377,7 +324,6 @@ def _walk_attachments(msg: EmailMessage) -> tuple[list[Attachment], list[InlineI
         size = len(data) if data else 0
         sha256 = hashlib.sha256(data).hexdigest() if data else None
 
-        # Inline (cid:) images are kept distinct from real attachments.
         if (disp == "inline" or (cid and ctype.startswith("image/"))) and disp != "attachment":
             inline_images.append(
                 InlineImage(content_id=cid, filename=filename, content_type=ctype,
@@ -393,7 +339,6 @@ def _walk_attachments(msg: EmailMessage) -> tuple[list[Attachment], list[InlineI
 
 
 def parse_file(path: Union[str, Path]) -> EmailArtifact:
-    """Parse a ``.eml`` or ``.msg`` file into an :class:`EmailArtifact`."""
     path = Path(path)
     if path.suffix.lower() == ".msg":
         return _parse_msg(path)
@@ -402,24 +347,22 @@ def parse_file(path: Union[str, Path]) -> EmailArtifact:
 
 
 def _parse_msg(path: Path) -> EmailArtifact:
-    """Parse an Outlook ``.msg`` via the optional ``extract-msg`` dependency."""
     try:
         import extract_msg  # type: ignore
-    except ImportError as exc:  # graceful, actionable failure
+    except ImportError as exc:
         raise RuntimeError(
             "Reading .msg files needs the optional 'msg' extra: pip install 'scop3[msg]'"
         ) from exc
 
     m = extract_msg.Message(str(path))
-    # Re-serialise to RFC822 when possible so we reuse the whole .eml pipeline.
     as_eml = getattr(m, "asEmlBytes", None)
     if callable(as_eml):
         try:
             artifact = parse_bytes(as_eml(), source_path=str(path))
             artifact.source_format = "msg"
             return artifact
-        except Exception as exc:  # noqa: BLE001
-            log.debug(".msg->eml conversion failed, using field fallback: %s", exc)
+        except Exception:  # noqa: BLE001
+            pass
 
     raw = path.read_bytes()
     body_html = m.htmlBody.decode("utf-8", "replace") if isinstance(m.htmlBody, bytes) else (m.htmlBody or "")

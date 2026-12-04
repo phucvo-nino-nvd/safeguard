@@ -1,5 +1,3 @@
-"""Issue #15 tests: AI inference routing, tiering, vision compression, memory cleanup, and provider compatibility."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,21 +7,18 @@ import cv2
 import numpy as np
 
 import roles.guardrail.main as assessor_main
-from common import settings_store as S
+from common import config as S
 from common.config import load_config
 from detectors import vision_inspect
 from roles.extractor import main as extractor_main
 from roles.extractor import audio as intake_audio
-from common import llm as llm_client_mod
 from roles.investigator import chat as explainer_main
-from common.llm import (
-    LlmClient,
-    MockLlmClient,
-    _openai_tool_messages,
-)
-from roles.investigator.chat import Assistant
+from common.llm.internet import InternetClient, wire_messages
+from common.llm.local import LocalClient
+from tests.mock_llm import MockLlmClient
+from roles.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def _base_cfg(tmp_path: Path, **over):
@@ -47,16 +42,16 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
         vision_model="llama3.2-vision",
         extract_model="google/gemini-2.5-flash",
     )
-    client = LlmClient(cfg)
-    assert client._model_for(["img"]) == "google/gemini-2.5-flash"
-    assert client._model_for(None, model_override="google/gemini-2.5-flash") == "google/gemini-2.5-flash"
+    client = InternetClient(cfg)
+    assert client.model_for(["img"]) == "google/gemini-2.5-flash"
+    assert client.model_for(None, model_override="google/gemini-2.5-flash") == "google/gemini-2.5-flash"
 
     msgs = [{"role": "user", "content": "hi"}]
-    assert client._openai_payload(msgs, None, None, False, max_tokens=None)["max_tokens"] == 1600
-    assert client._openai_payload(msgs, None, None, False, max_tokens=1400)["max_tokens"] == 1400
-    assert client._openai_payload(msgs, None, None, False, json_schema={"type": "object"})["reasoning"] == {"effort": "low"}
-    assert "reasoning" not in client._openai_payload(msgs, None, None, False)
-    assert client._ollama_payload(msgs, None, None, False, max_tokens=1400)["options"]["num_predict"] == 1400
+    assert client.payload(msgs, None, None, False, max_tokens=None)["max_tokens"] == 1600
+    assert client.payload(msgs, None, None, False, max_tokens=1400)["max_tokens"] == 1400
+    assert client.payload(msgs, None, None, False, json_schema={"type": "object"})["reasoning"] == {"effort": "low"}
+    assert "reasoning" not in client.payload(msgs, None, None, False)
+    assert LocalClient(cfg).payload(msgs, None, None, False, max_tokens=1400)["options"]["num_predict"] == 1400
 
     mock_client = MockLlmClient(cfg, [ChatResult(content='{"deal_type": "electronics"}')])
     facts = extractor_main.extract(
@@ -170,7 +165,7 @@ def test_build_memory_caps_truncates_and_drops_orphaned_tools(tmp_path):
         )
         store.add_message(sid, "tool", "a" * 2000, tool_name="web_search")
 
-        mem = store.build_memory(sid)
+        mem = build_memory(store, sid)
         assert mem[0]["role"] == "system"
         assert "aid1" in mem[0]["content"]
         assert "analyze_content" not in mem[0]["content"]
@@ -190,12 +185,12 @@ def test_build_memory_caps_truncates_and_drops_orphaned_tools(tmp_path):
     finally:
         store.close()
 
-    openai_msgs = _openai_tool_messages([
+    openai_msgs = wire_messages([
         {"role": "user", "content": "u"},
         {"role": "tool", "content": "orphan"},
     ])
     assert openai_msgs == [{"role": "user", "content": "u"}]
-    assert llm_client_mod._openai_tool_messages([{"role": "tool", "content": "orphan"}]) == []
+    assert wire_messages([{"role": "tool", "content": "orphan"}]) == []
 
 
 def test_audio_vision_max_tokens(monkeypatch):

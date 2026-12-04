@@ -1,5 +1,3 @@
-"""Unit and integration tests for Core #1 (market_price) and Core #2 (AI Vision)."""
-
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +8,6 @@ from fastapi.testclient import TestClient
 import roles.guardrail.main as am
 import detectors.market_price as mp
 import detectors.vision_inspect as vi
-import roles.extractor.intake as im
 from api.router import app
 from common.config import Config
 from detectors.threat_intel import ThreatIntelAnalyzer
@@ -18,7 +15,7 @@ from roles.guardrail.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
 from common.schema import EmailArtifact, SourceType
-from store.main import SessionStore
+from common.store.main import SessionStore
 
 
 def F(value: str, quote: str | None = None, source: str = "e1") -> Fact:  # noqa: N802
@@ -38,9 +35,6 @@ def _case(tmp_path: Path, facts: TransactionFacts | None = None, texts=("Bán iP
     return cfg, st, sid
 
 
-# --------------------------------------------------------------------------- #
-# Core #1: market_price
-# --------------------------------------------------------------------------- #
 def test_clean_product_name_and_build_queries():
     cleaned = mp._clean_product_name("Cần bán iPhone 13 Pro 128GB đẹp 99% fullbox giá 12tr5")
     assert "iPhone 13 Pro 128GB" in cleaned
@@ -57,11 +51,10 @@ def test_clean_product_name_and_build_queries():
 
 def test_extract_vnd_amounts_filters_context_and_overlap():
     assert mp.extract_vnd_amounts("Giá 12tr5 hoặc 12.500.000đ") == [12_500_000, 12_500_000]
-    assert mp.extract_vnd_amounts("Bán 12.500.000d không bớt") == [12_500_000]  # no double-parse
+    assert mp.extract_vnd_amounts("Bán 12.500.000d không bớt") == [12_500_000]
     assert mp.extract_vnd_amounts("Chỉ 850k hoặc 1200000 vnd") == [850_000, 1_200_000]
     assert mp.extract_vnd_amounts("iPhone 13 cũ giá 10tr hoặc 11 củ") == [10_000_000, 11_000_000]
 
-    # Exclude installment/deposit cues, resolution, years, and phone numbers
     noisy = (
         "Màn hình 4k, 2k, 8k năm 2024 gọi 090.123.4567 "
         "trả góp 2tr, đưa trước 3tr, đặt cọc 500k, giá bán thẳng 14tr"
@@ -81,10 +74,9 @@ def test_extract_price_samples_accessory_outlier_and_median():
     ]
     samples = mp.extract_price_samples(results, asking_price_vnd=10_000_000, deal_type="electronics")
     assert len(samples) == 2
-    assert samples[0]["price_vnd"] == 10_000_000  # 300k outlier dropped (<500k when asking > 2M)
+    assert samples[0]["price_vnd"] == 10_000_000
     assert samples[1]["price_vnd"] == 10_500_000
 
-    # Lodging keeps < 500k prices
     lodging = mp.extract_price_samples(
         [{"title": "Homestay Đà Lạt", "url": "https://h.vn/1", "snippet": "Giá phòng 450k/đêm"}],
         asking_price_vnd=2_500_000,
@@ -103,14 +95,12 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
         based_on=["e1"],
     )
 
-    # 1. allow_network=False -> not_checked, stays in assessment.not_checked
     cfg, st, sid = _case(tmp_path, facts)
     cfg.assistant.allow_network = False
     a_off = am.assess_case(st, sid, cfg)
     assert "market_price" in a_off.not_checked
     assert any(c.check == "market_price" and c.status == "not_checked" for c in a_off.checks)
 
-    # 2. Too low (<= -40%) -> HIGH + removed from not_checked
     cfg.assistant.allow_network = True
     cfg.assistant.allow_web_search = True
     monkeypatch.setattr(
@@ -127,7 +117,6 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     assert high_f.severity == Severity.HIGH
     assert any(c.check == "market_price" and c.status == "hit" for c in a_high.checks)
 
-    # 3. Below market (-40% < diff <= -25%) -> MEDIUM + removed from not_checked
     facts_med = facts.model_copy(update={"asking_price_vnd": 7_000_000, "asking_price": F("7tr")})
     st.add_facts(sid, ["e1"], facts_med.model_dump_json(), "m")
     a_med = am.assess_case(st, sid, cfg)
@@ -135,7 +124,6 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     med_f = next(f for f in a_med.findings if f.id == "TXN_PRICE_BELOW_MARKET")
     assert med_f.severity == Severity.MEDIUM
 
-    # 4. Reasonable price -> ok with deal range + removed from not_checked
     facts_ok = facts.model_copy(update={"asking_price_vnd": 9_500_000, "asking_price": F("9tr5")})
     st.add_facts(sid, ["e1"], facts_ok.model_dump_json(), "m")
     a_ok = am.assess_case(st, sid, cfg)
@@ -144,7 +132,6 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     ok_chk = next(c for c in a_ok.checks if c.check == "market_price")
     assert ok_chk.status == "ok" and "Gợi ý deal:" in (ok_chk.detail or "")
 
-    # 5. < 2 samples -> miss + removed from not_checked
     monkeypatch.setattr(
         mp,
         "web_search",
@@ -155,9 +142,6 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     assert any(c.check == "market_price" and c.status == "miss" for c in a_miss.checks)
 
 
-# --------------------------------------------------------------------------- #
-# Core #2: vision_inspect & cross-check
-# --------------------------------------------------------------------------- #
 def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
     vi._cache.clear()
     cfg = Config()
@@ -183,7 +167,6 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
         def json(self):
             return self._payload
 
-    # Fenced JSON -> ok + cached
     fenced = (
         "```json\n"
         '{"item_detected": "iPhone 13", "visible_defects": ["trầy nhẹ viền"], '
@@ -200,14 +183,12 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
     ok2 = vi.inspect_product_image(raw, sha, cfg)
     assert ok1["status"] == "ok" and ok1["item_detected"] == "iPhone 13"
     assert ok1["visible_defects"] == ["trầy nhẹ viền"]
-    assert ok2 is ok1 and len(calls) == 1  # sha256 TTL cache hit
+    assert ok2 is ok1 and len(calls) == 1
 
-    # HTTP 429 -> tool_error (not cached)
     sha2 = "sha_429"
     monkeypatch.setattr(vi.requests, "post", lambda *a, **kw: Resp(429, {}))
     assert vi.inspect_product_image(raw, sha2, cfg)["status"] == "tool_error"
 
-    # Malformed JSON -> tool_error (not cached)
     monkeypatch.setattr(
         vi.requests,
         "post",
@@ -230,12 +211,11 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr(im, "open_session_store", _store)
-    monkeypatch.setattr(im.settings_store, "effective", lambda: cfg)
-    monkeypatch.setattr(im, "MEDIA_DIR", tmp_path / "media")
+    monkeypatch.setattr("roles.extractor.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
+    monkeypatch.setattr("common.store.main.MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(
-        im,
-        "ingest_image",
+        "roles.extractor.api.ingest_image",
         lambda raw, src, c: EmailArtifact(
             artifact_id=hashlib.sha256(raw).hexdigest()[:16],
             source_format="image",
@@ -245,10 +225,9 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
     )
 
     rev_calls, vis_calls = [], []
-    monkeypatch.setattr(im, "reverse_image", lambda raw, sha: rev_calls.append(sha) or ("no_match", None, []))
+    monkeypatch.setattr("roles.extractor.api.reverse_image", lambda raw, sha: rev_calls.append(sha) or ("no_match", None, []))
     monkeypatch.setattr(
-        im,
-        "inspect_product_image",
+        "roles.extractor.api.inspect_product_image",
         lambda raw, sha, c: vis_calls.append(sha) or {"status": "ok", "item_detected": "MacBook", "authenticity_flags": []},
     )
 
@@ -305,7 +284,6 @@ def test_threat_intel_image_vision_scoring():
 
 
 def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
-    # 1. Mint claim vs visible defects -> IMAGE_VISUAL_MISMATCH (MEDIUM)
     facts_mint = TransactionFacts(
         product=F("iPhone 13 128GB", source="e1"),
         seller_claims=[F("đẹp 99%", "máy đẹp 99% không trầy xước", source="e1")],
@@ -323,7 +301,6 @@ def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
     assert m1.severity == Severity.MEDIUM
     assert {c["source"] for c in m1.evidence["facts"]} == {"e1", "e2"}
 
-    # 2. Brand mismatch -> IMAGE_VISUAL_MISMATCH (MEDIUM)
     facts_brand = TransactionFacts(product=F("iPhone 14 Pro", source="e1"), based_on=["e1"])
     vis_brand = [{
         "status": "ok",
@@ -334,7 +311,6 @@ def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
     fs2 = detect_transaction(facts_brand, product_visions=vis_brand)
     assert any(f.id == "IMAGE_VISUAL_MISMATCH" and f.severity == Severity.MEDIUM for f in fs2)
 
-    # 3. Matching item & no mint contradiction -> zero mismatch
     facts_ok = TransactionFacts(
         product=F("iPhone 13 128GB", source="e1"),
         seller_claims=[F("máy dùng kỹ", source="e1")],
@@ -348,7 +324,6 @@ def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
     }]
     assert not any(f.id == "IMAGE_VISUAL_MISMATCH" for f in detect_transaction(facts_ok, product_visions=vis_ok))
 
-    # 4. End-to-end assess_case updates product_vision check to 'hit' on IMAGE_VISUAL_MISMATCH
     cfg, st, sid = _case(tmp_path, facts_mint, texts=("Bán iPhone 13 đẹp 99% không trầy xước",))
     cfg.assistant.allow_network = False
     img_art = EmailArtifact(

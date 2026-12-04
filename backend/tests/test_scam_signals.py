@@ -61,7 +61,7 @@ def test_keyword_guesses_drop_once_judged_and_are_capped_otherwise():
 
 
 def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, monkeypatch):
-    from store.main import SessionStore
+    from common.store.main import SessionStore
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
     cfg.threat_intel.db_path = str(tmp_path / "i.sqlite")
@@ -82,7 +82,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
 def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_path, monkeypatch):
     from roles.extractor.intake import ingest_text
     from common.schema import SourceType
-    from store.main import SessionStore
+    from common.store.main import SessionStore
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
     cfg.threat_intel.db_path = str(tmp_path / "i.sqlite")
@@ -94,7 +94,6 @@ def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_pat
     st.add_attachment(sid, art.artifact_id, "link", "url", text="https://www.agoda.com/hotel\nĐặt phòng",
                       artifact_json=art.model_dump_json(), result_json=am.AnalysisResult(artifact_ref="x").model_dump_json())
     seen = []
-    monkeypatch.setattr(am, "get_artifact", lambda aid: None)
     monkeypatch.setattr(am, "analyze_artifact", lambda a, c: seen.append([u.href for u in a.urls]) or am.AnalysisResult(artifact_ref=a.artifact_id))
     att = st.get_attachments(sid)[0]
     am._evidence_result(st, sid, att, cfg)

@@ -1,5 +1,3 @@
-"""Store schema: SQLite tables (ported from scop3.llm.sessions). Single user: a session is a case."""
-
 SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, title TEXT, created TEXT NOT NULL, updated TEXT NOT NULL,

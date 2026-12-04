@@ -1,5 +1,3 @@
-"""Shared runtime infrastructure: pooled HTTP client, bounded TTL cache, SQLite API cache, locks & rate limit."""
-
 from __future__ import annotations
 
 import json
@@ -15,12 +13,8 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from common.config import ROOT, Config
-from common.logging import get_logger
 
-log = get_logger("runtime")
 
-# Capture original module-level helpers at import time so monkeypatch.setattr(requests, "get", ...)
-# in unit tests keeps working transparently alongside runtime HTTP connection pooling.
 _ORIG_GET = requests.get
 _ORIG_POST = requests.post
 _ORIG_HEAD = requests.head
@@ -34,7 +28,6 @@ _DISK_CACHE_MAX_ROWS = 2000
 
 
 def http_session() -> requests.Session:
-    """Return process-wide pooled requests.Session for TCP/TLS connection reuse."""
     global _SHARED_SESSION
     if _SHARED_SESSION is not None:
         return _SHARED_SESSION
@@ -49,28 +42,24 @@ def http_session() -> requests.Session:
 
 
 def http_get(url: str, **kwargs: Any) -> requests.Response:
-    """Pooled GET that respects pytest monkeypatches on requests.get."""
     if requests.get is not _ORIG_GET:
         return requests.get(url, **kwargs)
     return http_session().get(url, **kwargs)
 
 
 def http_post(url: str, **kwargs: Any) -> requests.Response:
-    """Pooled POST that respects pytest monkeypatches on requests.post."""
     if requests.post is not _ORIG_POST:
         return requests.post(url, **kwargs)
     return http_session().post(url, **kwargs)
 
 
 def http_head(url: str, **kwargs: Any) -> requests.Response:
-    """Pooled HEAD that respects pytest monkeypatches on requests.head."""
     if requests.head is not _ORIG_HEAD:
         return requests.head(url, **kwargs)
     return http_session().head(url, **kwargs)
 
 
 class TTLCache:
-    """Thread-safe bounded LRU + TTL in-memory cache."""
 
     def __init__(self, max_size: int = 512, ttl_seconds: Optional[float] = 1800.0):
         self.max_size = max(1, int(max_size))
@@ -106,7 +95,7 @@ class TTLCache:
 
 
 def _disk_cache_enabled(config: Config) -> bool:
-    if os.environ.get("PYTEST_CURRENT_TEST") and config.assistant.db_path == "data/scop3_sessions.sqlite":
+    if os.environ.get("PYTEST_CURRENT_TEST") and config.assistant.db_path == "store/data/sessions.sqlite":
         return False
     return True
 
@@ -143,7 +132,6 @@ def _open_api_cache_conn(db_path: Path) -> sqlite3.Connection:
 
 
 def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
-    """Fetch JSON-serialized cached entry from SQLite ``api_cache``; returns None on miss/expired/error."""
     if not cache_key or not _disk_cache_enabled(config):
         return None
     conn: Optional[sqlite3.Connection] = None
@@ -164,8 +152,7 @@ def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
             conn.commit()
             return None
         return json.loads(raw_val)
-    except Exception as exc:  # noqa: BLE001 — cache failures must never break analysis
-        log.debug("api_cache get skipped (%s/%s): %s", namespace, cache_key, exc)
+    except (sqlite3.Error, json.JSONDecodeError):
         return None
     finally:
         if conn is not None:
@@ -179,7 +166,6 @@ def cache_set(
     value: Any,
     ttl_seconds: Optional[float] = None,
 ) -> None:
-    """Persist JSON-serialized entry into SQLite ``api_cache`` (bounded at 2000 rows)."""
     if not cache_key or not _disk_cache_enabled(config):
         return
     conn: Optional[sqlite3.Connection] = None
@@ -210,20 +196,18 @@ def cache_set(
                     (excess,),
                 )
         conn.commit()
-    except Exception as exc:  # noqa: BLE001
-        log.debug("api_cache set skipped (%s/%s): %s", namespace, cache_key, exc)
+    except sqlite3.Error:
+        pass
     finally:
         if conn is not None:
             conn.close()
 
 
 def is_demo_settings_locked() -> bool:
-    """Return True when global settings/feed-sync endpoints are locked down for shared public demos."""
     return os.environ.get("DEMO_LOCK_GLOBAL_SETTINGS", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def client_ip(request: Any) -> str:
-    """Extract client IP, honoring X-Forwarded-For first hop behind Railway/Vercel proxies."""
     fwd = request.headers.get("x-forwarded-for", "") if hasattr(request, "headers") else ""
     if fwd:
         first = fwd.split(",", 1)[0].strip()
@@ -235,7 +219,6 @@ def client_ip(request: Any) -> str:
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe 60-second sliding-window per-IP rate limiter (default 60 RPM, 0 disables)."""
 
     def __init__(self, rpm: Optional[int] = None, window_seconds: float = 60.0):
         self._explicit_rpm = rpm
@@ -281,7 +264,6 @@ class SlidingWindowRateLimiter:
 
 
 def detect_image_mime(data: bytes) -> str:
-    """Detect PNG, JPEG, WEBP, or GIF MIME type from magic bytes."""
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
     if data[:3] == b"\xff\xd8\xff":
@@ -294,7 +276,6 @@ def detect_image_mime(data: bytes) -> str:
 
 
 def prepare_vision_image(raw: bytes, max_dim: int = 1280, quality: int = 85) -> tuple[bytes, str]:
-    """Downscale oversized images (>max_dim or >500 KB) to JPEG on a best-effort basis."""
     mime = detect_image_mime(raw)
     try:
         import cv2  # type: ignore

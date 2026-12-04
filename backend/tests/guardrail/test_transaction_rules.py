@@ -1,5 +1,3 @@
-"""Case-level transaction rules over grounded TransactionFacts."""
-
 from __future__ import annotations
 
 from roles.guardrail.rules import detect_transaction
@@ -28,14 +26,14 @@ def test_classic_deposit_scam_script():
     assert _ids(facts) == {
         "TXN_OTP_REQUEST": Severity.CRITICAL,
         "TXN_DEPOSIT_BEFORE_INSPECTION": Severity.HIGH,
-        "TXN_AVOIDS_MEETING": Severity.HIGH,       # avoids meeting AND wants money first
-        "TXN_HIGH_DEPOSIT_RATIO": Severity.MEDIUM,  # 40%
+        "TXN_AVOIDS_MEETING": Severity.HIGH,
+        "TXN_HIGH_DEPOSIT_RATIO": Severity.MEDIUM,
         "TXN_ACCOUNT_NAME_MISMATCH": Severity.MEDIUM,
         "TXN_OFF_PLATFORM": Severity.MEDIUM,
         "TXN_PRESSURE": Severity.LOW,
     }
     otp = next(f for f in detect_transaction(facts) if f.id == "TXN_OTP_REQUEST")
-    assert otp.evidence["facts"][0]["quote"] == "gửi mình mã xác nhận để chốt đơn"  # traceable to evidence
+    assert otp.evidence["facts"][0]["quote"] == "gửi mình mã xác nhận để chốt đơn"
 
 
 def test_cod_meeting_seller_raises_nothing():
@@ -56,7 +54,7 @@ def test_deposit_with_cod_is_softened_and_avoid_alone_is_medium():
 
 
 def test_missing_facts_are_not_safety():
-    assert detect_transaction(TransactionFacts()) == []  # no findings != safe; the assessor decides
+    assert detect_transaction(TransactionFacts()) == []
 
 
 def test_benign_phrases_do_not_trigger():

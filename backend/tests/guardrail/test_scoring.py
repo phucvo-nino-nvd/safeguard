@@ -1,5 +1,3 @@
-"""Risk-engine tests: bounds, monotonicity, verdict thresholds, attribution."""
-
 from __future__ import annotations
 
 from common.config import load_config

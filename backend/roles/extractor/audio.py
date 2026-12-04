@@ -1,5 +1,3 @@
-"""Audio intake (Call-Shield): validate, transcribe via OpenRouter multimodal STT, and normalise to EmailArtifact."""
-
 from __future__ import annotations
 
 import base64
@@ -52,7 +50,6 @@ _FENCE_CLOSE_RE = re.compile(r"\n?\s*```\s*$")
 
 
 def _detect_audio_format(data: bytes, filename: str, content_type: str = "") -> str:
-    """Detect supported audio container format from filename, MIME type, or magic bytes."""
     lname = (filename or "").strip().lower()
     for ext, fmt in _EXT_TO_FMT.items():
         if lname.endswith(ext):
@@ -77,7 +74,6 @@ def _detect_audio_format(data: bytes, filename: str, content_type: str = "") -> 
 
 
 def _parse_audio_turns(raw_text: str) -> tuple[str, list[ChatTurn]]:
-    """Normalise STT transcript lines into merged ChatTurns and plain body text."""
     cleaned = (raw_text or "").strip()
     if cleaned.startswith("```"):
         cleaned = _FENCE_OPEN_RE.sub("", cleaned, count=1)
@@ -112,7 +108,6 @@ def _parse_audio_turns(raw_text: str) -> tuple[str, list[ChatTurn]]:
 
 
 def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type: str = "") -> str:
-    """Transcribe a Vietnamese phone call audio file via OpenRouter multimodal input_audio."""
     if not data:
         raise ValueError("File âm thanh rỗng.")
     if len(data) > MAX_AUDIO_BYTES:
@@ -191,13 +186,12 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
 
 
 def ingest_audio(data: bytes, filename: str, config: Config, *, content_type: str = "") -> EmailArtifact:
-    """Transcribe an audio file and convert it into a universal EmailArtifact."""
     raw_text = transcribe_audio(data, filename, config, content_type=content_type)
     plain_text, turns = _parse_audio_turns(raw_text)
     if not turns:
         raise RuntimeError("Không nghe rõ nội dung lời nói trong file ghi âm.")
 
-    from roles.extractor.intake import _url_item, extract_addresses, extract_entities  # lazy import to avoid circular dependency
+    from roles.extractor.intake import _url_item, extract_addresses, extract_entities
 
     tagged_text = "\n".join(f"[{t.side}] {line}" for t in turns for line in t.text.split("\n"))
     ent = extract_entities(plain_text)

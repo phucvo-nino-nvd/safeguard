@@ -1,5 +1,3 @@
-"""End-to-end pipeline tests: verdict ordering, status, authorship lift, round-trip."""
-
 from __future__ import annotations
 
 from pathlib import Path

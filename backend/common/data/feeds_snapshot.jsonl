@@ -1,5 +1,3 @@
-# Scop3 embedded feed snapshot (offline bootstrap). Allowlist = official domains;
-# a few example malicious domains (our lab fixtures) so offline demos show intel hits.
 {"value": "google.com", "kind": "domain", "verdict": "allow", "source": "bootstrap-official"}
 {"value": "google.es", "kind": "domain", "verdict": "allow", "source": "bootstrap-official"}
 {"value": "youtube.com", "kind": "domain", "verdict": "allow", "source": "bootstrap-official"}

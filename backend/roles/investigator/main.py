@@ -12,21 +12,16 @@ from pydantic import BaseModel, ValidationError
 
 from roles.guardrail.main import assess_case
 from common.config import ROOT, Config
-from common.logging import get_logger
 from roles.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
 from roles.investigator.schema import AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
-from common.textutils import fence_evidence, is_grounded
-from roles.extractor.main import extract_session, session_evidence
+from roles.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import Fact
-from store.main import SessionStore
+from common.store.main import SessionStore
 
-log = get_logger(__name__)
 
 VERDICTS = ("LOW_RISK", "VERIFICATION_REQUIRED", "SUSPICIOUS", "HIGH_RISK")
 HIT_TOOLS = {"check_url_reputation", "lookup_threat_intel", "check_bank_account"}
-
-
 
 
 def make_llm(config: Config):
@@ -145,11 +140,8 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         evidence = session_evidence(store, sid)
         versions = store.get_facts(sid)
         if evidence and (not versions or set(versions[-1]["facts"].get("based_on") or []) != set(evidence)):
-            from common.llm import make_client
-            try:
-                extract_session(store, sid, make_client(config), config.assistant.extract_model or config.assistant.model)
-            except Exception as exc:
-                log.warning("agent: extraction failed for %s: %s", sid, exc)
+            from common.llm.main import make_client
+            extract_session(store, sid, make_client(config), config.assistant.extract_model or config.assistant.model)
         return {"evidence": evidence, "turn_start": len(state.get("messages") or []), "verdict": None}
 
     def rule_signals(state: CaseState, runtime: Runtime[CaseContext]) -> dict:

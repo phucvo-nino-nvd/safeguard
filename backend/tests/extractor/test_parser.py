@@ -1,5 +1,3 @@
-"""Parser tests: normalization correctness, round-trip, and edge cases."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -33,7 +31,7 @@ def test_href_and_display_text_kept_separate():
     u = html_links[0]
     assert "secure-verify-desk.com" in u.href
     assert u.display_text and "paypal.com" in u.display_text
-    assert u.href != u.display_text  # the whole point: they diverge
+    assert u.href != u.display_text
 
 
 def test_received_chain_parsed_with_delays():
@@ -55,7 +53,7 @@ def test_attachment_extracted_with_hash():
     at = a.attachments[0]
     assert at.filename == "Invoice_Review.docm"
     assert at.sha256 and len(at.sha256) == 64
-    assert at.data and at.data[:2] == b"PK"  # it's a zip/OOXML
+    assert at.data and at.data[:2] == b"PK"
 
 
 def test_missing_headers_do_not_crash():

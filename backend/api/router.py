@@ -1,9 +1,3 @@
-"""SafeGuard API: only aggregates the routers each module declares in its own main.py.
-
-Run from inside ``backend/`` (modules are top-level namespace packages, no __init__.py):
-    uvicorn api.router:app --reload
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,15 +11,15 @@ from fastapi import FastAPI, Request
 from clerk_backend_api import AuthenticateRequestOptions, authenticate_request
 from fastapi.responses import JSONResponse
 
-from roles.guardrail.main import case_json, router as assessor_router
+from roles.guardrail.api import router as guardrail_router
+from roles.guardrail.main import case_json
 from api.feeds import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
-from common import settings_store
-from common.logging import get_logger
-from roles.extractor.main import router as extractor_router
-from roles.extractor.intake import router as intake_router
-from roles.investigator.chat import router as explainer_router
-from store import main as store
+from common import config as settings
+from roles.extractor.api import router as extractor_router
+from roles.investigator.api import router as investigator_router
+from common.store import main as store
+from common.store.api import router as store_router
 
 
 @asynccontextmanager
@@ -43,8 +37,7 @@ app = FastAPI(title="SafeGuard", version="0.1.0",
               description="AI-powered transaction verification assistant (built on Scop3).",
               lifespan=_lifespan)
 
-for r in (intake_router, extractor_router, assessor_router, feeds_router, store.router,
-          explainer_router):
+for r in (extractor_router, guardrail_router, feeds_router, store_router, investigator_router):
     app.include_router(r)
 
 _rate_limiter = SlidingWindowRateLimiter()
@@ -52,14 +45,13 @@ _RATE_LIMIT_RE = re.compile(r"^(/cases/[^/]+/evidence$|/scan/|/extract$|/assista
 
 
 def warm_cases() -> None:
-    log = get_logger("warm")
     st = store.open_session_store()
     try:
         for s in st.list_sessions():
             try:
-                case_json(st, s["id"], settings_store.effective())
-            except Exception as exc:  # noqa: BLE001
-                log.warning("warming %s failed: %s", s["id"], exc)
+                case_json(st, s["id"], settings.effective())
+            except Exception:  # noqa: BLE001
+                pass
     finally:
         st.close()
 
@@ -127,4 +119,4 @@ def healthz():
                 s.close()
             except Exception:
                 pass
-    return {"status": "ok", "db": "ok", "version": app.version, "cached": len(store._cache)}
+    return {"status": "ok", "db": "ok", "version": app.version}
