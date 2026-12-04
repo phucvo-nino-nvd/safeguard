@@ -3,8 +3,6 @@ common/data/*
 common/store/data/
 !common/data/official_domains.yaml
 !common/data/feeds_snapshot.jsonl
-eval/datasets/*
-!eval/datasets/README.md
 eval/model.joblib
 # secrets
 .env

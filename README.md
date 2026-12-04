@@ -149,10 +149,11 @@ npm run dev
 ### Baseline Chất lượng & Kiểm thử
 - **Backend (`pytest`):** **325+ automated tests** kiểm chứng các detector, VietQR decoder, grounding checker, Noisy-OR scoring và API endpoints.
 - **Frontend (`node --test`, TypeScript & Build):** **20 frontend unit tests** (`node --test`) + kiểm tra kiểu tĩnh `tsc --noEmit` + `next build`.
-- **Evaluation Harness (`backend/eval/`):** Đánh giá benchmark định lượng qua CLI:
+- **Evaluation Harness (`backend/eval/`):** `cases.jsonl` (các ca scam/legit), `benchmark.py` (chạy SafeGuard và Codex, ghi `results.jsonl`), `metrics.py` (AUC, recall, FPR, precision, F1):
   ```bash
   cd backend
-  python -m eval.benchmark
+  python eval/benchmark.py --systems safeguard,codex --split test
+  python eval/metrics.py test
   ```
 
 ---
@@ -177,9 +178,8 @@ npm run dev
 - **Backend:** `FastAPI`, `uvicorn`, `pydantic`, `requests`, `pyyaml`, `python-multipart`, `python-dotenv`, `opencv-python-headless`, `dnspython`, `tldextract`, `datalab-python-sdk`, `sqlite3`; Optional Local OCR (`rapidocr-onnxruntime`, `pytesseract`, `pillow`) & Local LLM (`Ollama`).
 - **Frontend:** `Next.js 14.2`, `React 18.3`, `TypeScript 5.6`, CSS Modules, self-hosted fonts (`public/fonts/`).
 
-### 3. Public Threat Feeds & Datasets (`backend/common/threat_feeds.py`, `backend/eval/datasets/README.md`)
+### 3. Public Threat Feeds (`backend/common/threat_feeds.py`)
 - **Threat Feeds công khai:** `OpenPhish`, `Phishing.Database`, `Phishunt`, `PhishStats`, `ChongLuaDao-Phishing-Blocklist`, `Tranco Top-1M`, và đặc tả chuẩn **VietQR EMVCo / NAPAS247**.
-- **Eval Datasets chuẩn hóa:** Bộ eval harness hỗ trợ đánh giá chuẩn hóa trên `Nazario`, `SpamAssassin`, `Enron`, `PhishTank`, `HC3`.
 
 ### 4. Minh bạch Sử dụng Công cụ AI Phát triển
 Trong quá trình xây dựng sản phẩm, đội **`TD26-XECURM`** minh bạch khai báo có sử dụng trợ lý AI lập trình nhằm hỗ trợ phân rã tác vụ, sinh khung kiểm thử tự động (`pytest` / `node --test`) và rà soát tối ưu hóa mã nguồn. Toàn bộ kiến trúc hệ thống, công thức chấm điểm Noisy-OR, quy tắc kiểm chứng grounding và quyết định tích hợp sản phẩm đều do các thành viên đội **`TD26-XECURM`** trực tiếp thiết kế, kiểm duyệt và chịu trách nhiệm.

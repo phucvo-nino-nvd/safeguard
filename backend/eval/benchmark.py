@@ -1,191 +1,187 @@
-from __future__ import annotations
-
 import argparse
-import csv
 import json
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
 from pathlib import Path
-from typing import Optional
 
-from common.config import load_config
-from common.schema import Category
-from roles.extractor.parser import parse_file
-from eval import metrics as M
-from roles.guardrail.main import MODEL_PATH, RiskEngine, analyze_artifact, feature_vector
+HERE = Path(__file__).parent
+BACKEND = HERE.parent
+sys.path.insert(0, str(BACKEND))
 
+from dotenv import load_dotenv  # noqa: E402
 
-def load_labels(labels_csv: str | Path) -> list[tuple[Path, int]]:
-    labels_csv = Path(labels_csv)
-    base = labels_csv.parent
-    out: list[tuple[Path, int]] = []
-    with open(labels_csv, newline="", encoding="utf-8") as fh:
-        for row in csv.DictReader(fh):
-            p = Path(row["path"])
-            if not p.is_absolute():
-                p = base / p
-            out.append((p, int(row["label"])))
-    return out
+load_dotenv(BACKEND / ".env")
 
+LEVELS = ["HIGH_RISK", "SUSPICIOUS", "VERIFICATION_REQUIRED", "LOW_RISK"]
+FLAGGED = {"HIGH_RISK", "SUSPICIOUS"}
+RESULTS = HERE / "results.jsonl"
 
-def run(
-    labels_csv: str | Path,
-    out_dir: str | Path = "docs/img",
-    threshold: Optional[float] = None,
-    train_ml: bool = False,
-) -> dict:
-    config = load_config()
-    engine = RiskEngine(config)
-    threshold = threshold if threshold is not None else config.scoring.suspicious_threshold
-    samples = load_labels(labels_csv)
-    if not samples:
-        raise SystemExit("no labeled samples found")
+CODEX_PROMPT = """Bạn là trợ lý bảo vệ người mua ở Việt Nam. Người dùng sắp chuyển tiền và gửi bạn bằng chứng bên dưới (gõ lại từ ảnh chụp màn hình). Hãy điều tra (được dùng web search) rồi kết luận đúng một mức:
+- HIGH_RISK: dừng chuyển tiền
+- SUSPICIOUS: đáng ngờ, nên dừng lại
+- VERIFICATION_REQUIRED: cần kiểm chứng thêm trước khi chuyển
+- LOW_RISK: rủi ro thấp
+score là mức rủi ro 0-100. reasons là các lý do ngắn, dẫn nguyên văn bằng chứng.
 
-    y_true: list[int] = []
-    y_score: list[float] = []
-    findings_by_sample: list[list] = []
-    feats_rows: list[dict] = []
-    contrib_sums: dict[str, float] = {}
-    n_phish = 0
-    n_err = 0
+<evidence>
+{scenario}
+</evidence>
 
-    for path, label in samples:
-        try:
-            artifact = parse_file(path)
-            result = analyze_artifact(artifact, config)
-        except Exception:  # noqa: BLE001
-            n_err += 1
-            continue
-        y_true.append(label)
-        y_score.append(result.score)
-        findings_by_sample.append(list(result.findings))
-        feats_rows.append({**feature_vector(result.findings, config), "_label": label})
-        if label == 1:
-            n_phish += 1
-            for c in result.contributions:
-                contrib_sums[c.signal] = contrib_sums.get(c.signal, 0.0) + c.contribution
+Câu hỏi của người dùng: {question}"""
 
-    y_pred = [1 if s >= threshold else 0 for s in y_score]
-    tp, fp, tn, fn = M.confusion_counts(y_true, y_pred)
-    prf = M.precision_recall_f1(tp, fp, tn, fn)
-    auc = M.roc_auc(y_true, y_score)
-    roc = M.roc_curve(y_true, y_score)
-
-    ablation: dict[str, float] = {}
-    for cat in [c.value for c in Category if c != Category.OTHER]:
-        ablated_scores = []
-        for findings in findings_by_sample:
-            kept = [f for f in findings
-                    if (f.category if isinstance(f.category, str) else f.category.value) != cat]
-            ablated_scores.append(engine.score(kept).score)
-        ablation[cat] = round(auc - M.roc_auc(y_true, ablated_scores), 4)
-
-    ml = _maybe_train_ml(feats_rows) if train_ml else None
-
-    mean_contrib = {k: round(v / max(1, n_phish), 2) for k, v in contrib_sums.items()}
-    contrib_items = sorted(mean_contrib.items(), key=lambda kv: kv[1], reverse=True)
-
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "roc.svg").write_text(M.svg_roc(roc, auc), encoding="utf-8")
-    (out_dir / "confusion.svg").write_text(M.svg_confusion(tp, fp, tn, fn), encoding="utf-8")
-    (out_dir / "contribution.svg").write_text(
-        M.svg_bars(contrib_items, title="MEAN SIGNAL CONTRIBUTION · phishing mail"), encoding="utf-8")
-    _maybe_matplotlib(roc, auc, out_dir)
-
-    report = {
-        "n_samples": len(y_true),
-        "n_errors": n_err,
-        "threshold": threshold,
-        "confusion": {"tp": tp, "fp": fp, "tn": tn, "fn": fn},
-        "metrics": {k: round(v, 4) for k, v in prf.items()},
-        "roc_auc": round(auc, 4),
-        "mean_contribution_phishing": mean_contrib,
-        "ablation_auc_drop": ablation,
-        "ml": ml,
-    }
-    (out_dir / "metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (out_dir / "metrics.md").write_text(_markdown(report), encoding="utf-8")
-    return report
+CODEX_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": LEVELS},
+        "score": {"type": "integer"},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["verdict", "score", "reasons"],
+    "additionalProperties": False,
+}
 
 
-def _markdown(rep: dict) -> str:
-    m, c = rep["metrics"], rep["confusion"]
-    lines = [
-        "| metric | value |", "| --- | --- |",
-        f"| samples | {rep['n_samples']} |",
-        f"| ROC-AUC | **{rep['roc_auc']:.3f}** |",
-        f"| precision | {m['precision']:.3f} |",
-        f"| recall | {m['recall']:.3f} |",
-        f"| F1 | {m['f1']:.3f} |",
-        f"| accuracy | {m['accuracy']:.3f} |",
-        f"| confusion (TP/FP/TN/FN) | {c['tp']} / {c['fp']} / {c['tn']} / {c['fn']} |",
-    ]
-    if rep.get("ml"):
-        lines.append(f"| ML model AUC (cv) | {rep['ml'].get('cv_auc','—')} |")
-    return "\n".join(lines) + "\n"
+def run_codex(case: dict, model: str, provider: str) -> dict:
+    with tempfile.TemporaryDirectory() as tmp:
+        schema, out = Path(tmp) / "schema.json", Path(tmp) / "out.json"
+        schema.write_text(json.dumps(CODEX_SCHEMA))
+        work = Path(tmp) / "work"
+        work.mkdir()
+        cmd = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
+               "--ignore-rules", "-s", "read-only", "-C", str(work), "-m", model,
+               "--output-schema", str(schema), "-o", str(out), "-c", 'web_search="live"']
+        if provider == "apikey":
+            cmd += ["-c", 'model_provider="oaikey"',
+                    "-c", 'model_providers.oaikey={name="OpenAI API key",base_url="https://api.openai.com/v1",'
+                          'env_key="OPENAI_API_KEY",wire_api="responses"}']
+        cmd.append(CODEX_PROMPT.format(**case))
+        t0 = time.time()
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        elapsed = time.time() - t0
+        usage, tools, error = {}, [], None
+        for line in proc.stdout.splitlines():
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            item = ev.get("item") or {}
+            if ev.get("type") == "turn.completed":
+                usage = ev.get("usage") or {}
+            elif ev.get("type") == "turn.failed":
+                error = (ev.get("error") or {}).get("message")
+            elif ev.get("type") == "item.completed" and item.get("type") in ("web_search", "mcp_tool_call", "command_execution"):
+                tools.append(item.get("tool") or item.get("type"))
+        if out.exists() and out.read_text().strip():
+            ans = json.loads(out.read_text())
+            return {"verdict": ans["verdict"], "score": ans["score"], "reasons": ans["reasons"],
+                    "seconds": elapsed, "usage": usage, "tools": tools, "error": None}
+        return {"seconds": elapsed, "usage": usage, "error": error or proc.stderr[-500:] or "no output"}
 
 
-def _maybe_train_ml(feats_rows: list[dict]) -> Optional[dict]:
+def safeguard_client(model: str):
+    from fastapi.testclient import TestClient
+    from common import config as settings
+    from api.router import app
+
+    cfg = settings.effective()
+    db = Path(tempfile.mkdtemp()) / "sessions.sqlite"
+    asst = cfg.assistant.model_copy(update={
+        "backend": "openai", "model": model, "extract_model": "",
+        "db_path": str(db),
+        "agent_memory_path": str(db.with_name("agent_memory.sqlite")),
+    })
+    settings._effective = cfg.model_copy(update={"assistant": asst})
+    return TestClient(app)
+
+
+def run_safeguard(client, case: dict) -> dict:
+    from common import config as settings
+    from roles.investigator.main import judge_case
+    from common.store.main import open_session_store
+    t0 = time.time()
+    sid = client.post("/assistant/sessions").json()["id"]
+    client.post(f"/cases/{sid}/evidence", data={"text": case["scenario"]}).raise_for_status()
+    st = open_session_store()
     try:
-        import joblib  # type: ignore
-        import numpy as np  # type: ignore
-        from sklearn.linear_model import LogisticRegression  # type: ignore
-        from sklearn.model_selection import cross_val_score  # type: ignore
-    except ImportError:
-        return {"status": "skipped: scikit-learn not installed"}
-
-    if not feats_rows:
-        return {"status": "skipped: no successfully parsed samples"}
-    feat_names = sorted(k for k in feats_rows[0] if k != "_label")
-    X = np.array([[r[n] for n in feat_names] for r in feats_rows])
-    y = np.array([r["_label"] for r in feats_rows])
-    if len(set(y.tolist())) < 2 or len(y) < 10:
-        return {"status": "skipped: too few / single-class samples"}
-    model = LogisticRegression(max_iter=1000)
-    folds = min(5, int(min(sum(y), len(y) - sum(y))))
-    cv_auc = float(cross_val_score(model, X, y, cv=max(2, folds), scoring="roc_auc").mean())
-    model.fit(X, y)
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "features": feat_names}, MODEL_PATH)
-    return {"status": "ok", "cv_auc": round(cv_auc, 4), "features": feat_names}
+        out = judge_case(st, sid, settings.effective())
+    finally:
+        st.close()
+    return {"verdict": out["verdict"], "score": out["score"], "reasons": out["reasons"],
+            "seconds": time.time() - t0, "tools": out["tools_called"], "error": None,
+            "floors": out["floors_applied"], "rule_findings": out["rule_findings"]}
 
 
-def _maybe_matplotlib(roc, auc, out_dir: Path) -> None:
-    try:
-        import matplotlib  # type: ignore
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt  # type: ignore
-    except ImportError:
-        return
-    fig, ax = plt.subplots(figsize=(4, 4))
-    ax.plot([p[0] for p in roc], [p[1] for p in roc], color="#D8333F")
-    ax.plot([0, 1], [0, 1], "--", color="#8F897B")
-    ax.set_title(f"ROC (AUC={auc:.3f})"); ax.set_xlabel("FPR"); ax.set_ylabel("TPR")
-    fig.savefig(out_dir / "roc.png", dpi=120, bbox_inches="tight")
-    plt.close(fig)
+def valid(r: dict) -> bool:
+    return bool(r.get("verdict")) and not r.get("error")
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Scop3 evaluation harness")
-    p.add_argument("--labels", help="labels.csv (columns: path,label)")
-    p.add_argument("--synthesize", action="store_true", help="generate + evaluate a seeded synthetic demo set")
-    p.add_argument("--n", type=int, default=25, help="samples per class when synthesizing")
-    p.add_argument("--out", default="docs/img", help="output dir for charts + metrics")
-    p.add_argument("--threshold", type=float, default=None)
-    p.add_argument("--train-ml", action="store_true", help="also train an optional ML classifier")
-    args = p.parse_args(argv)
+def summarize(rows: list[dict]) -> None:
+    by = defaultdict(list)
+    for r in rows:
+        by[r["system"]].append(r)
+    print(f"\n{'system':10} {'runs':>4} {'err':>4} {'flagged':>8} {'HIGH':>6} {'LOW':>5} {'stable':>7} {'p50 s':>6}")
+    for system, rs in sorted(by.items()):
+        ok = [r for r in rs if valid(r)]
+        per_case = defaultdict(set)
+        for r in ok:
+            per_case[r["id"]].add(r["verdict"])
+        stable = sum(len(v) == 1 for v in per_case.values()) / len(per_case) if per_case else 0
+        n = len(ok) or 1
+        print(f"{system:10} {len(rs):4} {len(rs) - len(ok):4} "
+              f"{sum(r['verdict'] in FLAGGED for r in ok) / n:8.0%} "
+              f"{sum(r['verdict'] == 'HIGH_RISK' for r in ok) / n:6.0%} "
+              f"{sum(r['verdict'] == 'LOW_RISK' for r in ok):5} {stable:7.0%} "
+              f"{statistics.median([r['seconds'] for r in ok]) if ok else 0:6.0f}")
 
-    if args.synthesize:
-        from eval.synth import synthesize
-        labels = synthesize("eval/datasets/synthetic", n_each=args.n)
-    elif args.labels:
-        labels = args.labels
-    else:
-        p.error("provide --synthesize or --labels")
 
-    report = run(labels, out_dir=args.out, threshold=args.threshold, train_ml=args.train_ml)
-    print(json.dumps(report, indent=2))
-    return 0
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--systems", default="safeguard,codex")
+    ap.add_argument("--model", default="gpt-6.1-sol")
+    ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--only", nargs="*", default=[])
+    ap.add_argument("--split", choices=["dev", "test"])
+    ap.add_argument("--codex-provider", choices=["apikey", "chatgpt"], default="apikey")
+    ap.add_argument("--summary", action="store_true")
+    a = ap.parse_args()
+
+    done = [json.loads(l) for l in RESULTS.read_text().splitlines()] if RESULTS.exists() else []
+    if a.summary:
+        return summarize(done)
+    seen = {(r["system"], r["id"], r["run"]) for r in done if valid(r)}
+    cases = [json.loads(l) for l in (HERE / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
+    cases = [c for c in cases if c["scenario"] and (not a.only or c["id"] in a.only) and (not a.split or c.get("split") == a.split)]
+    systems = a.systems.split(",")
+    client = safeguard_client(a.model) if "safeguard" in systems else None
+
+    for case in cases:
+        for run in range(1, a.runs + 1):
+            for system in systems:
+                if (system, case["id"], run) in seen:
+                    continue
+                for attempt in range(3):
+                    try:
+                        if system == "safeguard":
+                            res = run_safeguard(client, case)
+                        else:
+                            res = run_codex(case, a.model, a.codex_provider)
+                    except Exception as exc:
+                        res = {"seconds": 0, "error": f"{type(exc).__name__}: {exc}"[:300]}
+                    err = str(res.get("error")).lower()
+                    if valid(res) or not ("rate limit" in err or "429" in err):
+                        break
+                    time.sleep(65)
+                row = {"system": system, "id": case["id"], "run": run, "model": a.model, **res}
+                done.append(row)
+                with RESULTS.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                print(system, case["id"], run, row.get("verdict"), row.get("error") or "", f"{row['seconds']:.0f}s")
+    summarize(done)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
