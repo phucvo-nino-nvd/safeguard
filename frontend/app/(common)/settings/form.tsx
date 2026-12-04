@@ -225,7 +225,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 							{toggle('enable_assistant', 'Bật trợ lý chat', 'Ollama chạy trên máy, hoặc OpenRouter/OpenAI qua API (gửi nội dung vụ ra ngoài, cần bật truy cập mạng và OPENROUTER_API_KEY/OPENAI_API_KEY). Dùng để trích xuất dữ kiện và giải thích kết luận.')}
 							{field('backend', 'Backend', (value) => (
 								<select value={value} disabled={locked} onChange={(e) => set('backend', e.target.value)}>
-									{['ollama', 'openrouter', 'openai', 'mock'].map((o) => (
+									{(status?.backends ?? [value]).map((o) => (
 										<option key={o} value={o}>
 											{o}
 										</option>

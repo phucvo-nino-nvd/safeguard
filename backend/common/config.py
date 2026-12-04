@@ -264,8 +264,9 @@ def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:
 
 
 def local_when_offline(config: Config) -> Config:
+    from common.llm.internet import PROVIDERS
     a = config.assistant
-    if a.allow_network or a.backend not in ("openrouter", "openai"):
+    if a.allow_network or a.backend not in PROVIDERS:
         return config
     out = config.model_copy(deep=True)
     out.assistant.backend = "ollama"

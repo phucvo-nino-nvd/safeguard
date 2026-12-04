@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from common import config as settings
+from common.llm.internet import PROVIDERS
 from common.runtime import http_get, is_demo_settings_locked
 from common.store.main import SessionStore, get_result, open_session_store
 from roles.investigator.chat import Assistant
@@ -26,7 +27,7 @@ def assistant_status() -> JSONResponse:
         available = False
     return JSONResponse({
         "enabled": ac.enable_assistant, "available": available,
-        "backend": ac.backend, "model": ac.model, "vision_model": ac.vision_model,
+        "backend": ac.backend, "backends": ["ollama", *PROVIDERS], "model": ac.model, "vision_model": ac.vision_model,
         "permissions": {"allow_network": ac.allow_network, "allow_web_search": ac.allow_web_search,
                         "allow_web_fetch": ac.allow_web_fetch,
                         "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},

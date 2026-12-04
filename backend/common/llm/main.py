@@ -6,7 +6,7 @@ from typing import Any, Iterator, Optional
 import requests
 
 from common.config import Config
-from common.llm.internet import URLS, InternetClient
+from common.llm.internet import PROVIDERS, InternetClient
 from common.llm.local import LocalClient
 from common.masking import Masker
 from common.schema import ChatResult
@@ -22,7 +22,7 @@ def make_client(config: Config):
 class LlmClient:
     def __init__(self, config: Config):
         self.ac = config.assistant
-        self.remote = self.ac.backend in URLS
+        self.remote = self.ac.backend in PROVIDERS
         self.provider = InternetClient(config) if self.remote else LocalClient(config)
         self.streams_tools = self.remote
 

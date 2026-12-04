@@ -63,7 +63,7 @@ type Message = { role: string; content: string };
 export type CaseSummary = { id: string; title: string; updated: string };
 export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
 
-export type AssistantStatus = { available: boolean; backend?: string; model?: string; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
+export type AssistantStatus = { available: boolean; backend?: string; backends?: string[]; model?: string; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
 export type OllamaModelsInfo = {
 	reachable: boolean;

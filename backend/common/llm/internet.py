@@ -9,9 +9,9 @@ from common.config import Config
 from common.runtime import detect_image_mime, http_post
 from common.schema import ChatResult
 
-URLS = {
-    "openai": "https://api.openai.com/v1/chat/completions",
-    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+PROVIDERS = {
+    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
 }
 
 
@@ -20,7 +20,7 @@ class InternetClient:
         self.ac = config.assistant
 
     def key(self) -> Optional[str]:
-        return os.environ.get("OPENROUTER_API_KEY") if self.ac.backend == "openrouter" else os.environ.get("OPENAI_API_KEY")
+        return os.environ.get(PROVIDERS[self.ac.backend][1])
 
     def available(self) -> bool:
         return bool(self.ac.allow_network and self.key())
@@ -56,7 +56,7 @@ class InternetClient:
 
     def chat(self, messages, images, tools, json_schema=None,
              *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
-        r = http_post(URLS[self.ac.backend], headers=self._headers(),
+        r = http_post(f"{PROVIDERS[self.ac.backend][0]}/chat/completions", headers=self._headers(),
                       json=self.payload(messages, images, tools, stream=False, json_schema=json_schema,
                                         model_override=model_override, max_tokens=max_tokens),
                       timeout=self.ac.timeout)
@@ -68,7 +68,7 @@ class InternetClient:
                *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
         content = []
         calls: dict[int, dict] = {}
-        with http_post(URLS[self.ac.backend], headers=self._headers(),
+        with http_post(f"{PROVIDERS[self.ac.backend][0]}/chat/completions", headers=self._headers(),
                        json=self.payload(messages, images, tools, stream=True,
                                          model_override=model_override, max_tokens=max_tokens),
                        timeout=self.ac.timeout, stream=True) as r:

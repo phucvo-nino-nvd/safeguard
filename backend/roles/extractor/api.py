@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from common import config as settings
+from common.llm.internet import PROVIDERS
 from common.llm.main import make_client
 from common.schema import AnalysisResult, EmailArtifact, ExtractRequest, FactsVersion, SourceType, TransactionFacts
 from common.store import main as store_main
@@ -209,7 +210,7 @@ def extract_endpoint(req: ExtractRequest) -> dict:
         cfg = settings.effective()
         chosen_model = (
             (cfg.assistant.extract_model or cfg.assistant.model)
-            if cfg.assistant.backend in ("openrouter", "openai")
+            if cfg.assistant.backend in PROVIDERS
             else cfg.assistant.model
         )
         try:

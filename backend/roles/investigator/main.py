@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from roles.guardrail.main import assess_case
 from common.config import ROOT, Config
+from common.llm.internet import PROVIDERS
 from roles.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
 from roles.investigator.schema import AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
@@ -28,13 +29,13 @@ def make_llm(config: Config):
     from langchain_openai import ChatOpenAI
 
     a = config.assistant
-    if a.backend == "openai":
-        return ChatOpenAI(model=a.model, api_key=os.environ.get("OPENAI_API_KEY"), use_responses_api=True, timeout=a.timeout)
+    if a.backend not in PROVIDERS:
+        raise ValueError(f"backend '{a.backend}' is not supported in agent verdict mode (use one of {', '.join(PROVIDERS)})")
+    base_url, key_env = PROVIDERS[a.backend]
+    extra: dict = {"use_responses_api": True} if a.backend == "openai" else {}
     if a.backend == "openrouter":
-        return ChatOpenAI(model=a.model, base_url="https://openrouter.ai/api/v1",
-                          api_key=os.environ.get("OPENROUTER_API_KEY"), timeout=a.timeout,
-                          extra_body={"provider": {"require_parameters": True, "ignore": ["google-vertex"]}})
-    raise ValueError(f"backend '{a.backend}' is not supported in agent verdict mode (use 'openai' or 'openrouter')")
+        extra["extra_body"] = {"provider": {"require_parameters": True, "ignore": ["google-vertex"]}}
+    return ChatOpenAI(model=a.model, base_url=base_url, api_key=os.environ.get(key_env), timeout=a.timeout, **extra)
 
 
 def _map_msg(m: AnyMessage, text, data) -> AnyMessage:

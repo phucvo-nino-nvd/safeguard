@@ -10,6 +10,7 @@ from common.schema import CaseAssessment, CaseVerdict
 from common.config import Config
 from roles.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
 from common.schema import ChatResult
+from common.llm.internet import PROVIDERS
 from common.llm.main import make_client
 from roles.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
@@ -128,7 +129,7 @@ class Assistant:
         if "model" in sig.parameters or accepts_kw:
             kwargs["model"] = (
                 getattr(self.config.assistant, "extract_model", None)
-                if self.config.assistant.backend in ("openrouter", "openai")
+                if self.config.assistant.backend in PROVIDERS
                 else None
             )
         if "max_tokens" in sig.parameters or accepts_kw:
@@ -144,7 +145,7 @@ class Assistant:
 
         messages: list[dict] = [{"role": "system", "content": EXPLAIN_PROMPT + _locale_line(config)}]
         assessment = yield from self._refresh_case(session_id, config)
-        if assessment is not None and ac.verdict_mode == "agent" and ac.backend in ("openai", "openrouter"):
+        if assessment is not None and ac.verdict_mode == "agent" and ac.backend in PROVIDERS:
             yield from self._investigate(session_id, assessment, config)
             return
         if ac.memory_enabled:
@@ -258,7 +259,7 @@ class Assistant:
             yield {"type": "status", "stage": "extracting"}
             extract_model = (
                 (getattr(config.assistant, "extract_model", "") or config.assistant.model)
-                if config.assistant.backend in ("openrouter", "openai")
+                if config.assistant.backend in PROVIDERS
                 else config.assistant.model
             )
             try:
