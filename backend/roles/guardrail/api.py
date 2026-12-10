@@ -9,7 +9,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from common import config as settings
 from common.schema import CaseAssessment, EmailArtifact, TransactionFacts
 from common.store.main import get_result, open_session_store
-from roles.guardrail.main import _case_vietqrs, analyze_artifact, cached_case, case_json, case_steps
+from roles.guardrail.main import _case_vietqrs, analyze_artifact
+from roles.investigator.main import cached_case, case_json, case_steps
 from roles.guardrail.report import CSP, render_report
 
 router = APIRouter(tags=["guardrail"])
@@ -45,7 +46,7 @@ def assess_stream(session_id: str) -> StreamingResponse:
     def gen():
         try:
             while True:
-                yield f"data: {json.dumps({'type': 'status', 'stage': 'assessing', 'name': next(steps)})}\n\n"
+                yield f"data: {json.dumps(next(steps), ensure_ascii=False, default=str)}\n\n"
         except StopIteration as stop:
             yield f'data: {{"type": "case", "assessment": {stop.value}}}\n\n'
         except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client

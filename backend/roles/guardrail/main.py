@@ -5,18 +5,17 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
-from math import prod
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
 from common.threat_feeds import ThreatIntelStore
 from common.config import Config
 from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
-                             SignalContribution, TransferGate, Verdict)
-from common.schema import AuthorshipResult, Category, Finding, Severity
+                             TransferGate)
+from common.schema import Category, Finding, Severity
 from common import config as settings
-from common.textutils import defang, fold_vi, match_phrases
-from roles.guardrail.rules import KEYWORD_GUESSES, _SAFE_PAYMENT, detect, detect_transaction, exploration_checks, exploration_finding
+from common.textutils import defang, fold_vi
+from roles.guardrail.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
 from detectors.market_price import check_market_price
 from common.schema import TransactionFacts
 from roles.extractor.main import fresh_nodes, parse_bytes, parse_file
@@ -26,25 +25,11 @@ from detectors.websearch import web_search
 from common.store.main import SessionStore
 
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "eval" / "model.joblib"
 _LIVE_LOOKUP_TIMEOUT = 8.0
-_BOOT = str(time.time())
 
 NOT_CHECKED = ["bank_account_reputation", "market_price", "reverse_image"]
 
 _KEY_FACTS = ("product", "asking_price", "payment_method")
-_SUMMARY = {
-    CaseVerdict.HIGH_RISK: "Rủi ro cao: dừng giao dịch, không chuyển tiền hay gửi mã OTP.",
-    CaseVerdict.SUSPICIOUS: "Có dấu hiệu đáng ngờ: chỉ trả tiền sau khi đã kiểm tra hàng tận tay.",
-    CaseVerdict.VERIFICATION_REQUIRED: "Chưa đủ thông tin để đánh giá: thiếu dữ kiện không có nghĩa là an toàn.",
-    CaseVerdict.LOW_RISK: "Chưa thấy dấu hiệu rủi ro và bạn được kiểm tra hàng trước khi trả tiền. "
-                          "Vẫn kiểm tra kỹ máy khi nhận.",
-}
-_NO_SIGNS_SUMMARY = ("Chưa thấy dấu hiệu rủi ro nào. Vẫn chỉ trả tiền sau khi đã xem hàng tận tay, "
-                     "đừng chuyển cọc trước.")
-_OFFICIAL_SUMMARY = ("Link thuộc trang chính thức của nền tảng và chưa thấy dấu hiệu rủi ro. "
-                     "Chỉ thanh toán ngay trên trang hoặc ứng dụng đó, đừng chuyển khoản riêng cho ai.")
-
 _FAMILY = {
     "TXN_OTP_REQUEST": "credential", "CONTENT_CREDENTIAL_REQUEST": "credential", "SCAM_BANK_OTP": "credential",
     "TXN_DEPOSIT_BEFORE_INSPECTION": "prepay", "TXN_AVOIDS_MEETING": "prepay", "SCAM_FAKE_RENTAL": "prepay",
@@ -55,129 +40,12 @@ _FAMILY = {
 }
 
 
-class RiskEngine:
-    def __init__(self, config: Config):
-        self.config = config
-        self.sev_points = config.scoring.severity_points
-        self.weights = config.scoring.weights
-
-    def _finding_p(self, f: Finding) -> float:
-        points = float(self.sev_points.get(f.severity, 0.0))
-        weight = float(self.weights.get(self._cat_value(f.category), 1.0))
-        p = points * float(f.confidence) * weight / 100.0
-        return max(0.0, min(0.99, p))
-
-    @staticmethod
-    def _cat_value(category) -> str:
-        return category.value if isinstance(category, Category) else category
-
-    @staticmethod
-    def _noisy_or(ps: list[float]) -> float:
-        return 1.0 - prod((1.0 - p) for p in ps) if ps else 0.0
-
-    def score(
-        self,
-        findings: list[Finding],
-        *,
-        artifact: Optional[EmailArtifact] = None,
-        authorship: Optional[AuthorshipResult] = None,
-        analyzer_status: Optional[dict[str, str]] = None,
-        ml_score: Optional[float] = None,
-    ) -> AnalysisResult:
-        per_finding = {id(f): self._finding_p(f) for f in findings}
-        final_score = round(100.0 * self._noisy_or(list(per_finding.values())), 1)
-
-        by_cat: dict[str, list[Finding]] = {}
-        for f in findings:
-            by_cat.setdefault(self._cat_value(f.category), []).append(f)
-
-        contributions: list[SignalContribution] = []
-        marginals: dict[str, float] = {}
-        for cat in by_cat:
-            others = [per_finding[id(f)] for f in findings if self._cat_value(f.category) != cat]
-            score_without = 100.0 * self._noisy_or(others)
-            marginals[cat] = max(0.0, final_score - score_without)
-
-        marginal_sum = sum(marginals.values()) or 1.0
-        for cat, cat_findings in by_cat.items():
-            cat_raw = 100.0 * self._noisy_or([per_finding[id(f)] for f in cat_findings])
-            contribution = round(final_score * marginals[cat] / marginal_sum, 1)
-            top = max(cat_findings, key=self._finding_p)
-            contributions.append(
-                SignalContribution(
-                    signal=cat,
-                    category=cat,  # type: ignore[arg-type]
-                    raw_score=round(cat_raw, 1),
-                    weight=float(self.weights.get(cat, 1.0)),
-                    contribution=contribution,
-                    detail=f"{len(cat_findings)} finding(s); strongest: {top.title}",
-                    finding_ids=[f.id for f in cat_findings],
-                )
-            )
-        contributions.sort(key=lambda c: c.contribution, reverse=True)
-
-        verdict = self._verdict(final_score)
-        return AnalysisResult(
-            artifact_ref=artifact.artifact_id if artifact else "unknown",
-            created_at=datetime.now(timezone.utc),
-            findings=list(findings),
-            score=final_score,
-            verdict=verdict,
-            contributions=contributions,
-            authorship=authorship,
-            summary=self._summary(final_score, verdict, contributions, findings),
-            analyzer_status=analyzer_status or {},
-            ml_score=ml_score,
-        )
-
-    def _verdict(self, score: float) -> Verdict:
-        if score >= self.config.scoring.likely_phishing_threshold:
-            return Verdict.LIKELY_PHISHING
-        if score >= self.config.scoring.suspicious_threshold:
-            return Verdict.SUSPICIOUS
-        return Verdict.BENIGN
-
-    def _summary(
-        self,
-        score: float,
-        verdict: Verdict,
-        contributions: list[SignalContribution],
-        findings: list[Finding],
-    ) -> str:
-        n_high = sum(1 for f in findings if f.severity in ("high", "critical"))
-        top = contributions[0].signal if contributions else "none"
-        return (
-            f"Verdict: {verdict.value.replace('_', ' ')} (score {score}/100). "
-            f"{n_high} high/critical finding(s). "
-            f"Primary driver: {top}."
-        )
-
-
-def feature_vector(findings: list[Finding], config: Config) -> dict[str, float]:
-    feats: dict[str, float] = {}
-    for c in (c.value for c in Category):
-        cat_findings = [f for f in findings if f.category == c]
-        max_rank = max((Severity(f.severity).rank for f in cat_findings), default=0)
-        feats[f"{c}_count"] = float(len(cat_findings))
-        feats[f"{c}_maxsev"] = float(max_rank)
-    return feats
-
-
 def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
     config = config or settings.effective()
     findings, status, authorship = detect(artifact, config)
-
-    ml_score = None
-    if config.scoring.enable_ml:
-        ml_score = _optional_ml_score(findings, config, status)
-
-    result = RiskEngine(config).score(
-        findings, artifact=artifact, authorship=authorship,
-        analyzer_status=status, ml_score=ml_score,
-    )
-    result.source_type = artifact.source_type
-    result.iocs = _extract_iocs(artifact, findings)
-    return result
+    return AnalysisResult(artifact_ref=artifact.artifact_id, source_type=artifact.source_type,
+                          created_at=datetime.now(timezone.utc), findings=findings, authorship=authorship,
+                          analyzer_status=status, iocs=_extract_iocs(artifact, findings))
 
 
 def analyze_file(
@@ -199,25 +67,6 @@ def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
 
     seen = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
     return extract_iocs(artifact, seen)
-
-
-def _optional_ml_score(findings, config: Config, status: dict) -> Optional[float]:
-    if not MODEL_PATH.is_file():
-        status["ml"] = "skipped:no trained model"
-        return None
-    try:
-        import joblib  # type: ignore
-
-        bundle = joblib.load(MODEL_PATH)
-        model, feat_names = bundle["model"], bundle["features"]
-        feats = feature_vector(findings, config)
-        x = [[feats.get(name, 0.0) for name in feat_names]]
-        proba = float(model.predict_proba(x)[0][1]) * 100.0
-        status["ml"] = "ok"
-        return round(proba, 1)
-    except Exception as exc:  # noqa: BLE001
-        status["ml"] = f"error:{type(exc).__name__}"
-        return None
 
 
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
@@ -296,7 +145,7 @@ def _unique(locs: list[Location]) -> list[Location]:
 
 
 def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[AnalysisResult]]],
-             engine: RiskEngine, probe_nodes: Sequence[dict] = ()) -> list[Reason]:
+             probe_nodes: Sequence[dict] = ()) -> list[Reason]:
     files = {n["id"]: n["value"] for n in probe_nodes if n.get("id")}
     files.update({a["artifact_id"]: a.get("filename") for a, _ in per_evidence})
     where: dict[str, list[Location]] = {}
@@ -310,8 +159,7 @@ def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[An
         for c in (f.evidence or {}).get("facts", []):
             where.setdefault(f.id, []).append(
                 Location(evidence_id=c["source"], file=files.get(c["source"]), quote=c["quote"]))
-    shown = sorted((f for f in findings if f.severity != "info"),
-                   key=lambda f: (Severity(f.severity).rank, engine._finding_p(f)), reverse=True)
+    shown = sorted((f for f in findings if f.severity != "info"), key=_strength, reverse=True)
     return [Reason(finding_id=f.id, severity=f.severity, title=f.title, explanation=f.description,
                    advice=f.recommendation, where=_unique(where.get(f.id, [])))
             for f in shown]
@@ -448,13 +296,18 @@ def _area_key(area: str) -> str:
     return re.sub(r"^(thanh pho|tinh|tp\.?)\s+", "", _norm(area))
 
 
-def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngine) -> list[Finding]:
+def _strength(f: Finding) -> tuple[int, float]:
+    return Severity(f.severity).rank, float(f.confidence)
+
+
+def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]]) -> list[Finding]:
     def spots(f: Finding, ev: Optional[str]) -> list[tuple[str, str]]:
         if ev is None:
             return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
         return [(ev, _norm(q)) for q in _quotes(f) if _norm(q)]
 
-    order = sorted(tagged, key=lambda t: (t[1] is not None, t[0].id.startswith("TXN_SE_"), -engine._finding_p(t[0])))
+    order = sorted(tagged, key=lambda t: (t[1] is not None, t[0].id.startswith("TXN_SE_"),
+                                          tuple(-x for x in _strength(t[0]))))
     kept: list[Finding] = []
     seen: dict[str, list[tuple[str, str]]] = {}
     for f, ev in order:
@@ -470,10 +323,10 @@ def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]], engine: RiskEngi
     return kept
 
 
-def _dedupe(findings: list[Finding], engine: RiskEngine) -> list[Finding]:
+def _dedupe(findings: list[Finding]) -> list[Finding]:
     best: dict[str, Finding] = {}
     for f in findings:
-        if f.id not in best or engine._finding_p(f) > engine._finding_p(best[f.id]):
+        if f.id not in best or _strength(f) > _strength(best[f.id]):
             best[f.id] = f
     return list(best.values())
 
@@ -853,7 +706,6 @@ def _keyword_guesses(tagged: list, read_by_llm: set) -> list:
 def assess_steps(store: SessionStore, session_id: str, config: Config):
     yield "detect"
     atts = store.get_attachments(session_id)
-    engine = RiskEngine(config)
     per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
     vietqrs = _case_vietqrs(store, session_id, atts)
     product_visions = _case_product_visions(store, session_id, atts)
@@ -908,9 +760,8 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     linked = exploration_finding(probe_nodes)
     if linked:
         tagged.append((linked, None))
-    yield "score"
-    findings = _dedupe(_drop_overlaps(tagged, engine), engine)
-    scored = engine.score(findings)
+    yield "rules"
+    findings = _dedupe(_drop_overlaps(tagged))
     if any(f.id == "IMAGE_VISUAL_MISMATCH" for f in findings):
         mismatch_sources = {
             loc.get("source")
@@ -940,34 +791,16 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     if facts is not None and not (facts.seller_name or facts.seller_contacts):
         missing.append("seller_identity")
 
-    official_listing = bool(per_evidence) and all(
-        a.get("kind") == "url" and res and any(f.id == "BRAND_VERIFIED_OFFICIAL" for f in res.findings)
-        for a, res in per_evidence)
-    pay_after_inspection = bool(facts and facts.payment_method
-                                and match_phrases(f"{facts.payment_method.value} {facts.payment_method.quote}",
-                                                  _SAFE_PAYMENT))
-    if any(f.severity == "critical" for f in findings) or scored.score >= config.scoring.likely_phishing_threshold:
-        verdict = CaseVerdict.HIGH_RISK
-    elif scored.score >= config.scoring.suspicious_threshold:
-        verdict = CaseVerdict.SUSPICIOUS
-    elif scored.score < config.scoring.low_risk_threshold and (official_listing or (facts is not None and not stale)):
-        verdict = CaseVerdict.LOW_RISK
-    else:
-        verdict = CaseVerdict.VERIFICATION_REQUIRED
-
-    transfer_gate = _transfer_gate(verdict, findings, facts, vietqrs)
-
     return CaseAssessment(
-        session_id=session_id, verdict=verdict, score=scored.score, summary=(_OFFICIAL_SUMMARY if official_listing else _SUMMARY[verdict] if pay_after_inspection else _NO_SIGNS_SUMMARY) if verdict == CaseVerdict.LOW_RISK else _SUMMARY[verdict],
-        findings=findings, contributions=scored.contributions,
-        reasons=_reasons(findings, per_evidence, engine, probe_nodes),
+        session_id=session_id, findings=findings,
+        reasons=_reasons(findings, per_evidence, probe_nodes),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
-                                  score=res.score if res else None, tools=_tools(res),
+                                  tools=_tools(res),
                                   facts=_facts_from(facts, a["artifact_id"]),
                                   product_hint=_product_hint(store, session_id, a)) for a, res in per_evidence],
         facts_version=versions[-1]["version"] if versions else None, facts_stale=stale,
         missing=missing, not_checked=[c for c in NOT_CHECKED if c not in {k.check for k in checks if k.status in ("hit", "no_match", "ok", "miss")}],
-        checks=checks, transfer_gate=transfer_gate,
+        checks=checks,
     )
 
 
@@ -986,20 +819,14 @@ def _ensure_judged(store: SessionStore, session_id: str, config: Config) -> None
         store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
 
 
-def case_steps(store: SessionStore, session_id: str, config: Config):
-    salt = f"{_BOOT}:{config.model_dump_json()}"
-    saved = store.get_assessment(session_id)
-    if saved and saved[0] == store.inputs_stamp(session_id, salt):
-        return saved[1]
+def rule_steps(store: SessionStore, session_id: str, config: Config):
     _ensure_judged(store, session_id, config)
-    data = (yield from assess_steps(store, session_id, config)).model_dump_json()
-    store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)
-    return data
+    return (yield from assess_steps(store, session_id, config))
 
 
-def case_json(store: SessionStore, session_id: str, config: Config) -> str:
-    return _drain(case_steps(store, session_id, config))
-
-
-def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
-    return CaseAssessment.model_validate_json(case_json(store, session_id, config))
+def transfer_gate(store: SessionStore, session_id: str, verdict: CaseVerdict,
+                  findings: list[Finding]) -> Optional[TransferGate]:
+    versions = store.get_facts(session_id)
+    facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+    vietqrs = _case_vietqrs(store, session_id, store.get_attachments(session_id))
+    return _transfer_gate(verdict, findings, facts, vietqrs)

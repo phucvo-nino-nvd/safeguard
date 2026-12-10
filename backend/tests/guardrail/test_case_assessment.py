@@ -30,33 +30,24 @@ def _case(tmp_path, facts=None, texts=("Bán MacBook Air M1, giá 12tr",)):
 def test_no_extraction_is_verification_required_not_safe(tmp_path):
     cfg, st, sid = _case(tmp_path)
     a = am.assess_case(st, sid, cfg)
-    assert a.verdict == CaseVerdict.VERIFICATION_REQUIRED
+    assert a.verdict is None and a.score is None
     assert a.missing == ["facts_not_extracted"] and a.facts_version is None
     assert a.not_checked
 
 
-def test_no_signs_is_low_risk_even_with_facts_missing(tmp_path):
+def test_facts_the_evidence_does_not_state_are_listed_as_missing(tmp_path):
     cfg, st, sid = _case(tmp_path, TransactionFacts(product=F("MacBook Air M1"), based_on=["e1"]))
     a = am.assess_case(st, sid, cfg)
-    assert a.verdict == CaseVerdict.LOW_RISK and a.score < cfg.scoring.low_risk_threshold
-    assert "payment_method" in a.missing and "kiểm tra hàng trước" not in a.summary
+    assert "payment_method" in a.missing and "product" not in a.missing
 
 
-def test_critical_alone_is_high_risk_even_below_score_threshold(tmp_path):
-    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gửi mình mã OTP")], based_on=["e1"])
-    cfg, st, sid = _case(tmp_path, facts)
-    a = am.assess_case(st, sid, cfg)
-    assert a.score < cfg.scoring.likely_phishing_threshold
-    assert a.verdict == CaseVerdict.HIGH_RISK
-
-
-def test_cod_with_known_facts_is_low_risk(tmp_path):
+def test_known_facts_leave_nothing_missing(tmp_path):
     facts = TransactionFacts(product=F("MacBook Air M1"), asking_price=F("12tr"), asking_price_vnd=12_000_000,
                              payment_method=F("gặp trực tiếp", "gặp trực tiếp xem máy rồi trả tiền"),
                              seller_name=F("Bình"), based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts)
     a = am.assess_case(st, sid, cfg)
-    assert a.verdict == CaseVerdict.LOW_RISK and a.missing == [] and not a.facts_stale
+    assert a.missing == [] and not a.facts_stale
 
 
 def test_new_evidence_after_extraction_makes_it_stale(tmp_path):
@@ -64,7 +55,7 @@ def test_new_evidence_after_extraction_makes_it_stale(tmp_path):
                              payment_method=F("gặp trực tiếp"), seller_name=F("Bình"), based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts, texts=("Bán MacBook", "ảnh máy"))
     a = am.assess_case(st, sid, cfg)
-    assert a.facts_stale and a.verdict == CaseVerdict.VERIFICATION_REQUIRED
+    assert a.facts_stale
 
 
 def test_same_cue_on_two_screenshots_counts_once(tmp_path):
@@ -86,7 +77,8 @@ def test_endpoint(tmp_path, monkeypatch):
     monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
     api = TestClient(app)
     assert api.get("/assess/nope").status_code == 404
-    assert api.get(f"/assess/{sid}").json()["verdict"] == "verification_required"
+    body = api.get(f"/assess/{sid}").json()
+    assert body["verdict"] is None and body["missing"] == ["facts_not_extracted"]
 
 
 def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
@@ -104,9 +96,8 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
     api = TestClient(app)
     events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
     first = events()
-    assert [e.get("name") for e in first[:-1]] == ["detect", "lookup", "score"]
-    assert first[-1]["type"] == "case" and first[-1]["assessment"]["verdict"] == "verification_required"
-    assert [e["type"] for e in events()] == ["case"]
+    assert [e["name"] for e in first if e.get("stage") == "assessing"] == ["detect", "lookup", "rules", "investigate"]
+    assert first[-1]["type"] == "case" and first[-1]["assessment"]["verdict"] is None
     assert api.get("/assess/nope/stream").status_code == 404
 
 
@@ -118,7 +109,7 @@ def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
     assert top.finding_id == "TXN_OTP_REQUEST" and top.severity == "critical"
     assert top.where[0].evidence_id == "e1" and top.where[0].file == "f1.txt"
     assert top.where[0].quote == "gửi mình mã OTP"
-    assert [e.evidence_id for e in a.evidence] == ["e1"] and a.evidence[0].score is not None
+    assert [e.evidence_id for e in a.evidence] == ["e1"]
     assert all(r.severity != "info" for r in a.reasons)
 
 
@@ -141,7 +132,7 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert 'class="b left"' in html and 'class="b right"' in html
     assert ">Gửi mình mã OTP</mark>" in html
-    assert "Rủi ro cao" in html
+    assert "Chưa có kết luận" in html
 
 
 def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
@@ -216,9 +207,8 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
     assert got["0707 011 995"]["status"] == "hit" and len(got["0707 011 995"]["results"]) == 1
     assert got["jee.talent@gmail.com"]["status"] == "no_match"
     fs = {f.evidence["target"]: f for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
-    engine = am.RiskEngine(cfg)
-    assert fs["0707 011 995"].severity == "medium" and 8 < engine._finding_p(fs["0707 011 995"]) * 100 < 10
-    assert engine._finding_p(fs["jee.talent@gmail.com"]) == 0 and engine.score([fs["0707 011 995"]]).score < 30
+    assert (fs["0707 011 995"].severity, fs["0707 011 995"].confidence) == ("medium", 0.4)
+    assert fs["jee.talent@gmail.com"].severity == "info"
 
 
 def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
@@ -251,7 +241,7 @@ def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(t
     assert got[("shopee-hoantien.top", "safe_browsing")] == ("hit", "social_engineering")
     assert got[("shopee-hoantien.top", "urlhaus")][0] == "not_checked"
     assert got[("shopee-hoantien.top", "virustotal")][0] == "tool_error"
-    assert a.verdict == CaseVerdict.HIGH_RISK
+    assert any(f.id == "INTEL_SAFE_BROWSING" and f.severity == "critical" for f in a.findings)
 
 
 def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
@@ -269,7 +259,6 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
     monkeypatch.setattr(requests, "head", lambda url, **k: asked.append(url) or R())
     assert live_intel.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
     assert asked == ["https://bit.ly/x"]
-
 
 
 def _addr(place, check, status, detail=None, **extra):
@@ -319,7 +308,7 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
     assert hit["status"] == "hit" and hit["detail"] == "Táo Xanh: 4.1★ (12 đánh giá), 1 bình luận than phiền"
     assert hit["reviews"][0] == "1★ 2 tuần trước: Cọc rồi không giao máy, lừa đảo" and hit["url"]
     scored = [f for f in ThreatIntelAnalyzer()._address_reports(art, cfg) if f.severity != "info"]
-    assert [f.evidence["check"] for f in scored] == ["place_reviews"] and am.RiskEngine(cfg).score(scored).score < 10
+    assert [(f.evidence["check"], f.severity) for f in scored] == [("place_reviews", "medium")]
     assert got[("99 Lê Lợi, Q1, HCM", "place_reviews")]["status"] == "miss"
     cfg.assistant.allow_web_search = False
     assert {f.evidence["status"] for f in ThreatIntelAnalyzer()._address_reports(art, cfg)} == {"not_checked"}
@@ -349,7 +338,7 @@ def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monke
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: calls.append(1) or real(art, c))
     first = am.assess_case(st, sid, cfg)
     again = am.assess_case(st, sid, cfg)
-    assert len(calls) == 1 and again.score == first.score
+    assert len(calls) == 1 and again.findings == first.findings
     monkeypatch.setattr(sm, "RESULT_VERSION", sm.RESULT_VERSION + 1)
     am.assess_case(st, sid, cfg)
     am.assess_case(st, sid, cfg)
@@ -410,63 +399,62 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
     assert st.get_attachments(sid)[0]["text"].endswith("Bán iPhone 13 giá 9.900.000đ")
 
 
-def test_warming_assesses_every_case_and_survives_a_broken_one(monkeypatch):
-    import api.router as api
-    seen = []
-    class St:
-        def list_sessions(self): return [{"id": "a"}, {"id": "b"}]
-        def close(self): seen.append("closed")
-    monkeypatch.setattr(api.store, "open_session_store", lambda: St())
-    monkeypatch.setattr(api, "case_json", lambda st, sid, cfg: seen.append(sid) if sid == "b" else 1 / 0)
-    api.warm_cases()
-    assert seen == ["b", "closed"]
-
-
-def test_saved_verdict_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
-    cfg, st, sid = _case(tmp_path)
+def _agent(monkeypatch, result):
+    import roles.investigator.main as ig
     runs = []
-    real = am.assess_steps
 
-    def counted(*a):
-        runs.append(1)
-        return (yield from real(*a))
+    def fake(store, sid, config, **kw):
+        runs.append(sid)
+        if result is None:
+            raise RuntimeError("no key")
+        return result
+        yield
 
-    monkeypatch.setattr(am, "assess_steps", counted)
-    first = am.case_json(st, sid, cfg)
-    assert am.case_json(st, sid, cfg) == first and len(runs) == 1
-    st.add_attachment(sid, "e2", "f2.txt", "text", text="Chuyển cọc trước 50% nhé")
-    am.case_json(st, sid, cfg)
+    monkeypatch.setattr(ig, "investigate", fake)
+    return ig, runs
+
+
+_VERDICT = {"verdict": "SUSPICIOUS", "score": 40, "tools_called": ["check_bank_account"], "floors_applied": [],
+            "reasons": [{"text": "Đòi cọc trước", "quote": "Chuyển cọc", "evidence_id": "e2", "grounded": True},
+                        {"text": "bịa", "quote": "không có", "evidence_id": "e1", "grounded": False}]}
+
+
+def test_the_case_verdict_is_the_agents_and_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
+    ig, runs = _agent(monkeypatch, _VERDICT)
+    cfg, st, sid = _case(tmp_path, texts=("Bán MacBook", "Chuyển cọc trước 50% nhé"))
+    first = ig.cached_case(st, sid, cfg)
+    assert (first.verdict, first.score, first.summary) == ("suspicious", 40.0, "Đòi cọc trước")
+    assert [r["quote"] for r in first.agent.reasons] == ["Chuyển cọc"] and first.agent.tools_called == ["check_bank_account"]
+    assert ig.case_json(st, sid, cfg) == first.model_dump_json() and len(runs) == 1
+    st.add_attachment(sid, "e3", "f3.txt", "text", text="ok")
+    ig.case_json(st, sid, cfg)
     cfg.assistant.allow_web_search = not cfg.assistant.allow_web_search
-    am.case_json(st, sid, cfg)
+    ig.case_json(st, sid, cfg)
     assert len(runs) == 3
 
 
-def test_assessment_reports_its_stages_in_order(tmp_path):
+def test_a_failed_investigation_gives_no_verdict_and_is_not_saved(tmp_path, monkeypatch):
+    ig, runs = _agent(monkeypatch, None)
+    cfg, st, sid = _case(tmp_path)
+    case = ig.cached_case(st, sid, cfg)
+    assert case.verdict is None and case.agent is None and case.summary == ig.NO_VERDICT
+    ig.case_json(st, sid, cfg)
+    assert len(runs) == 2
+
+
+def test_assessment_reports_its_stages_in_order(tmp_path, monkeypatch):
+    ig, _ = _agent(monkeypatch, _VERDICT)
     cfg, st, sid = _case(tmp_path)
     steps, seen = am.assess_steps(st, sid, cfg), []
     try:
         while True:
             seen.append(next(steps))
     except StopIteration as stop:
-        assert stop.value.verdict
-    assert seen == ["detect", "lookup", "score"]
-    assert list(am.case_steps(st, sid, cfg)) == ["detect", "lookup", "score"]
-    assert list(am.case_steps(st, sid, cfg)) == []
-
-
-def test_an_official_platform_link_with_no_signs_is_low_risk(tmp_path, monkeypatch):
-    from common.schema import Category, Finding, Severity
-    cfg, st, sid = _case(tmp_path, texts=())
-    st.add_attachment(sid, "u1", "link", "url", text="https://www.agoda.com/hotel\nSwandor Cam Ranh")
-    official = Finding(id="BRAND_VERIFIED_OFFICIAL", analyzer="platform_verify", category=Category.BRAND,
-                       severity=Severity.INFO, title="t", description="d")
-    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id, findings=[official]))
-    case = am.assess_case(st, sid, cfg)
-    assert case.verdict == "low_risk" and "trang chính thức" in case.summary
-    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
-    st.add_attachment(sid, "u2", "link", "url", text="https://agoda-sale.vn/hotel\nSwandor")
-    import common.store.main as sm
-    assert am.assess_case(st, sid, cfg).verdict == "verification_required"
+        assert stop.value.verdict is None
+    assert seen == ["detect", "lookup", "rules"]
+    names = [e["name"] for e in ig.case_steps(st, sid, cfg) if e.get("stage") == "assessing"]
+    assert names == ["detect", "lookup", "rules", "investigate"]
+    assert list(ig.case_steps(st, sid, cfg)) == []
 
 
 def test_reasons_from_a_crawled_page_name_that_page():
@@ -474,5 +462,5 @@ def test_reasons_from_a_crawled_page_name_that_page():
     f = Finding(id="X", analyzer="transaction", category=Category.CONTENT, severity=Severity.HIGH, title="t",
                 description="d", evidence={"facts": [{"source": "ev1~ab12cd34", "quote": "chuyển khoản trước"}]})
     nodes = [{"id": "ev1~ab12cd34", "value": "https://pay.xyz"}]
-    [r] = am._reasons([f], [], am.RiskEngine(Config()), nodes)
+    [r] = am._reasons([f], [], nodes)
     assert [(w.evidence_id, w.file, w.quote) for w in r.where] == [("ev1~ab12cd34", "https://pay.xyz", "chuyển khoản trước")]

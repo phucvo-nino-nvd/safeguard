@@ -9,25 +9,11 @@ from roles.guardrail.main import analyze_file
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
 
-def _scores():
+def test_phishing_mail_raises_high_findings_and_the_benign_one_none():
     cfg = load_config()
-    out = {}
-    for p in FIXTURES.glob("*.eml"):
-        _, res = analyze_file(p, cfg)
-        out[p.name] = res
-    return out
-
-
-def test_phish_outscores_benign():
-    s = _scores()
-    assert s["spoofed_paypal.eml"].score > s["benign_transactional.eml"].score
-    assert s["ai_written_phish.eml"].score > s["benign_transactional.eml"].score
-
-
-def test_verdicts():
-    s = _scores()
-    assert s["benign_transactional.eml"].verdict == "benign"
-    assert s["spoofed_paypal.eml"].verdict == "likely_phishing"
+    worst = {p.name: {f.severity for f in analyze_file(p, cfg)[1].findings} for p in FIXTURES.glob("*.eml")}
+    assert worst["benign_transactional.eml"] == {"info"}
+    assert "high" in worst["spoofed_paypal.eml"] and "high" in worst["ai_written_phish.eml"]
 
 
 def test_all_analyzers_ran():

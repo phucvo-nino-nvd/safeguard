@@ -27,7 +27,8 @@ const STAGE: Record<string, string> = {
 	answering: 'Đang trả lời…',
 	detect: 'Đang chạy bộ phát hiện…',
 	lookup: 'Đang tra cứu ngoài…',
-	score: 'Đang chấm điểm…',
+	rules: 'Đang đối chiếu luật…',
+	investigate: 'Agent đang điều tra…',
 };
 const EXTRACTED = 'giá, cọc, cách trả, người bán';
 const OFFLINE = 'Trợ lý đang tắt hoặc thiếu API key';

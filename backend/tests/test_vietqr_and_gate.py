@@ -217,8 +217,7 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "none", facts=facts_none)
     a_none = am.assess_case(st, sid, cfg)
-    assert a_none.verdict == CaseVerdict.LOW_RISK
-    assert a_none.transfer_gate is None
+    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_none.findings) is None
     st.close()
 
     qr_ok = parse_vietqr(build_vietqr("970436", "0123456789", receiver_name="NGUYEN VAN AN"))
@@ -234,17 +233,13 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "low", facts=facts_low, qr_payloads=[qr_ok])
     a_low = am.assess_case(st, sid, cfg)
-    assert a_low.verdict == CaseVerdict.LOW_RISK
-    assert a_low.transfer_gate is not None
-    assert a_low.transfer_gate.action == "verify_and_cap"
+    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_low.findings).action == "verify_and_cap"
     assert any(c.kind == "vietqr" and c.check == "vietqr" and c.status == "ok" for c in a_low.checks)
     st.close()
 
     cfg, st, sid = _setup_case(tmp_path / "caution", facts=None, qr_payloads=[qr_ok])
     a_caution = am.assess_case(st, sid, cfg)
-    assert a_caution.verdict == CaseVerdict.VERIFICATION_REQUIRED
-    assert a_caution.transfer_gate is not None
-    assert a_caution.transfer_gate.action == "caution"
+    assert am.transfer_gate(st, sid, CaseVerdict.VERIFICATION_REQUIRED, a_caution.findings).action == "caution"
     st.close()
 
     qr_bad = parse_vietqr(build_vietqr("970422", "99887766", amount_vnd=5_000_000))
@@ -261,9 +256,8 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "stop", facts=facts_bad, qr_payloads=[qr_bad])
     a_stop = am.assess_case(st, sid, cfg)
-    assert a_stop.transfer_gate is not None
-    assert a_stop.transfer_gate.action == "stop"
-    assert a_stop.transfer_gate.qr_amount_vnd == 5_000_000
+    gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_stop.findings)
+    assert gate.action == "stop" and gate.qr_amount_vnd == 5_000_000
     assert any(c.kind == "vietqr" and c.status == "hit" for c in a_stop.checks)
     st.close()
 

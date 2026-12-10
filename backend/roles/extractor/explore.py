@@ -12,7 +12,7 @@ from common.config import Config
 from common.schema import SourceType
 
 
-PROBE_VERSION = 6
+PROBE_VERSION = 7
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
@@ -89,10 +89,11 @@ def _signs(res) -> list[str]:
     return [f.title for f in worst[:4]]
 
 
-def _status(score: float, review: Optional[dict], config: Config, extra_hit: bool = False) -> str:
+def _status(res, review: Optional[dict], extra_hit: bool = False) -> str:
     risky = bool(review) and (review.get("risk") == "high" or review.get("category") in RISKY_CATEGORIES
                               or int(review.get("complaints") or 0) >= 3)
-    return "hit" if extra_hit or risky or score >= config.scoring.suspicious_threshold else "ok"
+    flagged = any(_SEVERITY_RANK.get(str(f.severity), 0) >= _SEVERITY_RANK["high"] for f in res.findings)
+    return "hit" if extra_hit or risky or flagged else "ok"
 
 
 def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
@@ -105,7 +106,7 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
         return {"status": "not_checked", "detail": "không đọc được trang"}, []
     res = analyze_artifact(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
     review = _review(url, page["text"], config)
-    out = {"status": _status(res.score, review, config), "score": res.score, "signs": _signs(res),
+    out = {"status": _status(res, review), "signs": _signs(res),
            "review": review, "chars": len(page["text"]), "text": page["text"][:MAX_NODE_TEXT]}
     if _official(url, config):
         return out, []
@@ -133,7 +134,7 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
         return {"status": "not_checked", "detail": err or "không tải được ảnh"}, []
     artifact = ingest_image(raw, SourceType.WEB, config)
     res = analyze_artifact(artifact, config)
-    out: dict[str, Any] = {"score": res.score, "signs": _signs(res),
+    out: dict[str, Any] = {"signs": _signs(res),
                            "text": evidence_text(artifact)[:MAX_NODE_TEXT]}
     matched = False
     if looks_like_product(artifact):
@@ -142,7 +143,7 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
         out["reverse"] = {"status": status, "detail": detail, "pages": pages[:5]}
         out["vision"] = inspect_product_image(raw, sha, config)
         matched = status == "hit"
-    out["status"] = _status(res.score, None, config, matched)
+    out["status"] = _status(res, None, matched)
     return out, [("url", u.href) for u in artifact.urls][:5]
 
 

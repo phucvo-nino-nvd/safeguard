@@ -4,8 +4,8 @@ import inspect
 import json
 from typing import Any, Callable, Iterator, Optional
 
-from roles.guardrail.main import case_steps, hydrate_unread_urls
-from common.schema import CaseAssessment, CaseVerdict
+from roles.guardrail.main import hydrate_unread_urls
+from common.schema import CaseAssessment
 
 from common.config import Config
 from roles.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
@@ -14,7 +14,7 @@ from common.llm.internet import PROVIDERS
 from common.llm.main import make_client
 from roles.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
-from roles.investigator.main import investigate
+from roles.investigator.main import case_steps
 from roles.investigator.tools import call_tool, enabled_tools
 
 
@@ -47,7 +47,7 @@ def build_memory(store: SessionStore, sid: str) -> list[dict]:
                 out.append({"role": "tool", "content": content[:800]})
     attachments = store.get_attachments(sid)
     if attachments:
-        note = "Attached evidence in <case>: " + ", ".join(
+        note = "Bằng chứng đính kèm trong <case>: " + ", ".join(
             f"{a['artifact_id']} ({a['kind']}: {a['filename']})" for a in attachments
         )
         out.insert(0, {"role": "system", "content": note})
@@ -91,7 +91,7 @@ def _report(reasons: list[dict], a: CaseAssessment, tools_called: list[str]) -> 
 def _locale_line(config: Config) -> str:
     if (config.language or "vi").lower() == "vi":
         return "\nLuôn trả lời bằng tiếng Việt, rõ ràng và ngắn gọn."
-    return "\nAlways reply in English."
+    return "\nLuôn trả lời bằng tiếng Anh."
 
 
 class Assistant:
@@ -145,8 +145,8 @@ class Assistant:
 
         messages: list[dict] = [{"role": "system", "content": EXPLAIN_PROMPT + _locale_line(config)}]
         assessment = yield from self._refresh_case(session_id, config)
-        if assessment is not None and ac.verdict_mode == "agent" and ac.backend in PROVIDERS:
-            yield from self._investigate(session_id, assessment, config)
+        if assessment is not None and ac.backend in PROVIDERS:
+            yield from self._answer_case(session_id, assessment)
             return
         if ac.memory_enabled:
             messages += build_memory(store, session_id)
@@ -189,21 +189,11 @@ class Assistant:
         yield {"type": "status", "stage": "answering"}
         yield from self._stream_answer(session_id, messages)
 
-    def _investigate(self, session_id: str, assessment: CaseAssessment, config: Config) -> Iterator[dict]:
-        yield {"type": "status", "stage": "thinking"}
-        try:
-            result = yield from investigate(self.store, session_id, config)
-        except Exception:  # noqa: BLE001
-            result = None
-        if result:
-            grounded = [r for r in result["reasons"] if r["grounded"]]
-            assessment = assessment.model_copy(update={
-                "verdict": CaseVerdict(result["verdict"].lower()), "score": float(result["score"]),
-                "summary": grounded[0]["text"] if grounded else assessment.summary})
-            content = _report(grounded, assessment, result["tools_called"])
+    def _answer_case(self, session_id: str, assessment: CaseAssessment) -> Iterator[dict]:
+        if assessment.agent is not None:
+            content = _report(assessment.agent.reasons, assessment, assessment.agent.tools_called)
         else:
-            content = ("Bộ điều tra AI đang lỗi nên kết luận trên thẻ là của bộ luật tự động. "
-                       "Bạn thử hỏi lại sau ít phút.")
+            content = "Bộ điều tra AI đang lỗi nên chưa có kết luận. Bạn thử hỏi lại sau ít phút."
         yield {"type": "case", "assessment": assessment.model_dump(mode="json")}
         yield {"type": "status", "stage": "answering"}
         yield from self._emit_text(content)
@@ -259,12 +249,7 @@ class Assistant:
                 extract_session(self.store, session_id, self.client, extract_model)
             except ValueError as exc:
                 yield {"type": "status", "stage": "extract_failed", "detail": str(exc)}
-        steps = case_steps(self.store, session_id, config)
-        try:
-            while True:
-                yield {"type": "status", "stage": "assessing", "name": next(steps)}
-        except StopIteration as stop:
-            return CaseAssessment.model_validate_json(stop.value)
+        return CaseAssessment.model_validate_json((yield from case_steps(self.store, session_id, config)))
 
     def _case_context(self, a: CaseAssessment, attachments: list[dict]) -> dict:
         def _sev(f):
@@ -273,7 +258,7 @@ class Assistant:
         top = sorted((f for f in a.findings if _sev(f) != "info"),
                      key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)[:6]
         case = {
-            "verdict": a.verdict if isinstance(a.verdict, str) else a.verdict.value,
+            "verdict": a.verdict.value if a.verdict else None,
             "summary": a.summary,
             "findings": [{"id": f.id, "severity": _sev(f), "title": f.title,
                           "quotes": [c["quote"] for c in f.evidence.get("facts", [])]} for f in top],

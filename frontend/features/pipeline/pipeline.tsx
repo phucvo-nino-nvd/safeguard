@@ -204,7 +204,7 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, score, title, zoom = 1, wide = 
 					<div className={s.core}>
 						<div className={s.coreHead}>
 							{title && <b>{title}</b>}
-							<span>{score.phase === 'done' ? <>Điểm <em>{ready ? score.score : '··'}</em> / 100</> : 'Đang chấm điểm…'}</span>
+							<span>{score.phase === 'done' ? <>Điểm <em>{ready ? score.score : '··'}</em> / 100</> : 'Agent đang kết luận…'}</span>
 						</div>
 						<button type="button" className={cx(s.globe, score.phase === 'run' && s.run)} onClick={() => onLeaf(null)} aria-label={ready ? `Điểm ${score.score}/100, ${score.note}` : 'Đang chấm điểm'}>
 							<span className={s.disk} aria-hidden="true" />

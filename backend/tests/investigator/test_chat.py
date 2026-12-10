@@ -63,7 +63,7 @@ def test_tool_then_answer(tmp):
     tcs = [e for e in events if e["type"] == "tool_call"]
     trs = [e for e in events if e["type"] == "tool_result"]
     assert tcs and tcs[0]["name"] == "analyze_content"
-    assert trs and trs[0]["result"]["verdict"] in ("suspicious", "likely_phishing")
+    assert trs and any(f["severity"] == "high" for f in trs[0]["result"]["top_findings"])
     assert events[-1]["type"] == "done"
     assert any(e["type"] == "status" for e in events)
 
@@ -167,7 +167,7 @@ def test_fetch_page_rides_on_web_search(tmp):
 def test_local_tools_always_permitted(tmp):
     cfg = _cfg(tmp)
     out = call_tool("analyze_content", {"kind": "url", "value": "http://paypa1.com/login"}, cfg)
-    assert "verdict" in out and "score" in out
+    assert "top_findings" in out and "verdict" not in out and "score" not in out
 
 
 def _analyzed_fixture():
@@ -182,7 +182,7 @@ def test_analyze_content_artifact_id_beats_kind(tmp):
     resolver = lambda aid: res if aid == art.artifact_id else None  # noqa: E731
     out = call_tool("analyze_content",
                     {"kind": "eml", "value": "sospechoso.eml", "artifact_id": art.artifact_id}, cfg, resolver)
-    assert out["verdict"] == "likely_phishing"
+    assert any(f["severity"] == "high" for f in out["top_findings"])
     bad = call_tool("analyze_content", {"kind": "eml", "value": "x", "artifact_id": "nope"}, cfg, resolver)
     assert "error" in bad
 
@@ -208,12 +208,12 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
     try:
         events = list(Assistant(cfg, store, client=client).run(sid, "có an toàn không?"))
         case = next(e for e in events if e["type"] == "case")["assessment"]
-        assert case["verdict"] == "high_risk"
+        assert case["verdict"] is None
         assert "TXN_OTP_REQUEST" in {f["id"] for f in case["findings"]}
         assert {"type": "status", "stage": "extracting"} in events
         stages = [e["name"] for e in events if e.get("stage") == "assessing"]
-        assert stages == ["detect", "lookup", "score"]
-        assert events.index({"type": "status", "stage": "assessing", "name": "score"}) < events.index(next(e for e in events if e["type"] == "case"))
+        assert stages == ["detect", "lookup", "rules", "investigate"]
+        assert events.index({"type": "status", "stage": "assessing", "name": "investigate"}) < events.index(next(e for e in events if e["type"] == "case"))
         note = next(m["content"] for _, msgs in client.history for m in msgs if str(m["content"]).startswith("<case>"))
         assert note.count("</case>") == 1
         assert len(store.get_facts(sid)) == 1
@@ -221,7 +221,6 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         client.script.append(ChatResult(content="vẫn rủi ro cao"))
         events = list(Assistant(cfg, store, client=client).run(sid, "thế giờ sao"))
         assert {"type": "status", "stage": "extracting"} not in events and len(store.get_facts(sid)) == 1
-        assert not any(e.get("stage") == "assessing" for e in events)
         last = client.history[-1][1]
         assert str(last[-2]["content"]).startswith("<case>") and last[-1] == {"role": "user", "content": "thế giờ sao"}
         assert '"score"' not in str(last[-2]["content"])
@@ -238,7 +237,7 @@ def test_failed_extraction_still_answers_with_verification_required(tmp):
         events = list(Assistant(cfg, store, client=client).run(sid, "sao rồi"))
         assert any(e.get("stage") == "extract_failed" for e in events)
         case = next(e for e in events if e["type"] == "case")["assessment"]
-        assert case["verdict"] == "verification_required" and case["missing"] == ["facts_not_extracted"]
+        assert case["verdict"] is None and case["missing"] == ["facts_not_extracted"]
         assert events[-1] == {"type": "done", "content": "cần kiểm tra thêm"}
     finally:
         store.close()
@@ -395,7 +394,7 @@ def test_case_evidence_upload_works_without_the_assistant(tmp):
                       files={"file": ("chat.txt", "Cọc trước 2tr nhé".encode(), "text/plain")})
         r2 = api.post(f"/cases/{sid}/evidence", data={"url": "https://viettelpost.vn-giaolai.com/thanh-toan"})
         assert r1.status_code == r2.status_code == 200, (r1.text, r2.text)
-        assert r2.json()["kind"] == "url" and r2.json()["score"] > 0
+        assert r2.json() == {"artifact_id": r2.json()["artifact_id"], "kind": "url"}
         atts = api.get(f"/assistant/session/{sid}").json()["attachments"]
         assert [x["kind"] for x in atts] == ["text", "url"] and atts[0]["text"] == "Cọc trước 2tr nhé"
 
@@ -549,9 +548,9 @@ def test_truncate_turn_drops_that_question_and_everything_after(tmp):
 def test_system_prompt_supports_extracted_link_content():
     from roles.investigator.context import EXPLAIN_PROMPT as SYSTEM_PROMPT
 
-    assert "You cannot open web pages" not in SYSTEM_PROMPT
+    assert "Bạn không mở được trang web" not in SYSTEM_PROMPT
     assert "Jina Reader" in SYSTEM_PROMPT
-    assert "extracted page content" in SYSTEM_PROMPT
+    assert "nội dung trang đã trích" in SYSTEM_PROMPT
 
 
 def test_result_version_5_invalidates_v4_cache(tmp):
@@ -572,16 +571,17 @@ def test_result_version_5_invalidates_v4_cache(tmp):
 def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, monkeypatch):
     import json as _json
     import roles.investigator.chat as em
+    import roles.investigator.main as ig
 
-    def fake_investigate(store, sid, config):
+    def fake_investigate(store, sid, config, **kw):
         yield {"type": "tool_call", "name": "check_bank_account", "arguments": {"account_number": "123"}}
         yield {"type": "tool_result", "name": "check_bank_account", "result": {"status": "no_match"}}
         return {"verdict": "LOW_RISK", "score": 4, "tools_called": ["check_bank_account"], "floors_applied": [],
                 "reasons": [{"text": "Tài khoản đứng tên công ty", "quote": "CÔNG TY A | B", "evidence_id": "e1", "grounded": True},
                             {"text": "bịa", "quote": "không có", "evidence_id": "e1", "grounded": False}]}
 
-    monkeypatch.setattr(em, "investigate", fake_investigate)
-    cfg = _cfg(tmp, backend="openai", verdict_mode="agent")
+    monkeypatch.setattr(ig, "investigate", fake_investigate)
+    cfg = _cfg(tmp, backend="openai")
     client = MockLlmClient(cfg, [ChatResult(content=_json.dumps({}, ensure_ascii=False))])
     store, sid = _case_session(cfg, "Chuyển cọc vào tài khoản CÔNG TY A | B, ship COD kiểm hàng")
     try:

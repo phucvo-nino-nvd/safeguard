@@ -6,20 +6,22 @@
 
 ---
 
-## 1. Bài toán & Triết lý Kiến trúc: *"Code chấm điểm — AI kiểm chứng"*
+## 1. Bài toán & Triết lý Kiến trúc: *"Agent kết luận — Luật giữ khuôn"*
 
 Các hình thức lừa đảo chuyển khoản hiện đại (bẫy cọc hàng giá rẻ, giả mạo resort/khách sạn, giả danh shipper/cơ quan chức năng) hoạt động theo cơ chế **"cướp trong sự đồng thuận"**: kẻ gian dùng áp lực thời gian và cô lập kênh giao dịch để đẩy nạn nhân tự tay bấm chuyển tiền trước khi kịp kiểm chứng.
 
 SafeGuard v2 giải quyết triệt để vấn đề **AI ảo giác (hallucination)** và **báo oan (false positive)** bằng 3 nguyên tắc thiết kế cứng:
 
-1. **Code chấm điểm định lượng (Noisy-OR `0–100`) — AI trích xuất có kiểm chứng trích dẫn:**
-   - Mô hình ngôn ngữ (LLM/VLM) **không** tự ý phán điểm rủi ro cảm tính.
+1. **Agent điều tra là nguồn kết luận duy nhất, luật deterministic giữ khuôn:**
+   - SafeGuard là harness lấy **agent investigator (LangGraph)** làm lõi: agent đọc toàn bộ bằng chứng, tự chọn tool để tra tiếp (link, số tài khoản, địa chỉ, giá thị trường…) rồi đưa ra kết luận và điểm `0–100`.
+   - Luật trong `roles/guardrail` **không tự chấm điểm**: chúng tạo finding có trích dẫn (đòi cọc trước, lệch tiền VietQR, link độc hại…) làm tín hiệu cho agent, và bước `verify` giữ mức sàn — có finding *critical* thì không thấp hơn `HIGH_RISK`, tool tra cứu báo trúng thì không thấp hơn `SUSPICIOUS`, lý do nào không trích được nguyên văn thì bị loại.
    - Mọi `ManipulationCue` thuộc **6 chiến thuật thao túng tâm lý** (`artificial_scarcity`, `time_pressure`, `channel_isolation`, `authority_spoof`, `unverified_upfront`, `cross_evidence_contradiction`) do AI trích xuất đều phải vượt qua bộ kiểm chứng nguyên văn (**grounding verification**) trên văn bản gốc và tự động loại bỏ lời nói của chính người mua (`[right]`).
-   - Bộ máy tính điểm toán học **Noisy-OR (`0–100`)** tổng hợp tín hiệu từ các detector deterministic và các cue đã được xác thực để ra 1 trong 4 mức kết luận:
+   - Agent kết luận 1 trong 4 mức:
      - `HIGH_RISK` (Rủi ro cao — Banner `STOP — DỪNG CHUYỂN TIỀN`)
      - `SUSPICIOUS` (Đáng ngờ — Banner `CAUTION`)
-     - `VERIFICATION_REQUIRED` (Cần kiểm chứng thêm — Banner `VERIFY_AND_CAP`)
-     - `LOW_RISK` (Rủi ro thấp — vẫn khuyến nghị kiểm chứng đối chiếu)
+     - `VERIFICATION_REQUIRED` (Cần kiểm chứng thêm — Banner `CAUTION`)
+     - `LOW_RISK` (Rủi ro thấp — Banner `VERIFY_AND_CAP`, vẫn khuyến nghị kiểm chứng đối chiếu)
+   - Khi agent không chạy được (thiếu API key, lỗi mạng), thẻ chỉ hiện các dấu hiệu tra được và ghi rõ **chưa có kết luận** — không có kết luận dự phòng bằng luật.
 2. **Tuyệt đối không có nhãn "An toàn tuyệt đối":** Ngay cả khi điểm rủi ro thấp (ví dụ cửa hàng uy tín), hệ thống không bao giờ khẳng định "An toàn 100%" mà luôn cung cấp checklist kiểm tra thực tế để người dùng không chủ quan.
 3. **Bảo vệ quyền riêng tư theo thiết kế (Privacy-by-Design):** Tích hợp bộ che giấu dữ liệu nhạy cảm **PII Masker** (`backend/common/masking.py`), và nút **Tìm kiếm web** (🌐 trong ô chat, giống ChatGPT/Claude) quyết định trợ lý có được tra cứu bên ngoài hay không.
 
@@ -33,12 +35,15 @@ flowchart TD
     B --> C1["OCR: Datalab"]
     B --> C2["Detectors: VietQR ~45 BIN, Market Price DuckDuckGo, Vision Inspect VLM"]
     B --> C3["Lookups: Threat Intel 2 tầng SQLite + Web Search, Channel Profile FB"]
-    C1 --> D["3. Grounded AI Extractor (6 chiến thuật Social Engineering + Lọc [right] + Grounding)"]
+    C1 --> X["3. Explore: dò đệ quy link & ảnh (độ sâu 2, tối đa 20 node) khi bật Tìm kiếm web"]
+    X --> D["4. Grounded AI Extractor (6 chiến thuật Social Engineering + Lọc [right] + Grounding)"]
     C2 --> D
     C3 --> D
-    D --> E["4. Noisy-OR Assessor (0-100) -> HIGH_RISK / SUSPICIOUS / VERIFICATION_REQUIRED / LOW_RISK"]
-    E --> F1["Pre-Transfer Gate: STOP / CAUTION / VERIFY_AND_CAP"]
-    E --> F3["Call-Shield 0ms Offline & Hồ sơ 15 phút vàng (/assess/{id}/report)"]
+    D --> G["5. Guardrail rules: finding có trích dẫn, tra STK & giá thị trường (không chấm điểm)"]
+    G --> E["6. Agent investigator (LangGraph + tools) -> HIGH_RISK / SUSPICIOUS / VERIFICATION_REQUIRED / LOW_RISK, điểm 0-100"]
+    E --> V["7. Guardrail verify: mức sàn từ finding critical & tool hit, bỏ lý do không trích dẫn được"]
+    V --> F1["Pre-Transfer Gate: STOP / CAUTION / VERIFY_AND_CAP"]
+    V --> F3["Call-Shield 0ms Offline & Hồ sơ 15 phút vàng (/assess/{id}/report)"]
 ```
 
 ---
@@ -117,7 +122,7 @@ npm run dev
 - **Backend (`FastAPI` + `uvicorn` + `sqlite3`):** Triển khai trên **Railway** sử dụng `requirements.txt` ở thư mục gốc.
 
 ### Baseline Chất lượng & Kiểm thử
-- **Backend (`pytest`):** **325+ automated tests** kiểm chứng các detector, VietQR decoder, grounding checker, Noisy-OR scoring và API endpoints.
+- **Backend (`pytest`):** **325+ automated tests** kiểm chứng các detector, VietQR decoder, grounding checker, các mức sàn của `verify` và API endpoints.
 - **Frontend (`node --test`, TypeScript & Build):** **20 frontend unit tests** (`node --test`) + kiểm tra kiểu tĩnh `tsc --noEmit` + `next build`.
 - **Evaluation Harness (`backend/eval/`):** `cases.jsonl` (các ca scam/legit), `benchmark.py` (chạy SafeGuard và Codex, ghi `results.jsonl`), `metrics.py` (AUC, recall, FPR, precision, F1):
   ```bash

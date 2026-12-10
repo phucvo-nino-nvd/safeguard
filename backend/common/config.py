@@ -23,32 +23,9 @@ class AnalyzerToggles(BaseModel):
 
 
 class ScoringConfig(BaseModel):
-    weights: dict[str, float] = Field(
-        default_factory=lambda: {
-            "header": 1.0,
-            "auth": 1.2,
-            "url": 1.15,
-            "attachment": 1.25,
-            "content": 0.9,
-            "scam": 1.2,
-            "web": 1.15,
-            "brand": 1.3,
-            "intel": 1.35,
-        }
-    )
-    severity_points: dict[str, float] = Field(
-        default_factory=lambda: {
-            "info": 0.0,
-            "low": 6.0,
-            "medium": 16.0,
-            "high": 30.0,
-            "critical": 55.0,
-        }
-    )
     low_risk_threshold: float = 10.0
     suspicious_threshold: float = 25.0
     likely_phishing_threshold: float = 60.0
-    enable_ml: bool = False
 
 
 class UrlAnalyzerConfig(BaseModel):
@@ -131,7 +108,6 @@ class AssistantConfig(BaseModel):
     max_upload_bytes: int = 15 * 1024 * 1024
     db_path: str = "store/data/sessions.sqlite"
     settings_path: str = "store/data/settings.json"
-    verdict_mode: str = "agent"
     agent_memory_path: str = "store/data/agent_memory.sqlite"
 
 

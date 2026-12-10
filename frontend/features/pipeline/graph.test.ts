@@ -31,6 +31,7 @@ test('score comes from the assessment only once scoring is done; a failed assess
 	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a }), { phase: 'done', score: 80, sev: 'critical', note: 'Rủi ro cao', err: false });
 	assert.equal(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'run', a }).score, undefined);
 	assert.equal(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', failed: '500 · boom' }).err, true);
+	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a: { ...a, verdict: null, score: null } }), { phase: 'done', score: undefined, sev: undefined, note: 'Chưa có kết luận', err: false });
 });
 
 test('intake leaves: link titled by its site, image notes its text blocks, failed upload is an error', () => {
@@ -43,8 +44,8 @@ test('intake leaves: link titled by its site, image notes its text blocks, faile
 
 test('tree branches are the backend stages; leaves are the services each stage called', () => {
 	const ev = [
-		{ evidence_id: 'a1', file: 'chat.jpg', score: null, facts: ['Giá 9tr', 'Cọc 2tr'], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: ['Đòi cọc trước'] }, { name: 'header_forensics', status: 'degraded' as const, found: [] }] },
-		{ evidence_id: 'a3', file: 'pasted text', score: null, facts: [], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: [] }, { name: 'web_live', status: 'error' as const, found: [] }] },
+		{ evidence_id: 'a1', file: 'chat.jpg', facts: ['Giá 9tr', 'Cọc 2tr'], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: ['Đòi cọc trước'] }, { name: 'header_forensics', status: 'degraded' as const, found: [] }] },
+		{ evidence_id: 'a3', file: 'pasted text', facts: [], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: [] }, { name: 'web_live', status: 'error' as const, found: [] }] },
 	];
 	const tree = buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: { ...a, evidence: ev } });
 	const b = Object.fromEntries(tree.map((x) => [x.id, x]));
@@ -65,7 +66,7 @@ test('tree branches wait while scoring runs', () => {
 });
 
 test('the same photo sent twice still gives every leaf its own id', () => {
-	const ev = { evidence_id: 'same', file: 'image.png', score: null, facts: [] };
+	const ev = { evidence_id: 'same', file: 'image.png', facts: [] };
 	const tree = buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: { ...a, evidence: [ev, ev, ev] } });
 	for (const b of tree) assert.equal(new Set(b.leaves.map((l) => l.id)).size, b.leaves.length, b.id);
 });
@@ -73,5 +74,6 @@ test('the same photo sent twice still gives every leaf its own id', () => {
 test('while the backend reassesses, finished stages are done, the live one runs, later ones wait', () => {
 	const phases = (assessing: string) => Object.fromEntries(buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'run', a, assessing }).map((b) => [b.id, b.phase]));
 	assert.deepEqual(phases('detect'), { intake: 'done', detect: 'run', lookup: 'wait', deep: 'wait', score: 'wait' });
-	assert.deepEqual(phases('score'), { intake: 'done', lookup: 'done', score: 'run' });
+	assert.deepEqual(phases('rules'), { intake: 'done', lookup: 'done', score: 'run' });
+	assert.deepEqual(phases('investigate'), { intake: 'done', lookup: 'done', score: 'run' });
 });

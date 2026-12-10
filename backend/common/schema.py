@@ -397,23 +397,6 @@ class FactsVersion(BaseModel):
     findings: list[Finding] = Field(default_factory=list, description="detect_transaction(facts); recomputed, not stored")
 
 
-class Verdict(str, Enum):
-    BENIGN = "benign"
-    SUSPICIOUS = "suspicious"
-    LIKELY_PHISHING = "likely_phishing"
-
-
-class SignalContribution(Model):
-
-    signal: str
-    category: Category
-    raw_score: float = Field(..., description="0..100 signal strength before weighting")
-    weight: float = Field(..., description="Config weight applied to this signal/category")
-    contribution: float = Field(..., description="Points this signal added to the final score")
-    detail: Optional[str] = None
-    finding_ids: list[str] = Field(default_factory=list)
-
-
 class AnalysisResult(Model):
 
     artifact_ref: str = Field(..., description="EmailArtifact.artifact_id")
@@ -421,18 +404,11 @@ class AnalysisResult(Model):
     created_at: Optional[datetime] = None
 
     findings: list[Finding] = Field(default_factory=list)
-    score: float = Field(0.0, ge=0.0, le=100.0)
-    verdict: Verdict = Verdict.BENIGN
-    contributions: list[SignalContribution] = Field(default_factory=list)
     authorship: Optional[AuthorshipResult] = None
 
-    summary: Optional[str] = None
     iocs: list[IOC] = Field(default_factory=list, description="Residual indicators for the appendix")
     analyzer_status: dict[str, str] = Field(
         default_factory=dict, description="analyzer -> 'ok'|'skipped'|'degraded:<reason>'|'error:<x>'"
-    )
-    ml_score: Optional[float] = Field(
-        None, description="Optional data-driven score, reported *alongside* the rules score"
     )
 
 
@@ -473,7 +449,6 @@ class EvidenceSummary(Model):
     evidence_id: str
     file: Optional[str] = None
     kind: Optional[str] = None
-    score: Optional[float] = Field(None, description="That evidence alone, 0-100; None = could not analyse")
     tools: list[ToolRun] = Field(default_factory=list, description="Analyzers that ran on this evidence")
     facts: list[str] = Field(default_factory=list, description="Key facts quoted from this evidence: product, asking_price, payment_method, seller_identity")
     product_hint: bool = Field(False, description="Image looks like a product photo but was not checked as one yet")
@@ -503,17 +478,23 @@ class TransferGate(Model):
     purpose: Optional[str] = None
 
 
+class AgentConclusion(Model):
+    reasons: list[dict] = Field(default_factory=list, description="Grounded reasons: text, quote, evidence_id")
+    tools_called: list[str] = Field(default_factory=list)
+    floors_applied: list[str] = Field(default_factory=list)
+
+
 class CaseAssessment(Model):
     session_id: str
-    verdict: CaseVerdict
-    score: float = Field(0.0, ge=0.0, le=100.0)
-    summary: str
+    verdict: Optional[CaseVerdict] = Field(None, description="The investigator agent's verdict; None = it has not concluded")
+    score: Optional[float] = Field(None, ge=0.0, le=100.0)
+    summary: str = ""
+    agent: Optional[AgentConclusion] = None
     findings: list[Finding] = Field(default_factory=list, description="Per-evidence + transaction, deduped by id")
-    contributions: list[SignalContribution] = Field(default_factory=list)
     facts_version: Optional[int] = Field(None, description="Latest /extract version used; None = never extracted")
     facts_stale: bool = Field(False, description="Evidence was added/removed after that extraction")
     reasons: list[Reason] = Field(default_factory=list, description="Non-info findings, worst first, with locations")
-    evidence: list[EvidenceSummary] = Field(default_factory=list, description="Per-evidence scores, upload order")
+    evidence: list[EvidenceSummary] = Field(default_factory=list, description="Per-evidence tools and facts, upload order")
     missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")
     checks: list[Check] = Field(default_factory=list, description="Each phone/domain seen and what each lookup found")

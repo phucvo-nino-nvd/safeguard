@@ -50,8 +50,8 @@ const phaseOf = (group: Input[]): Phase =>
 
 export function scoreOf({ scoring, a, failed }: Run) {
 	const done = scoring === 'done' ? a : undefined;
-	const v = done ? VERDICT[done.verdict] : undefined;
-	return { phase: scoring, score: done ? Math.round(done.score) : undefined, sev: v?.sev, note: done ? (v?.label ?? done.verdict) : failed, err: !done && !!failed && scoring === 'done' };
+	const v = done?.verdict ? VERDICT[done.verdict] : undefined;
+	return { phase: scoring, score: done?.score != null ? Math.round(done.score) : undefined, sev: v?.sev, note: done ? (v?.label ?? done.verdict ?? NO_VERDICT) : failed, err: !done && !!failed && scoring === 'done' };
 }
 export type Score = ReturnType<typeof scoreOf>;
 
@@ -108,7 +108,8 @@ function toolLeaves(a: Assessment, email: boolean): Leaf[] {
 	});
 }
 
-const STAGES = ['detect', 'lookup', 'score'];
+const STAGES = ['detect', 'lookup', 'rules', 'investigate'];
+const NO_VERDICT = 'Chưa có kết luận';
 
 export function buildTree({ inputs, extract, scoring, a, failed, tools = [], assessing }: Run): Branch[] {
 	const done = scoring === 'done' || assessing ? a : undefined;
@@ -139,7 +140,7 @@ export function buildTree({ inputs, extract, scoring, a, failed, tools = [], ass
 		},
 		{ id: 'deep', icon: 'globe', title: 'Điều tra sâu', phase: stage('lookup'), leaves: pick((c) => c.check === 'deep_probe') },
 		{
-			id: 'score', icon: 'gauge', title: 'Chấm điểm', phase: stage('score'),
+			id: 'score', icon: 'gauge', title: 'Agent kết luận', phase: stage('investigate', at === STAGES.indexOf('rules')),
 			leaves: (done?.reasons ?? []).map((r, i) => ({
 				id: `r${i}`, icon: r.finding_id.startsWith('TXN_SE_') ? 'shield-warning' : r.finding_id.startsWith('TXN_') ? 'scales' : 'warning',
 				logo: r.finding_id.startsWith('TXN_') ? undefined : 'feed',

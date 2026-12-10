@@ -110,18 +110,18 @@ const advice = (t: string) => {
 
 export function Kpis({ a }: { a: Assessment }) {
 	return (
-		<dl className={s.kpis} style={{ '--beam': beam(a.score) } as CSSProperties}>
+		<dl className={s.kpis} style={{ '--beam': beam(a.score ?? 0) } as CSSProperties}>
 			<div className={cx(s.kpi, s.lead)}>
 				<dt>Điểm rủi ro</dt>
 				<dd>
 					<GlassIcon name="gauge-fill" />
-					<b>{Math.round(a.score)}</b>
+					<b>{a.score == null ? '··' : Math.round(a.score)}</b>
 					<small>/100</small>
 				</dd>
 			</div>
 			<div className={cx(s.kpi, s.sum)}>
 				<dt>
-					Kết luận · <em>{VERDICT[a.verdict]?.label ?? a.verdict}</em>
+					Kết luận · <em>{a.verdict ? (VERDICT[a.verdict]?.label ?? a.verdict) : 'Chưa có'}</em>
 				</dt>
 				<dd>{advice(a.summary)}</dd>
 			</div>
@@ -161,7 +161,7 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 		const hit = box && ((finding && box.querySelector<HTMLElement>(`mark[data-f="${CSS.escape(finding)}"]`)) || box.querySelector<HTMLElement>('mark'));
 		if (box && hit) box.scrollTo({ top: hit.offsetTop - 48, behavior: 'smooth' });
 	};
-	const v = VERDICT[a.verdict] ?? { label: a.verdict, sev: 'info' };
+	const v = (a.verdict && VERDICT[a.verdict]) || { label: a.verdict ?? 'Chưa có kết luận', sev: 'info' };
 	const marks = marksByEvidence(a.reasons);
 	const boxed = new Set(
 		attachments

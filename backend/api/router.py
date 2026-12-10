@@ -4,7 +4,6 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 import re
-import threading
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -12,10 +11,8 @@ from clerk_backend_api import AuthenticateRequestOptions, authenticate_request
 from fastapi.responses import JSONResponse
 
 from roles.guardrail.api import router as guardrail_router
-from roles.guardrail.main import case_json
 from api.feeds import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
-from common import config as settings
 from roles.extractor.api import router as extractor_router
 from roles.investigator.api import router as investigator_router
 from common.store import main as store
@@ -28,8 +25,6 @@ async def _lifespan(_app: FastAPI):
         store.cleanup_orphan_media()
     except Exception:
         pass
-    if os.environ.get("WARM_CASES", "1") != "0" and "PYTEST_CURRENT_TEST" not in os.environ:
-        threading.Thread(target=warm_cases, daemon=True).start()
     yield
 
 
@@ -42,18 +37,6 @@ for r in (extractor_router, guardrail_router, feeds_router, store_router, invest
 
 _rate_limiter = SlidingWindowRateLimiter()
 _RATE_LIMIT_RE = re.compile(r"^(/cases/[^/]+/evidence$|/scan/|/extract$|/assistant/chat$)")
-
-
-def warm_cases() -> None:
-    st = store.open_session_store()
-    try:
-        for s in st.list_sessions():
-            try:
-                case_json(st, s["id"], settings.effective())
-            except Exception:  # noqa: BLE001
-                pass
-    finally:
-        st.close()
 
 
 _OWNED_PATH = re.compile(r"^/(?:assistant/session|assess|cases|extract)/([^/]+)")

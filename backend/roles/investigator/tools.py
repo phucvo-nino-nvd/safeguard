@@ -23,11 +23,7 @@ def _sev(f) -> str:
 
 def _summarize(result) -> dict:
     findings = sorted(result.findings, key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)
-    verdict = result.verdict if isinstance(result.verdict, str) else result.verdict.value
     return {
-        "verdict": verdict,
-        "score": result.score,
-        "summary": result.summary,
         "top_findings": [
             {"id": f.id, "severity": _sev(f), "title": f.title, "technique": f.attack_technique}
             for f in findings if _sev(f) != "info"
@@ -242,72 +238,72 @@ def _obj(props: dict, required: list[str]) -> dict:
 
 REGISTRY: dict[str, Tool] = {t.name: t for t in [
     Tool("analyze_content", None,
-         "Run the full static analysis of one piece of evidence and return verdict/score/findings/IOCs. "
-         "For an UPLOADED file, pass its artifact_id from the <case> block — that returns the "
-         "already-computed analysis. Do NOT paste a filename as text/eml.",
+         "Chạy phân tích tĩnh đầy đủ cho một bằng chứng và trả về findings/IOCs. "
+         "Với tệp ĐÃ TẢI LÊN, truyền artifact_id của nó lấy từ khối <case>: sẽ trả về "
+         "phân tích đã tính sẵn. KHÔNG dán tên tệp vào dưới dạng text/eml.",
          _obj({"kind": {"type": "string", "enum": ["text", "url", "eml", "eml_base64", "artifact"]},
-               "value": {"type": "string", "description": "the raw text/url/eml (ignored when artifact_id is set)"},
+               "value": {"type": "string", "description": "văn bản/url/eml thô (bỏ qua khi có artifact_id)"},
                "artifact_id": {"type": "string",
-                               "description": "id of an attached artifact; when set, its stored "
-                                              "analysis is returned regardless of kind"}}, ["kind"]),
+                               "description": "id của một bằng chứng đã đính kèm; khi có, trả về "
+                                              "phân tích đã lưu của nó bất kể kind"}}, ["kind"]),
          _t_analyze_content),
     Tool("fetch_page", "allow_web_search",
-         "Safely fetch a page's structure (no JS, no forms, SSRF-guarded). Requires fetch permission.",
+         "Tải an toàn cấu trúc một trang (không JS, không form, có chặn SSRF). Cần bật tìm kiếm web.",
          _obj({"url": {"type": "string"}}, ["url"]),
          _t_fetch_page),
     Tool("web_search", "allow_web_search",
-         "Search the web to cross-check a domain/brand/claim. Requires search permission.",
+         "Tìm trên web để đối chiếu một tên miền/thương hiệu/lời khẳng định. Cần bật tìm kiếm web.",
          _obj({"query": {"type": "string"}}, ["query"]),
          _t_web_search),
     Tool("check_url_reputation", "allow_web_search",
-         "Check a full URL against Google Safe Browsing, URLhaus and VirusTotal. Use for any link the seller "
-         "sent. Returns per-source statuses; status 'hit' if any source flags phishing/malware, "
-         "'not_checked' when the API keys are missing.",
-         _obj({"url": {"type": "string", "description": "full URL including scheme"}}, ["url"]),
+         "Kiểm tra một URL đầy đủ với Google Safe Browsing, URLhaus và VirusTotal. Dùng cho mọi link người bán "
+         "gửi. Trả về status theo từng nguồn; status 'hit' nếu có nguồn gắn cờ lừa đảo/mã độc, "
+         "'not_checked' khi thiếu API key.",
+         _obj({"url": {"type": "string", "description": "URL đầy đủ, có cả scheme"}}, ["url"]),
          _t_check_url_reputation),
     Tool("expand_short_link", "allow_web_search",
-         "Follow a short link (bit.ly, tinyurl, s.id...) to its real destination without opening the page. "
-         "Use before checking a shortened URL. Returns final_url (status 'ok').",
+         "Lần theo link rút gọn (bit.ly, tinyurl, s.id...) tới đích thật mà không mở trang. "
+         "Dùng trước khi kiểm tra một URL rút gọn. Trả về final_url (status 'ok').",
          _obj({"url": {"type": "string"}}, ["url"]),
          _t_expand_short_link),
     Tool("check_official_domain", None,
-         "Offline check whether a domain or URL is an official domain of a tracked brand/platform (Shopee, "
-         "banks, MoMo, Agoda...) or a lookalike/typosquat. status 'ok' = official, 'hit' = impersonation or "
-         "typosquat, 'no_match' = unrelated domain.",
+         "Kiểm tra offline xem một tên miền hay URL là tên miền chính thức của thương hiệu/nền tảng được theo dõi (Shopee, "
+         "ngân hàng, MoMo, Agoda...) hay là tên miền nhái. status 'ok' = chính thức, 'hit' = mạo danh hoặc "
+         "nhái tên miền, 'no_match' = tên miền không liên quan.",
          _obj({"domain_or_url": {"type": "string"}}, ["domain_or_url"]),
          _t_check_official_domain),
     Tool("lookup_threat_intel", None,
-         "Offline lookup of a url, domain, phone number or bank account in the local scam/phishing list. "
-         "status 'hit' = listed as malicious, 'ok' = on the allowlist, 'no_match' = unknown.",
+         "Tra offline một url, tên miền, số điện thoại hay tài khoản ngân hàng trong danh sách lừa đảo/phishing cục bộ. "
+         "status 'hit' = bị liệt kê là độc hại, 'ok' = nằm trong danh sách tin cậy, 'no_match' = chưa biết.",
          _obj({"value": {"type": "string"},
                "kind": {"type": "string", "enum": ["url", "domain", "phone", "bank_account"]}}, ["value", "kind"]),
          _t_lookup_threat_intel),
     Tool("check_bank_account", None,
-         "Check a receiving bank account number (STK) for scam reports: local scam list first, then (when web "
-         "search is allowed) a web search for the number with scam words. status 'hit' = reported as scam.",
+         "Kiểm tra số tài khoản nhận tiền (STK) có bị tố lừa đảo không: tra danh sách lừa đảo cục bộ trước, rồi (khi bật "
+         "tìm kiếm web) tìm số đó trên web kèm các từ về lừa đảo. status 'hit' = đã bị tố lừa đảo.",
          _obj({"account_number": {"type": "string"},
-               "bank_name": {"type": "string", "description": "bank name or BIN, optional"},
-               "holder_name": {"type": "string", "description": "name on the account, optional"}},
+               "bank_name": {"type": "string", "description": "tên ngân hàng hoặc BIN, không bắt buộc"},
+               "holder_name": {"type": "string", "description": "tên chủ tài khoản, không bắt buộc"}},
               ["account_number"]),
          _t_check_bank_account),
     Tool("check_market_price", "allow_web_search",
-         "Compare an asking price in VND against market prices found on the web for the product. Use "
-         "deal_type 'lodging' for a hotel/homestay night, otherwise the item is priced as second-hand. "
-         "status 'hit' = suspiciously below market, 'ok' = within market range (returns median/min/max).",
+         "So giá rao (VND) với giá thị trường của món hàng tìm được trên web. Dùng "
+         "deal_type 'lodging' cho một đêm khách sạn/homestay, còn lại món hàng được định giá như đồ cũ. "
+         "status 'hit' = thấp đáng ngờ so với thị trường, 'ok' = nằm trong khoảng giá thị trường (trả về median/min/max).",
          _obj({"product": {"type": "string"},
                "asking_price_vnd": {"type": "integer"},
                "deal_type": {"type": "string", "enum": ["electronics", "lodging", "rental", "other"]}},
               ["product", "asking_price_vnd"]),
          _t_check_market_price),
     Tool("parse_vietqr", None,
-         "Decode a VietQR (EMVCo) or MoMo QR payload string into bank BIN/name, account number, amount, "
-         "receiver name and transfer note. status 'hit' if the checksum is invalid (tampered QR).",
+         "Giải mã chuỗi payload VietQR (EMVCo) hoặc QR MoMo thành BIN/tên ngân hàng, số tài khoản, số tiền, "
+         "tên người nhận và nội dung chuyển khoản. status 'hit' nếu checksum sai (QR bị sửa).",
          _obj({"payload": {"type": "string"}}, ["payload"]),
          _t_parse_vietqr),
     Tool("find_place", "allow_web_search",
-         "Search Google Places for a hotel, homestay or shop to verify it exists. Returns name, address, "
-         "rating, Google Maps link and a few reviews.",
-         _obj({"query": {"type": "string", "description": "place name plus city/address"}}, ["query"]),
+         "Tìm khách sạn, homestay hay shop trên Google Places để xác minh nó có thật. Trả về tên, địa chỉ, "
+         "số sao, link Google Maps và vài đánh giá.",
+         _obj({"query": {"type": "string", "description": "tên địa điểm kèm thành phố/địa chỉ"}}, ["query"]),
          _t_find_place),
 ]}
 

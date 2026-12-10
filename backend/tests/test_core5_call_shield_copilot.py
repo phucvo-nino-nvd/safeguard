@@ -11,7 +11,7 @@ import roles.extractor.intake as im
 from api.router import app
 from common.config import Config
 from roles.guardrail.rules import detect_transaction
-from common.schema import Severity
+from common.schema import CaseVerdict, Severity
 from common.schema import Fact, TransactionFacts
 from roles.extractor.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
 from common.schema import SourceType
@@ -154,7 +154,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
 
         assessment = am.assess_case(st2, sid, cfg)
         assert any(f.id == "TXN_EVADES_VERIFICATION" for f in assessment.findings)
-        assert assessment.transfer_gate is not None
+        assert am.transfer_gate(st2, sid, CaseVerdict.SUSPICIOUS, assessment.findings) is not None
     finally:
         st2.close()
 

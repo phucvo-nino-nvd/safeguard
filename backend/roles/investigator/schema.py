@@ -8,6 +8,7 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
 from common.config import Config
+from common.schema import CaseAssessment
 from common.store.main import SessionStore
 
 
@@ -24,14 +25,14 @@ class Tool:
 
 
 class AgentReason(BaseModel):
-    text: str = Field(description="Why this matters, in Vietnamese")
-    quote: str = Field(description="Short span copied verbatim from the evidence block")
-    evidence_id: str = Field(description="id of the evidence block the quote comes from")
+    text: str = Field(description="Vì sao điều này đáng chú ý, viết bằng tiếng Việt")
+    quote: str = Field(description="Đoạn ngắn chép nguyên văn từ khối bằng chứng")
+    evidence_id: str = Field(description="id của khối bằng chứng chứa trích dẫn")
 
 
 class AgentVerdict(BaseModel):
     verdict: Literal["HIGH_RISK", "SUSPICIOUS", "VERIFICATION_REQUIRED", "LOW_RISK"]
-    score: int = Field(description="0-100 risk score inside the verdict's band")
+    score: int = Field(description="Điểm rủi ro 0-100 nằm trong khoảng của verdict")
     reasons: list[AgentReason]
 
 
@@ -48,3 +49,4 @@ class CaseState(TypedDict, total=False):
 @dataclass
 class CaseContext:
     store: SessionStore
+    assessment: Optional[CaseAssessment] = None

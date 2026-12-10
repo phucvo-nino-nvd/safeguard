@@ -16,7 +16,7 @@ type Reason = {
 };
 export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address' | 'vietqr' | 'bank_account' | 'channel' | 'product'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews' | 'vietqr' | 'bank_account_reputation' | 'channel_trust' | 'market_price' | 'product_vision' | 'deep_probe'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null; evidence_ids?: string[] };
 export type ToolRun = { name: string; status: 'ok' | 'skipped' | 'degraded' | 'error'; detail?: string | null; found: string[] };
-type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null; tools?: ToolRun[]; facts?: string[]; product_hint?: boolean };
+type EvidenceSummary = { evidence_id: string; file: string | null; tools?: ToolRun[]; facts?: string[]; product_hint?: boolean };
 export type TransferGate = {
 	action: 'stop' | 'caution' | 'verify_and_cap';
 	title: string;
@@ -29,9 +29,10 @@ export type TransferGate = {
 	purpose?: string | null;
 };
 export type Assessment = {
-	verdict: Verdict;
-	score: number;
+	verdict: Verdict | null;
+	score: number | null;
 	summary: string;
+	agent?: { reasons: { text: string; quote: string; evidence_id: string }[]; tools_called: string[] } | null;
 	facts_version: number | null;
 	facts_stale: boolean;
 	reasons: Reason[];
@@ -141,7 +142,7 @@ export function createCase(title: string, id?: string, signal?: AbortSignal) {
 	return request<CaseSummary>('/assistant/sessions', { method: 'POST', body: form }, signal);
 }
 
-export type Added = { artifact_id: string; kind: string; verdict: string; score: number };
+export type Added = { artifact_id: string; kind: string };
 export const addEvidence = (caseId: string, form: FormData, signal?: AbortSignal) =>
 	forget(caseId, request<Added>(`/cases/${id(caseId)}/evidence`, { method: 'POST', body: form }, signal));
 

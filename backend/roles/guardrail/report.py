@@ -168,8 +168,7 @@ def _dossier_html(a: CaseAssessment, facts=None, vietqrs=None) -> str:
 
 
 def render_report(a: CaseAssessment, attachments: list[dict], *, facts=None, vietqrs=None) -> str:
-    vlabel, vcolor = _VERDICT[CaseVerdict(a.verdict)]
-    scores = {e.evidence_id: e for e in a.evidence}
+    vlabel, vcolor = _VERDICT[CaseVerdict(a.verdict)] if a.verdict else ("Chưa có kết luận", "#8c959f")
 
     marks: dict[str, list[tuple[str, int, str]]] = {}
     for r in a.reasons:
@@ -198,11 +197,9 @@ def render_report(a: CaseAssessment, attachments: list[dict], *, facts=None, vie
 
     cards = []
     for att in attachments:
-        ev = scores.get(att["artifact_id"])
-        score = "chưa phân tích được" if ev is None or ev.score is None else f"{ev.score:.0f}/100"
         cards.append(
             f'<section class="card"><div class="ch"><b>{escape(att.get("filename") or att["artifact_id"])}</b>'
-            f'<span class="muted">{escape(att.get("kind") or "")} · riêng bằng chứng này: {score}</span></div>'
+            f'<span class="muted">{escape(att.get("kind") or "")}</span></div>'
             f'<div class="chat">{_transcript(att.get("text") or "", marks.get(att["artifact_id"], []))}</div>'
             "</section>")
 
@@ -267,7 +264,7 @@ footer {{ margin-top:32px; font-size:13px; color:var(--muted); }}
 </style></head>
 <body><main>
 <div class="verdict"><div class="v">{escape(vlabel)}</div><div class="s">{escape(a.summary)}</div>
-<div class="muted">Điểm rủi ro {a.score:.0f}/100 · {len(a.reasons)} điểm khả nghi · {len(attachments)} bằng chứng</div></div>
+<div class="muted">{f"Điểm rủi ro {a.score:.0f}/100 · " if a.score is not None else ""}{len(a.reasons)} điểm khả nghi · {len(attachments)} bằng chứng</div></div>
 
 {_dossier_html(a, facts=facts, vietqrs=vietqrs)}
 

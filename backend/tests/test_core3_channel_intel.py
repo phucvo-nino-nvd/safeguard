@@ -20,7 +20,7 @@ from common.config import Config
 from detectors import live_intel
 from detectors.threat_intel import ThreatIntelAnalyzer
 from roles.guardrail.rules import _detect_channel_trust, detect_transaction
-from common.schema import Severity
+from common.schema import CaseVerdict, Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
 from roles.extractor.intake import ingest_text
 from common.schema import SourceType
@@ -277,9 +277,10 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path / "t1", facts_hit, texts=("STK 0000 1111 2222 VCB",))
     cfg.assistant.allow_web_search = False
     a1 = am.assess_case(st, sid, cfg)
+    gate1 = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a1.findings)
     st.close()
     assert any(f.id == "INTEL_MALICIOUS_BANK_ACCOUNT" and f.severity == Severity.HIGH for f in a1.findings)
-    assert a1.transfer_gate is not None and a1.transfer_gate.action == "stop"
+    assert gate1 is not None and gate1.action == "stop"
     assert "bank_account_reputation" not in a1.not_checked
     assert any(c.kind == "bank_account" and c.check == "bank_account_reputation" and c.status == "hit" for c in a1.checks)
 
@@ -320,7 +321,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg3.assistant.allow_web_search = False
     a3 = am.assess_case(st3, sid3, cfg3)
     st3.close()
-    assert a3.score == 0.0
+    assert all(f.severity == "info" for f in a3.findings if f.id.startswith("INTEL_"))
     assert "bank_account_reputation" not in a3.not_checked
     assert any(c.kind == "bank_account" and c.status == "no_match" for c in a3.checks)
 
