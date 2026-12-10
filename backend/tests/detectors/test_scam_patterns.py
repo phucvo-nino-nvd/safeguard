@@ -6,8 +6,8 @@ from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
 from common.config import Config
 from common.schema import EmailArtifact, SourceType
 from common.schema import Severity
-from roles.extractor.parser import parse_file
-from roles.extractor.intake import ingest_text
+from phases.extractor.preprocess.parser import parse_file
+from phases.extractor.preprocess.intake import ingest_text
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 
@@ -173,7 +173,7 @@ def test_installment_promise_with_upfront_money_is_high_and_zero_down_alone_is_l
 
 
 def _page(text):
-    from roles.extractor.intake import ingest_text
+    from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
     return ingest_text(text, SourceType.URL)
 

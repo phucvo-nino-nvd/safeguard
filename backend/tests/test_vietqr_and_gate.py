@@ -10,7 +10,7 @@ from common.config import Config, load_config
 from roles.guardrail.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
-from roles.extractor import intake as intake_main
+from phases.extractor.preprocess import intake as intake_main
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import (
     VN_BANK_BINS,
@@ -332,7 +332,7 @@ def test_datalab_tokens_reads_temp_file_without_handle_lock(monkeypatch):
 
 def test_deposit_promoted_from_seller_requests_when_llm_leaves_deposit_null():
     import json
-    import roles.extractor.main as ex
+    import phases.extractor.main as ex
     from common.config import Config
     from tests.mock_llm import MockLlmClient
     from common.schema import ChatResult

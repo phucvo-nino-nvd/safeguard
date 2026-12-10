@@ -51,7 +51,7 @@ flowchart TD
 ## 3. 7 Năng lực Cốt lõi & Tuyến Giao diện Thực tế
 
 ### 7 Năng lực Cốt lõi (`backend/`)
-1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/roles/extractor/audio.py`).
+1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/phases/extractor/preprocess/audio.py`).
 2. **VietQR EMVCo TLV Offline Decoder (`backend/common/vietqr.py`):** Giải mã chuẩn QR thanh toán Việt Nam mà **không cần mạng**, hỗ trợ **~45 BIN ngân hàng & ví điện tử** (Vietcombank, Techcombank, MB Bank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay...), tự động phát hiện **lệch số tiền nhúng trong QR so với lời rao/thỏa thuận**.
 3. **OpenCV + OCR đa tầng & AI Vision Inspect (`vision_inspect.py`):** Tiền xử lý ảnh OpenCV, đọc chữ qua Datalab OCR; soi ngoại trang sản phẩm và phát hiện thiếu góc chụp quan trọng (ví dụ tem đáy máy/serial).
 4. **Định giá Thị trường Tự động (`market_price.py`):** Tra cứu giá tham chiếu qua DuckDuckGo có bộ lọc loại bỏ phụ kiện/linh kiện rác để phát hiện bẫy giá rẻ bất thường.

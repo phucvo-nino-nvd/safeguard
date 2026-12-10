@@ -16,7 +16,7 @@ from common.schema import Check, Finding, Severity
 from common.schema import Fact, TransactionFacts
 from common.schema import EmailArtifact
 from common.vietqr import format_vietqr_line, format_vnd
-from roles.extractor.main import CATEGORY_VI, RISKY_CATEGORIES
+from phases.extractor.main import CATEGORY_VI, RISKY_CATEGORIES
 
 
 def _rx(*patterns: str) -> list[re.Pattern[str]]:

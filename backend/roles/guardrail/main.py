@@ -17,7 +17,7 @@ from common.textutils import defang, fold_vi
 from roles.guardrail.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
 from detectors.market_price import check_market_price
 from common.schema import TransactionFacts
-from roles.extractor.main import fresh_nodes, parse_bytes, parse_file
+from phases.extractor.main import fresh_nodes, parse_bytes, parse_file
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
 from detectors.websearch import web_search
@@ -65,7 +65,7 @@ def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
 
 
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
-    from roles.extractor.main import ingest_text, refresh_entities
+    from phases.extractor.main import ingest_text, refresh_entities
 
     saved = store.get_result_json(session_id, att["artifact_id"])
     hit = AnalysisResult.model_validate_json(saved) if saved else None
@@ -94,7 +94,7 @@ def _read_page(
     store: SessionStore, session_id: str, att: dict, config: Config, *, reextract: bool = True
 ) -> Optional[str]:
     from detectors.web_live import page_text
-    from roles.extractor.main import evidence_text, ingest_text
+    from phases.extractor.main import evidence_text, ingest_text
     url = att["text"].strip()
     page = page_text(url, config)
     if not page:
@@ -121,7 +121,7 @@ def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) ->
 
 
 def _reextract(store: SessionStore, session_id: str, config: Config, only: set[str]) -> None:
-    from roles.extractor.main import extract_session
+    from phases.extractor.main import extract_session
     from common.llm.main import make_client
     if not store.get_facts(session_id):
         return
@@ -254,7 +254,7 @@ def _checks(per_evidence: list[tuple[dict, Optional[AnalysisResult]]]) -> list[C
 
 
 def _product_hint(store: SessionStore, session_id: str, att: dict) -> bool:
-    from roles.extractor.main import looks_like_product
+    from phases.extractor.main import looks_like_product
 
     raw = store.get_artifact_json(session_id, att["artifact_id"]) if att.get("kind") == "image" else None
     if not raw:
@@ -794,8 +794,8 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
 
 
 def _ensure_judged(store: SessionStore, session_id: str, config: Config) -> None:
-    from roles.extractor.main import session_evidence
-    from roles.extractor.main import judge_scams
+    from phases.extractor.main import session_evidence
+    from phases.extractor.main import judge_scams
     versions = store.get_facts(session_id)
     if not versions:
         return

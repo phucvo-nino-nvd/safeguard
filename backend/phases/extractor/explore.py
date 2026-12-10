@@ -10,17 +10,18 @@ from urllib.parse import urlsplit
 from common.runtime import cache_get, cache_set
 from common.config import Config
 from common.schema import SourceType
+from phases.extractor.tools.phish_agent.main import detect_url
 
 
-PROBE_VERSION = 7
+PROBE_VERSION = 8
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
 MAX_NODE_TEXT = 3000
-RISKY_CATEGORIES = {"gambling", "phishing_login", "investment_scam", "adult"}
+RISKY_CATEGORIES = {"gambling", "investment_scam", "adult"}
 CATEGORY_VI = {
     "shop": "trang bán hàng", "marketplace_listing": "tin rao trên sàn", "social_post": "bài mạng xã hội",
-    "gambling": "trang cờ bạc", "ads": "trang quảng cáo", "phishing_login": "trang đăng nhập giả",
+    "gambling": "trang cờ bạc", "ads": "trang quảng cáo",
     "investment_scam": "mời đầu tư", "adult": "nội dung người lớn", "news": "trang tin tức", "other": "trang khác",
 }
 _SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
@@ -99,15 +100,20 @@ def _status(res, review: Optional[dict], extra_hit: bool = False) -> str:
 def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     from roles.guardrail.main import analyze_artifact
     from detectors.web_live import read_page
-    from roles.extractor.main import ingest_text
+    from phases.extractor.main import ingest_text
 
+    phish = detect_url(url, config)
+    hit = phish["status"] == "hit"
+    flag = [f"Trang giả mạo {phish.get('target_brand') or 'thương hiệu'} (PhishAgent)"] if hit else []
     page = read_page(url, config)
     if not page:
-        return {"status": "not_checked", "detail": "không đọc được trang"}, []
+        if hit:
+            return {"status": "hit", "signs": flag, "review": None, "phish": phish, "chars": 0, "text": ""}, []
+        return {"status": "not_checked", "detail": "không đọc được trang", "phish": phish}, []
     res = analyze_artifact(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
     review = _review(url, page["text"], config)
-    out = {"status": _status(res, review), "signs": _signs(res),
-           "review": review, "chars": len(page["text"]), "text": page["text"][:MAX_NODE_TEXT]}
+    out = {"status": _status(res, review, hit), "signs": [*flag, *_signs(res)][:4], "review": review,
+           "phish": phish, "chars": len(page["text"]), "text": page["text"][:MAX_NODE_TEXT]}
     if _official(url, config):
         return out, []
     return out, [("url", u) for u in page["links"]] + [("image", u) for u in page["images"]]
@@ -127,7 +133,7 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
     from detectors.web_live import WebLiveAnalyzer
     from detectors.live_intel import reverse_image
     from detectors.vision_inspect import inspect_product_image
-    from roles.extractor.main import evidence_text, ingest_image, looks_like_product
+    from phases.extractor.main import evidence_text, ingest_image, looks_like_product
 
     _, raw, err = WebLiveAnalyzer()._safe_fetch_bytes(url, config.web_live)
     if err or not raw:
@@ -156,7 +162,7 @@ def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
         result, children = (_probe_url if node["kind"] == "url" else _probe_image)(node["value"], config)
     except Exception as exc:  # noqa: BLE001
         return {"status": "tool_error", "detail": type(exc).__name__}, []
-    if result.get("status") in ("ok", "hit"):
+    if result.get("status") in ("ok", "hit") and (result.get("phish") or {"status": "ok"})["status"] in ("ok", "hit"):
         cache_set(config, "probe", key, {"result": result, "children": children}, ttl_seconds=6 * 3600.0)
     return result, children
 

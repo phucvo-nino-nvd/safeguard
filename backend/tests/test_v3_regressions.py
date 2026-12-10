@@ -7,7 +7,7 @@ from pathlib import Path
 from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
 from common.config import load_config
 from common.schema import SourceType
-from roles.extractor.intake import extract_entities, ingest_text
+from phases.extractor.preprocess.intake import extract_entities, ingest_text
 
 CFG = load_config()
 SP = ScamPatternsAnalyzer()
@@ -74,7 +74,7 @@ def test_snapshot_bootstrap_skips_malformed_line():
 def test_intel_db_is_queried_once_and_iocs_reuse_its_lookups(monkeypatch):
     from roles.guardrail.main import analyze_artifact
     from common.threat_feeds import ThreatIntelStore
-    from roles.extractor.intake import ingest_text
+    from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
 
     with tempfile.TemporaryDirectory() as d:

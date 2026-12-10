@@ -16,15 +16,18 @@ datalab-python-sdk>=0.5   # cloud OCR (opt-in in Settings; reads DATALAB_API_KEY
 tldextract>=5.1           # registrable domain from the bundled public-suffix list (incl. github.io-style hosts)
 opencv-python-headless>=4.8  # image size for OCR boxes, screenshot preprocess, QR decode
 dnspython>=2.4            # DNS step of the live link check (A/MX/NS records of the destination)
+beautifulsoup4>=4.12      # PhishAgent HTML processor (plain text of a page)
 clerk-backend-api>=7.1.0,<8  # verifies the Clerk session token on every API request
 typesafe-sdk==0.7.6       # typesafe/jev-1.13 judges scam scripts in context (reads OPENROUTER_API_KEY)
 
 # Optional extras (each analyzer degrades gracefully without them) — uncomment as needed:
 # Email auth revalidation: pyspf>=2.0.14 dkimpy>=1.1
-# Rich URL intel:          python-whois>=0.9 confusable-homoglyphs>=3.3 python-Levenshtein>=0.25 beautifulsoup4>=4.12
+# Rich URL intel:          python-whois>=0.9 confusable-homoglyphs>=3.3 python-Levenshtein>=0.25
 # Attachments:             oletools>=0.60 python-magic>=0.4.27
 # Outlook .msg:            extract-msg>=0.48
 # AI-authorship / ML:      transformers>=4.40 torch>=2.2 scikit-learn>=1.4 numpy>=1.26
+# PhishAgent (server):     torch>=2.2 transformers>=4.40 pillow>=10 playwright>=1.45
+#                         then `playwright install chromium`; logo detector: detectron2 (from its git repo)
 # OpenAI backend:          openai>=1.20
 # Eval plots:              matplotlib>=3.8 numpy>=1.26
 langgraph==1.2.25

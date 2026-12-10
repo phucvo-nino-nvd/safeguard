@@ -8,7 +8,7 @@ from typing import Literal
 
 import requests
 
-from roles.extractor.context import STT_PROMPT
+from phases.extractor.context import STT_PROMPT
 from common.runtime import cache_get, cache_set, http_post
 from common.config import Config
 from common.schema import ChatTurn, EmailArtifact, SourceType
@@ -188,7 +188,7 @@ def ingest_audio(data: bytes, filename: str, config: Config, *, content_type: st
     if not turns:
         raise RuntimeError("Không nghe rõ nội dung lời nói trong file ghi âm.")
 
-    from roles.extractor.intake import _url_item, extract_addresses, extract_entities
+    from phases.extractor.preprocess.intake import _url_item, extract_addresses, extract_entities
 
     tagged_text = "\n".join(f"[{t.side}] {line}" for t in turns for line in t.text.split("\n"))
     ent = extract_entities(plain_text)

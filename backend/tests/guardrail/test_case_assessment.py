@@ -135,7 +135,7 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
 
 
 def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
-    from roles.extractor.intake import evidence_text, ingest_url
+    from phases.extractor.preprocess.intake import evidence_text, ingest_url
 
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     cfg, st, sid = _case(tmp_path, texts=())
@@ -199,7 +199,7 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
     cfg = load_config()
     cfg.assistant.allow_web_search = True
     art = am.ingest_text if False else None
-    from roles.extractor.intake import ingest_text
+    from phases.extractor.preprocess.intake import ingest_text
     art = ingest_text("Liên hệ 0707 011 995 hoặc jee.talent@gmail.com", am.SourceType.CHAT)
     got = {f.evidence["target"]: f.evidence for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
     assert got["0707 011 995"]["status"] == "hit" and len(got["0707 011 995"]["results"]) == 1
@@ -210,7 +210,7 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
 
 
 def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
-    from roles.extractor.intake import _url_item, ingest_text
+    from phases.extractor.preprocess.intake import _url_item, ingest_text
 
     cfg, st, sid = _case(tmp_path, texts=())
     cfg.assistant.allow_web_search = False
@@ -288,7 +288,7 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
 def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
     from detectors import live_intel
     from detectors.threat_intel import ThreatIntelAnalyzer
-    from roles.extractor.intake import ingest_text
+    from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
     monkeypatch.setattr(live_intel, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
     shop = {"id": "p1", "displayName": {"text": "Táo Xanh"}, "formattedAddress": "171 Đ. Đặng Văn Bi, Thủ Đức, Hồ Chí Minh",

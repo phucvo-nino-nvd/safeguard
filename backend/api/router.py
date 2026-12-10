@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from roles.guardrail.api import router as guardrail_router
 from api.feeds import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
-from roles.extractor.api import router as extractor_router
+from phases.extractor.api import router as extractor_router
 from roles.investigator.api import router as investigator_router
 from common.store import main as store
 from common.store.api import router as store_router

@@ -3,16 +3,16 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 LAYERS = {"common": {"common"}, "detectors": {"common", "detectors"}}
-ROLES = {"roles.investigator", "roles.extractor", "roles.guardrail"}
+ROLES = {"roles.investigator", "phases.extractor", "roles.guardrail"}
 OWN = {"api", "common", "detectors", *ROLES}
 
 
 def _module(rel: Path) -> str:
-    return ".".join(rel.parts[:2]) if rel.parts[0] == "roles" else rel.parts[0]
+    return ".".join(rel.parts[:2]) if rel.parts[0] in {"roles", "phases"} else rel.parts[0]
 
 
 def _target(name: str) -> str:
-    return ".".join(name.split(".")[:2]) if name.startswith("roles.") else name.split(".")[0]
+    return ".".join(name.split(".")[:2]) if name.startswith(("roles.", "phases.")) else name.split(".")[0]
 
 
 def _violations() -> list[str]:

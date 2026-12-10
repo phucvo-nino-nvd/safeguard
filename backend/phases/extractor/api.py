@@ -16,10 +16,10 @@ from common.store import main as store_main
 from common.store.main import open_session_store
 from detectors.live_intel import reverse_image
 from detectors.vision_inspect import inspect_product_image
-from roles.extractor.audio import AUDIO_EXTENSIONS, ingest_audio
-from roles.extractor.intake import evidence_text, ingest_image, ingest_text, ingest_url
-from roles.extractor.main import extract_session, session_evidence
-from roles.extractor.parser import parse_bytes
+from phases.extractor.preprocess.audio import AUDIO_EXTENSIONS, ingest_audio
+from phases.extractor.preprocess.intake import evidence_text, ingest_image, ingest_text, ingest_url
+from phases.extractor.main import extract_session, session_evidence
+from phases.extractor.preprocess.parser import parse_bytes
 
 router = APIRouter(tags=["extractor"])
 MAX_UPLOAD = 30 * 1024 * 1024

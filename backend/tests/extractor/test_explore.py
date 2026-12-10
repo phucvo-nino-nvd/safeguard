@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from roles.extractor import explore as E
+from phases.extractor import explore as E
 from roles.guardrail.rules import exploration_checks, exploration_finding
 from common.config import Config
 
@@ -70,6 +70,7 @@ def test_official_platform_pages_are_not_crawled_further(monkeypatch):
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Agoda", "links": ["https://app.appsflyer.com/x"], "images": []})
     monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
     monkeypatch.setattr(E, "_review", lambda url, text, cfg: None)
+    monkeypatch.setattr(E, "detect_url", lambda url, cfg: {"status": "not_checked"})
     cfg = Config()
     assert E._probe_url("https://www.agoda.com/vi-vn/hotel.html", cfg)[1] == []
     assert E._probe_url("https://agoda-sale.vn/hotel.html", cfg)[1] == [("url", "https://app.appsflyer.com/x")]
@@ -108,7 +109,7 @@ def test_web_search_off_skips_the_crawl(tmp_path):
 
 
 def test_crawled_pages_become_evidence_blocks_with_their_origin(tmp_path, monkeypatch):
-    from roles.extractor.main import session_evidence
+    from phases.extractor.main import session_evidence
     monkeypatch.setattr(E, "_probe", _page_tree({"https://shop.vn/p": [("url", "https://pay.xyz")]}))
     store, sid = _case(tmp_path)
     assert set(session_evidence(store, sid)) == {"ev1"}
@@ -123,7 +124,7 @@ def test_crawled_pages_become_evidence_blocks_with_their_origin(tmp_path, monkey
 
 
 def test_a_pasted_link_page_is_not_added_twice(tmp_path, monkeypatch):
-    from roles.extractor.main import session_evidence
+    from phases.extractor.main import session_evidence
     monkeypatch.setattr(E, "_probe", _page_tree({"https://shop.vn/p": [("url", "https://pay.xyz")]}))
     store, sid = _case(tmp_path, kind="url")
     E.explore_case(store, sid, Config())
@@ -131,7 +132,7 @@ def test_a_pasted_link_page_is_not_added_twice(tmp_path, monkeypatch):
 
 
 def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatch):
-    import roles.extractor.main as X
+    import phases.extractor.main as X
     from common.schema import TransactionFacts
     monkeypatch.setattr(E, "_probe", _page_tree({}))
     seen = {}
@@ -146,3 +147,23 @@ def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatc
     X.extract_session(store, sid, client=None, model=None)
     assert set(seen) == {"ev1", E.node_id("ev1", "https://shop.vn/p")}
     assert store.get_exploration(sid) is not None
+
+
+def test_a_page_phishagent_flags_is_a_hit_with_its_target_brand(monkeypatch):
+    import detectors.web_live as wl
+    import roles.guardrail.main as am
+    monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Đăng nhập MoMo", "links": [], "images": []})
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
+    monkeypatch.setattr(E, "_review", lambda url, text, cfg: None)
+    monkeypatch.setattr(E, "detect_url", lambda url, cfg: {"status": "hit", "phishing": True, "target_brand": "MoMo"})
+    out, _ = E._probe_url("https://momo-hoantien.top/login", Config())
+    assert out["status"] == "hit" and out["signs"][0] == "Trang giả mạo MoMo (PhishAgent)"
+    assert out["phish"]["target_brand"] == "MoMo"
+
+
+def test_phishagent_runs_even_when_the_page_text_cannot_be_read(monkeypatch):
+    import detectors.web_live as wl
+    monkeypatch.setattr(wl, "read_page", lambda url, cfg: None)
+    monkeypatch.setattr(E, "detect_url", lambda url, cfg: {"status": "hit", "phishing": True, "target_brand": "Vietcombank"})
+    out, children = E._probe_url("https://vcb-xacthuc.top", Config())
+    assert out["status"] == "hit" and out["signs"] == ["Trang giả mạo Vietcombank (PhishAgent)"] and children == []

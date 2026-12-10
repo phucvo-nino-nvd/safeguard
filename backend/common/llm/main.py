@@ -28,13 +28,14 @@ class LlmClient:
 
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
              tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None,
-             model: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
+             model: Optional[str] = None, max_tokens: Optional[int] = None,
+             temperature: Optional[float] = None) -> ChatResult:
         if not self.available():
             return ChatResult(error=_NO_KEY)
         m = Masker()
         messages = m.mask_messages(messages)
         try:
-            res = self.provider.chat(messages, images, tools, json_schema, **_extra(model, max_tokens))
+            res = self.provider.chat(messages, images, tools, json_schema, **_extra(model, max_tokens, temperature))
         except Exception as exc:  # noqa: BLE001
             err = self._error(exc, model, images)
             return ChatResult(error=err)
@@ -60,8 +61,10 @@ class LlmClient:
                                     timeout=self.ac.timeout)
 
 
-def _extra(model: Optional[str], max_tokens: Optional[int]) -> dict[str, Any]:
+def _extra(model: Optional[str], max_tokens: Optional[int], temperature: Optional[float] = None) -> dict[str, Any]:
     extra: dict[str, Any] = {}
+    if temperature is not None:
+        extra["temperature"] = temperature
     if model is not None:
         extra["model_override"] = model
     if max_tokens is not None:

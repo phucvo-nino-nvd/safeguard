@@ -11,7 +11,7 @@ from detectors.web_live import (
 from common.config import Config
 from common.schema import Severity
 from common.schema import SourceType
-from roles.extractor.intake import ingest_text, ingest_url
+from phases.extractor.preprocess.intake import ingest_text, ingest_url
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

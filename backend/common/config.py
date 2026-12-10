@@ -77,6 +77,27 @@ class ThreatIntelConfig(BaseModel):
     sync_timeout: float = 30.0
 
 
+class PhishAgentConfig(BaseModel):
+
+    enabled: bool = True
+    llm_model: str = "qwen/qwen3-235b-a22b-2507"
+    mllm_model: str = "openai/gpt-4o"
+    temperature: float = 0.0
+    top_k: int = 5
+    search_k: int = 5
+    bkb_path: str = "data/phish_agent/bkb.jsonl"
+    merge_official_domains: bool = False
+    clip_model: str = "openai/clip-vit-large-patch14"
+    retriever_checkpoint: str = ""
+    logo_cfg_path: str = "data/phish_agent/faster_rcnn.yaml"
+    logo_weights_path: str = "data/phish_agent/rcnn_bet365.pth"
+    logo_threshold: float = 0.05
+    html_max_chars: int = 6000
+    viewport_width: int = 1920
+    viewport_height: int = 1080
+    page_timeout_ms: int = 30000
+
+
 class AssistantConfig(BaseModel):
 
     enable_assistant: bool = True
@@ -113,6 +134,7 @@ class Config(BaseModel):
     web_live: WebLiveConfig = Field(default_factory=WebLiveConfig)
     platform_verify: PlatformVerifyConfig = Field(default_factory=PlatformVerifyConfig)
     threat_intel: ThreatIntelConfig = Field(default_factory=ThreatIntelConfig)
+    phish_agent: PhishAgentConfig = Field(default_factory=PhishAgentConfig)
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
     brands: list[str] = Field(
         default_factory=lambda: [

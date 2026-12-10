@@ -40,7 +40,7 @@ def _excerpt(html: str, limit: int = 600) -> str:
 
 def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.schema import SourceType
-    from roles.extractor.main import ingest_text, ingest_url
+    from phases.extractor.main import ingest_text, ingest_url
     from roles.guardrail.main import analyze_artifact, analyze_bytes
 
     kind = (args.get("kind") or "text").lower()

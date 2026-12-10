@@ -27,24 +27,29 @@ class InternetClient:
         return bool(self.key())
 
     def model_for(self, images, model_override: Optional[str] = None) -> str:
+        if model_override:
+            return model_override
         if images:
             return self.ac.cloud_vision_model or self.ac.model
-        return model_override or self.ac.model
+        return self.ac.model
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.key()}", "Content-Type": "application/json"}
 
     def payload(self, messages, images, tools, stream: bool, json_schema=None,
-                *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> dict:
+                *, model_override: Optional[str] = None, max_tokens: Optional[int] = None,
+                temperature: Optional[float] = None) -> dict:
         payload: dict[str, Any] = {
             "model": self.model_for(images, model_override=model_override),
             "messages": _attach_images(wire_messages(messages), images),
-            "temperature": self.ac.temperature,
+            "temperature": self.ac.temperature if temperature is None else temperature,
             "max_tokens": max_tokens or 1600,
             "stream": stream,
         }
         if self.ac.backend == "openai":
-            del payload["temperature"], payload["max_tokens"]
+            del payload["max_tokens"]
+            if temperature is None:
+                del payload["temperature"]
             payload["max_completion_tokens"] = max_tokens or 8000
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
@@ -56,10 +61,12 @@ class InternetClient:
         return payload
 
     def chat(self, messages, images, tools, json_schema=None,
-             *, model_override: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
+             *, model_override: Optional[str] = None, max_tokens: Optional[int] = None,
+             temperature: Optional[float] = None) -> ChatResult:
         r = http_post(f"{PROVIDERS[self.ac.backend][0]}/chat/completions", headers=self._headers(),
                       json=self.payload(messages, images, tools, stream=False, json_schema=json_schema,
-                                        model_override=model_override, max_tokens=max_tokens),
+                                        model_override=model_override, max_tokens=max_tokens,
+                                        temperature=temperature),
                       timeout=self.ac.timeout)
         r.raise_for_status()
         msg = r.json()["choices"][0]["message"]
