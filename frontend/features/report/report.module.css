@@ -17,7 +17,7 @@
 .rest { display: flex; flex-direction: column; gap: 18px; }
 .rest[hidden] { display: none; }
 .body { display: flex; flex-direction: column; gap: 18px; padding: 16px 20px 20px; font-size: 14px; }
-.kpis { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); width: 100%; margin: 0; padding-bottom: 4px; }
+.kpis { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); width: 100%; margin: 0; padding-bottom: 4px; }
 .kpi { position: relative; display: grid; grid-template-columns: minmax(0, max-content); justify-content: center; align-content: start; gap: 7px; min-width: 0; padding: 0 10px; }
 .kpi + .kpi::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 0; width: 1px; background: #ffffff14; }
 .kpi dt { padding-top: 15px; font-size: 14px; color: #7f8e8f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -29,11 +29,10 @@
 .kpi dd { display: flex; align-items: baseline; gap: 7px; height: 26px; margin: 0; color: var(--fg); }
 .kpi dd :global(.lg) { align-self: center; width: 20px; height: 20px; }
 .kpi dd :global(.ic) { align-self: center; width: 20px; height: 20px; color: #6fb6b6; }
-.kpi dd b { font-size: 23px; font-weight: 600; text-shadow: 0 0 12px #ffffff26; line-height: 1; font-variant-numeric: tabular-nums; }
+.kpi dd b { font-size: 23px; font-weight: 600; white-space: nowrap; text-shadow: 0 0 12px #ffffff26; line-height: 1; font-variant-numeric: tabular-nums; }
 .kpi dd small { font-size: 12.5px; color: var(--dim); }
 .lead { justify-content: start; padding-left: 24px; }
 .sum { justify-content: start; padding-left: 28px; }
-.sum dt em { font-style: normal; font-weight: 600; color: var(--beam); }
 .sum dd { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; height: auto; font-size: 14.5px; line-height: 1.45; color: var(--fg-2); }
 .gate, .reason { --gate: var(--med); display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px;
 	background: radial-gradient(65% 90% at 0% 0%, color-mix(in srgb, var(--gate) 16%, transparent), transparent 70%), var(--glass);

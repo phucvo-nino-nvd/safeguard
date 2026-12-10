@@ -264,7 +264,7 @@ footer {{ margin-top:32px; font-size:13px; color:var(--muted); }}
 </style></head>
 <body><main>
 <div class="verdict"><div class="v">{escape(vlabel)}</div><div class="s">{escape(a.summary)}</div>
-<div class="muted">{f"Điểm rủi ro {a.score:.0f}/100 · " if a.score is not None else ""}{len(a.reasons)} điểm khả nghi · {len(attachments)} bằng chứng</div></div>
+<div class="muted">{len(a.reasons)} điểm khả nghi · {len(attachments)} bằng chứng</div></div>
 
 {_dossier_html(a, facts=facts, vietqrs=vietqrs)}
 

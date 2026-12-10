@@ -576,7 +576,7 @@ def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, mo
     def fake_investigate(store, sid, config, **kw):
         yield {"type": "tool_call", "name": "check_bank_account", "arguments": {"account_number": "123"}}
         yield {"type": "tool_result", "name": "check_bank_account", "result": {"status": "no_match"}}
-        return {"verdict": "LOW_RISK", "score": 4, "tools_called": ["check_bank_account"], "floors_applied": [],
+        return {"verdict": "LOW_RISK", "tools_called": ["check_bank_account"], "floors_applied": [],
                 "reasons": [{"text": "Tài khoản đứng tên công ty", "quote": "CÔNG TY A | B", "evidence_id": "e1", "grounded": True},
                             {"text": "bịa", "quote": "không có", "evidence_id": "e1", "grounded": False}]}
 
@@ -587,7 +587,7 @@ def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, mo
     try:
         events = list(Assistant(cfg, store, client=client).run(sid, "chuyển được không?"))
         case = next(e for e in events if e["type"] == "case")["assessment"]
-        assert (case["verdict"], case["score"], case["summary"]) == ("low_risk", 4.0, "Tài khoản đứng tên công ty")
+        assert (case["verdict"], case["summary"]) == ("low_risk", "Tài khoản đứng tên công ty")
         assert [e["type"] for e in events if e["type"].startswith("tool")] == ["tool_call", "tool_result"]
         done = next(e for e in events if e["type"] == "done")["content"]
         assert "«CÔNG TY A \\| B»" in done and "bịa" not in done and "tra số tài khoản" in done

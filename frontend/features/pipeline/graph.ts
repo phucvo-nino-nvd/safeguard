@@ -51,7 +51,7 @@ const phaseOf = (group: Input[]): Phase =>
 export function scoreOf({ scoring, a, failed }: Run) {
 	const done = scoring === 'done' ? a : undefined;
 	const v = done?.verdict ? VERDICT[done.verdict] : undefined;
-	return { phase: scoring, score: done?.score != null ? Math.round(done.score) : undefined, sev: v?.sev, note: done ? (v?.label ?? done.verdict ?? NO_VERDICT) : failed, err: !done && !!failed && scoring === 'done' };
+	return { phase: scoring, verdict: done?.verdict ?? undefined, sev: v?.sev, note: done ? (v?.label ?? done.verdict ?? NO_VERDICT) : failed, err: !done && !!failed && scoring === 'done' };
 }
 export type Score = ReturnType<typeof scoreOf>;
 

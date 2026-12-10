@@ -30,7 +30,6 @@ export type TransferGate = {
 };
 export type Assessment = {
 	verdict: Verdict | null;
-	score: number | null;
 	summary: string;
 	agent?: { reasons: { text: string; quote: string; evidence_id: string }[]; tools_called: string[] } | null;
 	facts_version: number | null;

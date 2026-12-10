@@ -123,7 +123,6 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, score, title, zoom = 1, wide = 
 		return () => clearTimeout(id);
 	}, []);
 	const base = intro ? 1.05 : 0.05;
-	const ready = score.score != null;
 	const hits = tree.find((b) => b.id === 'score')?.leaves.length ?? 0;
 
 	const draw = useCallback(() => {
@@ -204,9 +203,9 @@ function Tree({ tree, sel, leaf, onPick, onLeaf, score, title, zoom = 1, wide = 
 					<div className={s.core}>
 						<div className={s.coreHead}>
 							{title && <b>{title}</b>}
-							<span>{score.phase === 'done' ? <>Điểm <em>{ready ? score.score : '··'}</em> / 100</> : 'Agent đang kết luận…'}</span>
+							<span>{score.phase === 'done' ? 'Agent đã kết luận' : 'Agent đang kết luận…'}</span>
 						</div>
-						<button type="button" className={cx(s.globe, score.phase === 'run' && s.run)} onClick={() => onLeaf(null)} aria-label={ready ? `Điểm ${score.score}/100, ${score.note}` : 'Đang chấm điểm'}>
+						<button type="button" className={cx(s.globe, score.phase === 'run' && s.run)} onClick={() => onLeaf(null)} aria-label={score.phase === 'done' ? `Kết luận: ${score.note}` : 'Agent đang kết luận'}>
 							<span className={s.disk} aria-hidden="true" />
 							<span className={s.fur} aria-hidden="true" />
 							<span className={cx(s.fur, s.fur2)} aria-hidden="true" />
@@ -307,14 +306,12 @@ function Pane({ run, tree, sel, leaf, onPick, score }: Pick) {
 				</div>
 				{leaf?.quote && <blockquote>“{leaf.quote}”</blockquote>}
 			</section>
-			<section className={cx(s.card, s.rate)} style={score.score != null ? ({ '--glow': beam(score.score) } as CSSProperties) : undefined}>
+			<section className={cx(s.card, s.rate)} style={score.verdict ? ({ '--glow': beam(score.verdict) } as CSSProperties) : undefined}>
 				<header>
-					<span>Điểm rủi ro</span>
-					{score.phase === 'done' && <i data-sev={score.sev}>{score.note}</i>}
+					<span>Kết luận</span>
 				</header>
 				<div className={s.rateRow}>
-					<b>{score.score ?? '··'}</b>
-					<small>/100</small>
+					<b data-sev={score.sev}>{score.phase === 'done' ? score.note : '··'}</b>
 					<span className={s.spark} aria-hidden="true">
 						{all.slice(0, 48).map((l, i) => (
 							<i key={i} data-st={l.st} style={{ height: `${18 + WEIGHT[l.st] * 82}%` }} />

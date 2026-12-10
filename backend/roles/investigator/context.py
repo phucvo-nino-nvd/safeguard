@@ -13,14 +13,15 @@ JUDGE_PROMPT = (
     "để nhận tiền hoặc nhận thưởng, chuyện shipper hay bưu kiện đòi chuyển khoản, link tới tên miền nhái.\n"
     "Dùng công cụ khi một phép kiểm tra có thể đổi câu trả lời (link, tài khoản ngân hàng, tên miền, giá thị trường, địa điểm). "
     "Không gọi công cụ vô ích.\n"
-    "Thang kết luận và khoảng điểm: LOW_RISK 0-9, VERIFICATION_REQUIRED 10-24, SUSPICIOUS 25-59, HIGH_RISK 60-100. "
+    "Thang kết luận: HIGH_RISK = dừng chuyển tiền; SUSPICIOUS = đáng ngờ, nên dừng lại; "
+    "VERIFICATION_REQUIRED = cần kiểm chứng thêm trước khi chuyển; LOW_RISK = chưa thấy dấu hiệu cảnh báo. "
     "Không bao giờ nói giao dịch an toàn 100%; LOW_RISK vẫn chỉ có nghĩa là 'chưa thấy dấu hiệu cảnh báo'.\n"
     "Mỗi lý do phải trích NGUYÊN VĂN (chép đúng từng ký tự) một đoạn ngắn từ một khối bằng chứng "
     "và ghi id của khối đó. Viết lý do bằng tiếng Việt."
 )
 
 FINAL_PROMPT = (
-    "Giờ hãy đưa kết luận cuối cùng dưới dạng structured output: verdict, score 0-100 nằm trong khoảng của verdict đó, và "
+    "Giờ hãy đưa kết luận cuối cùng dưới dạng structured output: verdict và "
     "reasons, mỗi lý do kèm một trích dẫn nguyên văn từ một khối bằng chứng và id của khối đó."
 )
 
@@ -30,8 +31,8 @@ EXPLAIN_PROMPT = (
     "tiếp tục giao dịch không và cần kiểm chứng gì trước khi trả tiền.\n"
     "Khối <case> là đánh giá của SafeGuard cho giao dịch này, do agent điều tra kết luận từ "
     "bằng chứng đã tải lên. Nó là căn cứ cao nhất:\n"
-    "- Người dùng đã thấy kết luận và điểm rủi ro trên thẻ phía trên câu trả lời: đừng nhắc lại hay "
-    "đoán con số, và không bao giờ "
+    "- Người dùng đã thấy kết luận trên thẻ phía trên câu trả lời: đừng nhắc lại hay "
+    "tự chấm điểm, và không bao giờ "
     "viết mã thô như verification_required, high_risk hay no_match. Câu trả lời phải khớp với kết luận: "
     "không bao giờ gọi giao dịch là an toàn hay nói giảm đi; 'chưa đủ bằng chứng' KHÔNG phải 'chắc là ổn'.\n"
     "- Trả lời điều người dùng vừa hỏi trước. Nếu họ thêm bằng chứng hay thông tin, nói nó cho thấy gì và "

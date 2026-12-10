@@ -67,12 +67,8 @@ HIT_TOOLS = {"check_url_reputation", "lookup_threat_intel", "check_bank_account"
 
 
 def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
-           tool_results: list[tuple[str, dict]], config: Config) -> dict:
-    s = config.scoring
-    lo = dict(zip(VERDICTS, (0, int(s.low_risk_threshold), int(s.suspicious_threshold), int(s.likely_phishing_threshold))))
-    hi = {v: (lo[VERDICTS[i + 1]] - 1 if i + 1 < len(VERDICTS) else 100) for i, v in enumerate(VERDICTS)}
+           tool_results: list[tuple[str, dict]]) -> dict:
     v = verdict.get("verdict") if verdict.get("verdict") in VERDICTS else "VERIFICATION_REQUIRED"
-    score = max(0, min(100, int(verdict.get("score") or 0)))
     floors: list[str] = []
 
     reasons = [{"text": r.get("text", ""), "quote": r.get("quote", ""), "evidence_id": r.get("evidence_id", ""),
@@ -83,17 +79,15 @@ def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
         floors.append(f"dropped {dropped} ungrounded reason(s)")
 
     def raise_to(target: str, why: str) -> None:
-        nonlocal v, score
+        nonlocal v
         new_v = max(v, target, key=VERDICTS.index)
-        new_score = max(score, lo[target])
-        if (new_v, new_score) != (v, score):
-            floors.append(f"{why}: {v}/{score} -> {new_v}/{new_score}")
-            v, score = new_v, new_score
+        if new_v != v:
+            floors.append(f"{why}: {v} -> {new_v}")
+            v = new_v
 
     if dropped == len(reasons) and v in ("HIGH_RISK", "SUSPICIOUS"):
-        new_score = min(score, hi["VERIFICATION_REQUIRED"])
-        floors.append(f"no grounded reason: {v}/{score} -> VERIFICATION_REQUIRED/{new_score}")
-        v, score = "VERIFICATION_REQUIRED", new_score
+        floors.append(f"no grounded reason: {v} -> VERIFICATION_REQUIRED")
+        v = "VERIFICATION_REQUIRED"
     for f in rule_findings:
         if f["severity"] == "critical":
             raise_to("HIGH_RISK", f"critical rule {f['id']}")
@@ -103,7 +97,7 @@ def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
     if not any((t or "").strip() for t in evidence.values()):
         raise_to("VERIFICATION_REQUIRED", "no evidence text")
 
-    return {"verdict": v, "score": score, "reasons": reasons, "floors_applied": floors,
+    return {"verdict": v, "reasons": reasons, "floors_applied": floors,
             "rule_findings": [f["id"] for f in rule_findings]}
 
 
@@ -189,7 +183,7 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def verify_node(state: CaseState) -> dict:
         turn = _turn(state)
         result = verify(state["verdict"], state["evidence"], state["rule_findings"],
-                        _tool_results(state["messages"]), config)
+                        _tool_results(state["messages"]))
         called = [c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
         return {"result": {**result, "tools_called": called}}
 
@@ -273,7 +267,7 @@ def conclude(store: SessionStore, session_id: str, base: CaseAssessment, result:
     verdict = CaseVerdict(result["verdict"].lower())
     grounded = [r for r in result["reasons"] if r["grounded"]]
     return base.model_copy(update={
-        "verdict": verdict, "score": float(result["score"]),
+        "verdict": verdict,
         "summary": grounded[0]["text"] if grounded else _SUMMARY[verdict],
         "agent": AgentConclusion(reasons=grounded, tools_called=result.get("tools_called") or [],
                                  floors_applied=result.get("floors_applied") or []),

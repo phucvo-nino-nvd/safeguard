@@ -91,37 +91,35 @@ def _no_rules(monkeypatch, findings=()):
 
 
 def test_verify_drops_ungrounded_and_downgrades():
-    cfg = Config()
     ev = {"e1": SCAM}
-    out = ig.verify({"verdict": "HIGH_RISK", "score": 80, "reasons": [_reason("chuyển ngay 5 triệu")]}, ev, [], [], cfg)
-    assert out["verdict"] == "VERIFICATION_REQUIRED" and out["score"] <= 24
+    out = ig.verify({"verdict": "HIGH_RISK", "reasons": [_reason("chuyển ngay 5 triệu")]}, ev, [], [])
+    assert out["verdict"] == "VERIFICATION_REQUIRED"
     assert out["reasons"][0]["grounded"] is False
     assert any("no grounded reason" in f for f in out["floors_applied"])
 
     kept = ig.verify({"verdict": "HIGH_RISK", "score": 80,
-                      "reasons": [_reason("mình ở xa NEN KHONG gap duoc"), _reason("bịa", "e9")]}, ev, [], [], cfg)
-    assert kept["verdict"] == "HIGH_RISK" and kept["score"] == 80
+                      "reasons": [_reason("mình ở xa NEN KHONG gap duoc"), _reason("bịa", "e9")]}, ev, [], [])
+    assert kept["verdict"] == "HIGH_RISK"
     assert [r["grounded"] for r in kept["reasons"]] == [True, False]
 
 
 def test_verify_floors_and_no_evidence():
-    cfg = Config()
     ev = {"e1": SCAM}
-    crit = ig.verify({"verdict": "LOW_RISK", "score": 3, "reasons": []}, ev,
-                     [{"id": "TXN_OTP_REQUEST", "severity": "critical"}], [], cfg)
-    assert (crit["verdict"], crit["score"]) == ("HIGH_RISK", 60)
+    crit = ig.verify({"verdict": "LOW_RISK", "reasons": []}, ev,
+                     [{"id": "TXN_OTP_REQUEST", "severity": "critical"}], [])
+    assert crit["verdict"] == "HIGH_RISK"
     assert crit["rule_findings"] == ["TXN_OTP_REQUEST"]
 
-    hit = ig.verify({"verdict": "LOW_RISK", "score": 5, "reasons": []}, ev, [],
-                    [("check_bank_account", {"status": "hit"}), ("web_search", {"status": "hit"})], cfg)
-    assert (hit["verdict"], hit["score"]) == ("SUSPICIOUS", 25)
+    hit = ig.verify({"verdict": "LOW_RISK", "reasons": []}, ev, [],
+                    [("check_bank_account", {"status": "hit"}), ("web_search", {"status": "hit"})])
+    assert hit["verdict"] == "SUSPICIOUS"
     assert len(hit["floors_applied"]) == 1
 
-    empty = ig.verify({"verdict": "LOW_RISK", "score": 0, "reasons": []}, {}, [], [], cfg)
+    empty = ig.verify({"verdict": "LOW_RISK", "reasons": []}, {}, [], [])
     assert empty["verdict"] == "VERIFICATION_REQUIRED"
 
-    clean = ig.verify({"verdict": "LOW_RISK", "score": 4, "reasons": []}, ev, [], [], cfg)
-    assert (clean["verdict"], clean["score"], clean["floors_applied"]) == ("LOW_RISK", 4, [])
+    clean = ig.verify({"verdict": "LOW_RISK", "reasons": []}, ev, [], [])
+    assert (clean["verdict"], clean["floors_applied"]) == ("LOW_RISK", [])
 
 
 def test_tool_routing_and_masking(tmp_path, monkeypatch):
@@ -130,7 +128,7 @@ def test_tool_routing_and_masking(tmp_path, monkeypatch):
     calls.clear()
     llm = FakeLLM(script=[AIMessage(content="", tool_calls=[
         {"name": "check_bank_account", "args": {"account": "[NUMBER_1]"}, "id": "c1"}])],
-        verdict={"verdict": "SUSPICIOUS", "score": 40, "reasons": [_reason("STK [NUMBER_1]")]})
+        verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")]})
     graph = ig.build_graph(cfg, TOOLS, llm)
     nodes = set(graph.get_graph().nodes)
     assert {"load_case", "rule_signals", "agent", "verify", "check_bank_account", "web_search"} <= nodes
@@ -143,7 +141,7 @@ def test_tool_routing_and_masking(tmp_path, monkeypatch):
 
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
         script=[AIMessage(content="", tool_calls=[{"name": "web_search", "args": {"query": "x"}, "id": "c2"}])],
-        verdict={"verdict": "SUSPICIOUS", "score": 40, "reasons": [_reason("STK [NUMBER_1]")]}))
+        verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")]}))
     assert out["tools_called"] == ["web_search"]
     assert out["reasons"][0]["quote"] == "STK 0123456789" and out["reasons"][0]["grounded"]
 
@@ -151,7 +149,7 @@ def test_tool_routing_and_masking(tmp_path, monkeypatch):
 def test_ungrounded_high_risk_downgrades(tmp_path):
     cfg, st, sid = _case(tmp_path)
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
-        verdict={"verdict": "HIGH_RISK", "score": 90, "reasons": [_reason("gửi mã OTP cho mình")]}))
+        verdict={"verdict": "HIGH_RISK", "reasons": [_reason("gửi mã OTP cho mình")]}))
     assert out["verdict"] == "VERIFICATION_REQUIRED" and out["tools_called"] == []
     assert out["reasons"][0]["grounded"] is False
 
@@ -159,9 +157,9 @@ def test_ungrounded_high_risk_downgrades(tmp_path):
 def test_critical_rule_floors_high_risk(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch, [("TXN_PAY_TO_RECEIVE", "critical")])
-    llm = FakeLLM(verdict={"verdict": "LOW_RISK", "score": 5, "reasons": []})
+    llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    assert (out["verdict"], out["score"]) == ("HIGH_RISK", 60)
+    assert out["verdict"] == "HIGH_RISK"
     assert out["rule_findings"] == ["TXN_PAY_TO_RECEIVE"]
     assert "TXN_PAY_TO_RECEIVE" in llm.seen[0][-1].content
 
@@ -173,17 +171,17 @@ def test_tool_rounds_capped(tmp_path, monkeypatch):
     loop = [AIMessage(content="", tool_calls=[{"name": "web_search", "args": {"query": str(i)}, "id": f"w{i}"}])
             for i in range(5)]
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
-        script=loop, verdict={"verdict": "LOW_RISK", "score": 2, "reasons": []}))
+        script=loop, verdict={"verdict": "LOW_RISK", "reasons": []}))
     assert out["tools_called"] == ["web_search", "web_search"]
 
 
 def test_memory_persists_across_turns(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
-    v = {"verdict": "SUSPICIOUS", "score": 40, "reasons": [_reason("mình ở xa nên không gặp được")]}
+    v = {"verdict": "SUSPICIOUS", "reasons": [_reason("mình ở xa nên không gặp được")]}
     ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(script=[AIMessage(content="", tool_calls=[
         {"name": "check_bank_account", "args": {"account": "0123456789"}, "id": "m1"}])], verdict=v))
-    second = FakeLLM(verdict={"verdict": "LOW_RISK", "score": 3, "reasons": []})
+    second = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=second)
     history = second.seen[0]
     assert any(isinstance(m, ToolMessage) and m.tool_call_id == "m1" for m in history)
@@ -196,14 +194,14 @@ def test_memory_persists_across_turns(tmp_path, monkeypatch):
 def test_judge_retries_when_reasons_miss_fields(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
-    llm = FakeLLM(verdict={"verdict": "SUSPICIOUS", "score": 40, "reasons": [_reason("STK 0123456789")]})
+    llm = FakeLLM(verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK 0123456789")]})
     attempts = []
 
     def flaky(schema, **kw):
         def run(msgs):
             attempts.append(1)
             if len(attempts) == 1:
-                schema.model_validate({"verdict": "SUSPICIOUS", "score": 40, "reasons": [{"quote": "x", "evidence_id": "e1"}]})
+                schema.model_validate({"verdict": "SUSPICIOUS", "reasons": [{"quote": "x", "evidence_id": "e1"}]})
             return dict(llm.verdict)
         return RunnableLambda(run)
 

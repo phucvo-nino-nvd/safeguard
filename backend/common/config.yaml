@@ -7,11 +7,6 @@ analyzers:
   web_live: true
   threat_intel: true
 
-scoring:
-  low_risk_threshold: 10.0
-  suspicious_threshold: 25.0
-  likely_phishing_threshold: 60.0
-
 url:
   resolve_redirects: true
   request_timeout: 5.0

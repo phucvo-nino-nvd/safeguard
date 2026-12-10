@@ -10,7 +10,6 @@ const inputs: Input[] = [
 ];
 const a = {
 	verdict: 'high_risk' as const,
-	score: 80.4,
 	summary: '',
 	facts_version: 1,
 	facts_stale: false,
@@ -27,11 +26,11 @@ const a = {
 		{ target: 'shopee.vn-thanhtoan.com', kind: 'domain' as const, check: 'blacklist' as const, status: 'no_match' as const },
 	],
 };
-test('score comes from the assessment only once scoring is done; a failed assess is an error', () => {
-	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a }), { phase: 'done', score: 80, sev: 'critical', note: 'Rủi ro cao', err: false });
-	assert.equal(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'run', a }).score, undefined);
+test('verdict comes from the assessment only once scoring is done; a failed assess is an error', () => {
+	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a }), { phase: 'done', verdict: 'high_risk', sev: 'critical', note: 'Rủi ro cao', err: false });
+	assert.equal(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'run', a }).verdict, undefined);
 	assert.equal(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', failed: '500 · boom' }).err, true);
-	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a: { ...a, verdict: null, score: null } }), { phase: 'done', score: undefined, sev: undefined, note: 'Chưa có kết luận', err: false });
+	assert.deepEqual(scoreOf({ inputs, extract: { phase: 'done' }, scoring: 'done', a: { ...a, verdict: null } }), { phase: 'done', verdict: undefined, sev: undefined, note: 'Chưa có kết luận', err: false });
 });
 
 test('intake leaves: link titled by its site, image notes its text blocks, failed upload is an error', () => {

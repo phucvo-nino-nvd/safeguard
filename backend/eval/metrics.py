@@ -8,6 +8,7 @@ from typing import Sequence
 
 HERE = Path(__file__).parent
 FLAGGED = {"HIGH_RISK", "SUSPICIOUS"}
+RANK = {"LOW_RISK": 0, "VERIFICATION_REQUIRED": 1, "SUSPICIOUS": 2, "HIGH_RISK": 3}
 
 
 def confusion_counts(y_true: Sequence[int], y_pred: Sequence[int]) -> tuple[int, int, int, int]:
@@ -67,7 +68,7 @@ def main(split: str = "test") -> None:
     for system in sorted({r["system"] for r in rows}):
         rs = [r for r in rows if r["system"] == system]
         y = [int(cases[r["id"]]["label"] == "scam") for r in rs]
-        s = [float(r["score"]) for r in rs]
+        s = [RANK[r["verdict"]] for r in rs]
         p = [int(r["verdict"] in FLAGGED) for r in rs]
         if not (any(y) and not all(y)):
             print(f"{system:16} needs both scam and legit results")

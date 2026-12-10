@@ -280,19 +280,19 @@ class IOC(Model):
 
 class Fact(Model):
 
-    value: str = Field(..., description="The fact in a few words, original language")
-    source: str = Field(..., description="id of the evidence block the quote is copied from")
-    quote: str = Field(..., description="Short span copied character-for-character from that evidence")
+    value: str = Field(..., description="Dữ kiện viết trong vài chữ, giữ ngôn ngữ gốc")
+    source: str = Field(..., description="id của khối bằng chứng chứa câu trích")
+    quote: str = Field(..., description="Đoạn ngắn chép đúng từng ký tự từ bằng chứng đó")
 
 
 class ChannelProfile(Model):
 
     channel_kind: Literal["fb_group", "fb_profile", "chotot_profile", "shop_page", "other"] = "other"
-    name: Optional[Fact] = Field(None, description="Group, shop, or seller profile name")
-    members_count: Optional[Fact] = Field(None, description="Member or follower count text, e.g. '120 thành viên'")
-    posts_per_day: Optional[Fact] = Field(None, description="Posting activity text, e.g. '0 bài viết hôm nay'")
-    created_or_active_since: Optional[Fact] = Field(None, description="Creation or join date, e.g. 'Tạo 03/2026'")
-    badges: list[Fact] = Field(default_factory=list, description="Trust/status badges such as 'Tài khoản mới' or 'Đã khóa trang cá nhân'")
+    name: Optional[Fact] = Field(None, description="Tên nhóm, shop hoặc trang cá nhân người bán")
+    members_count: Optional[Fact] = Field(None, description="Số thành viên hoặc người theo dõi, vd '120 thành viên'")
+    posts_per_day: Optional[Fact] = Field(None, description="Mức độ đăng bài, vd '0 bài viết hôm nay'")
+    created_or_active_since: Optional[Fact] = Field(None, description="Ngày tạo hoặc ngày tham gia, vd 'Tạo 03/2026'")
+    badges: list[Fact] = Field(default_factory=list, description="Huy hiệu tin cậy/trạng thái như 'Tài khoản mới' hay 'Đã khóa trang cá nhân'")
 
 
 ManipulationTechnique = Literal[
@@ -308,8 +308,8 @@ ManipulationTechnique = Literal[
 class ManipulationCue(Model):
 
     technique: ManipulationTechnique
-    source: str = Field(..., description="id of the evidence block the quote is copied from")
-    quote: str = Field(..., description="Short verbatim span from seller/listing text (NEVER from a [right] buyer line)")
+    source: str = Field(..., description="id của khối bằng chứng chứa câu trích")
+    quote: str = Field(..., description="Đoạn ngắn nguyên văn từ lời người bán/tin đăng (KHÔNG BAO GIỜ từ dòng [right] của người mua)")
 
 
 ScamFamily = Literal[
@@ -338,38 +338,38 @@ class ExtractedFacts(Model):
 
     deal_type: Literal["electronics", "lodging", "rental", "other"] = Field(
         "other",
-        description="Transaction type: electronics (laptop/phone/camera/tech), lodging (hotel/homestay/resort/villa booking), rental (room/apartment lease), or other",
+        description="Loại giao dịch: electronics (laptop/điện thoại/máy ảnh/đồ công nghệ), lodging (đặt khách sạn/homestay/resort/villa), rental (thuê phòng/căn hộ) hoặc other",
     )
-    product: Optional[Fact] = Field(None, description="Item for sale: model, specs, condition")
-    asking_price: Optional[Fact] = Field(None, description="Price the seller asks for the item")
-    deposit: Optional[Fact] = Field(None, description="Deposit / upfront payment the seller asks for")
+    product: Optional[Fact] = Field(None, description="Món hàng được bán: model, cấu hình, tình trạng")
+    asking_price: Optional[Fact] = Field(None, description="Giá người bán đưa ra cho món hàng")
+    deposit: Optional[Fact] = Field(None, description="Tiền cọc / tiền trả trước người bán đòi")
     deposit_reason: Optional[Fact] = Field(
         None,
-        description="Reason the seller gave for asking a deposit, e.g. 'cọc giữ máy cuối tuần qua lấy', 'cọc giữ phòng'",
+        description="Lý do người bán đưa ra khi đòi cọc, vd 'cọc giữ máy cuối tuần qua lấy', 'cọc giữ phòng'",
     )
     payment_method: Optional[Fact] = Field(
-        None, description="How payment happens: chuyển khoản trước, COD, gặp trực tiếp, ví điện tử…")
-    bank_account_number: Optional[Fact] = Field(None, description="Receiving bank account number (STK)")
-    bank_name: Optional[Fact] = Field(None, description="Bank of that account")
-    account_holder: Optional[Fact] = Field(None, description="Name on the receiving account")
-    seller_name: Optional[Fact] = Field(None, description="Name the seller uses")
-    seller_contacts: list[Fact] = Field(default_factory=list, description="Phones, @handles, profile links")
+        None, description="Cách thanh toán: chuyển khoản trước, COD, gặp trực tiếp, ví điện tử…")
+    bank_account_number: Optional[Fact] = Field(None, description="Số tài khoản nhận tiền (STK)")
+    bank_name: Optional[Fact] = Field(None, description="Ngân hàng của tài khoản đó")
+    account_holder: Optional[Fact] = Field(None, description="Tên chủ tài khoản nhận tiền")
+    seller_name: Optional[Fact] = Field(None, description="Tên người bán dùng")
+    seller_contacts: list[Fact] = Field(default_factory=list, description="Số điện thoại, @tên tài khoản, link trang cá nhân")
     seller_claims: list[Fact] = Field(
-        default_factory=list, description="What the seller asserts: ảnh thật, máy zin, còn bảo hành…")
+        default_factory=list, description="Điều người bán khẳng định: ảnh thật, máy zin, còn bảo hành…")
     seller_requests: list[Fact] = Field(
         default_factory=list,
-        description="What the seller asks the buyer to do: cọc trước, chuyển khoản ngoài sàn, gửi OTP, bấm link…")
+        description="Điều người bán yêu cầu người mua làm: cọc trước, chuyển khoản ngoài sàn, gửi OTP, bấm link…")
     seller_verification_response: Optional[Fact] = Field(
         None,
-        description="How the seller responded when asked to verify (cooperating vs evading/refusing/getting angry)",
+        description="Người bán phản ứng thế nào khi được đề nghị kiểm chứng (hợp tác hay né tránh/từ chối/nổi cáu)",
     )
     manipulation_cues: list[ManipulationCue] = Field(
         default_factory=list,
-        description="Grounded seller manipulation cues from the 6 fixed techniques; quote must be verbatim and NEVER from [right]",
+        description="Thủ đoạn thao túng của người bán thuộc 6 loại cố định, có trích dẫn; câu trích phải nguyên văn và KHÔNG BAO GIỜ từ dòng [right]",
     )
     channel_profile: Optional[ChannelProfile] = Field(
         None,
-        description="Seller channel/group/profile metadata (name, member/follower count, posts/day, creation/join date, badges)",
+        description="Thông tin kênh/nhóm/trang cá nhân người bán (tên, số thành viên/người theo dõi, số bài/ngày, ngày tạo/tham gia, huy hiệu)",
     )
 
 
@@ -487,7 +487,6 @@ class AgentConclusion(Model):
 class CaseAssessment(Model):
     session_id: str
     verdict: Optional[CaseVerdict] = Field(None, description="The investigator agent's verdict; None = it has not concluded")
-    score: Optional[float] = Field(None, ge=0.0, le=100.0)
     summary: str = ""
     agent: Optional[AgentConclusion] = None
     findings: list[Finding] = Field(default_factory=list, description="Per-evidence + transaction, deduped by id")

@@ -30,7 +30,7 @@ def _case(tmp_path, facts=None, texts=("Bán MacBook Air M1, giá 12tr",)):
 def test_no_extraction_is_verification_required_not_safe(tmp_path):
     cfg, st, sid = _case(tmp_path)
     a = am.assess_case(st, sid, cfg)
-    assert a.verdict is None and a.score is None
+    assert a.verdict is None
     assert a.missing == ["facts_not_extracted"] and a.facts_version is None
     assert a.not_checked
 
@@ -414,7 +414,7 @@ def _agent(monkeypatch, result):
     return ig, runs
 
 
-_VERDICT = {"verdict": "SUSPICIOUS", "score": 40, "tools_called": ["check_bank_account"], "floors_applied": [],
+_VERDICT = {"verdict": "SUSPICIOUS", "tools_called": ["check_bank_account"], "floors_applied": [],
             "reasons": [{"text": "Đòi cọc trước", "quote": "Chuyển cọc", "evidence_id": "e2", "grounded": True},
                         {"text": "bịa", "quote": "không có", "evidence_id": "e1", "grounded": False}]}
 
@@ -423,7 +423,7 @@ def test_the_case_verdict_is_the_agents_and_is_reused_until_the_inputs_change(tm
     ig, runs = _agent(monkeypatch, _VERDICT)
     cfg, st, sid = _case(tmp_path, texts=("Bán MacBook", "Chuyển cọc trước 50% nhé"))
     first = ig.cached_case(st, sid, cfg)
-    assert (first.verdict, first.score, first.summary) == ("suspicious", 40.0, "Đòi cọc trước")
+    assert (first.verdict, first.summary) == ("suspicious", "Đòi cọc trước")
     assert [r["quote"] for r in first.agent.reasons] == ["Chuyển cọc"] and first.agent.tools_called == ["check_bank_account"]
     assert ig.case_json(st, sid, cfg) == first.model_dump_json() and len(runs) == 1
     st.add_attachment(sid, "e3", "f3.txt", "text", text="ok")

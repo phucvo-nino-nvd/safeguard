@@ -22,12 +22,6 @@ class AnalyzerToggles(BaseModel):
     threat_intel: bool = True
 
 
-class ScoringConfig(BaseModel):
-    low_risk_threshold: float = 10.0
-    suspicious_threshold: float = 25.0
-    likely_phishing_threshold: float = 60.0
-
-
 class UrlAnalyzerConfig(BaseModel):
     resolve_redirects: bool = True
     request_timeout: float = 5.0
@@ -114,7 +108,6 @@ class AssistantConfig(BaseModel):
 class Config(BaseModel):
     language: str = Field("vi", description="Default UI/report language: 'vi' | 'en'")
     analyzers: AnalyzerToggles = Field(default_factory=AnalyzerToggles)
-    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     url: UrlAnalyzerConfig = Field(default_factory=UrlAnalyzerConfig)
     ocr: OcrConfig = Field(default_factory=OcrConfig)
     web_live: WebLiveConfig = Field(default_factory=WebLiveConfig)

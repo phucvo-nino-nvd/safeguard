@@ -32,7 +32,6 @@ class AgentReason(BaseModel):
 
 class AgentVerdict(BaseModel):
     verdict: Literal["HIGH_RISK", "SUSPICIOUS", "VERIFICATION_REQUIRED", "LOW_RISK"]
-    score: int = Field(description="Điểm rủi ro 0-100 nằm trong khoảng của verdict")
     reasons: list[AgentReason]
 
 

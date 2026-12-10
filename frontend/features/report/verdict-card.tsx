@@ -8,7 +8,7 @@ import { useToast } from '@/components/toast';
 import { EMAIL_ONLY, FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
 	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
-	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate,
+	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type Verdict,
 } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
@@ -97,11 +97,8 @@ function TransferGateBanner({ caseId, gate }: { caseId: string; gate: TransferGa
 	);
 }
 
-export const beam = (score: number) => {
-	const t = Math.min(100, Math.max(0, score));
-	const hue = t <= 40 ? 182 - (t / 40) * 140 : Math.max(-6, 42 - ((t - 40) / 35) * 48);
-	return `hsl(${hue.toFixed(0)} 72% 62%)`;
-};
+const HUE: Record<Verdict, number> = { low_risk: 165, verification_required: 45, suspicious: 20, high_risk: -6 };
+export const beam = (v?: Verdict | null) => (v ? `hsl(${HUE[v]} 72% 62%)` : undefined);
 
 const advice = (t: string) => {
 	const r = t.replace(/^[^:]{1,40}:\s*/, '');
@@ -110,19 +107,16 @@ const advice = (t: string) => {
 
 export function Kpis({ a }: { a: Assessment }) {
 	return (
-		<dl className={s.kpis} style={{ '--beam': beam(a.score ?? 0) } as CSSProperties}>
+		<dl className={s.kpis} style={{ '--beam': beam(a.verdict) } as CSSProperties}>
 			<div className={cx(s.kpi, s.lead)}>
-				<dt>Điểm rủi ro</dt>
+				<dt>Kết luận</dt>
 				<dd>
 					<GlassIcon name="gauge-fill" />
-					<b>{a.score == null ? '··' : Math.round(a.score)}</b>
-					<small>/100</small>
+					<b>{a.verdict ? (VERDICT[a.verdict]?.label ?? a.verdict) : 'Chưa có'}</b>
 				</dd>
 			</div>
 			<div className={cx(s.kpi, s.sum)}>
-				<dt>
-					Kết luận · <em>{a.verdict ? (VERDICT[a.verdict]?.label ?? a.verdict) : 'Chưa có'}</em>
-				</dt>
+				<dt>Lời khuyên</dt>
 				<dd>{advice(a.summary)}</dd>
 			</div>
 		</dl>

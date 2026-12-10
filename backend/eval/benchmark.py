@@ -25,7 +25,7 @@ CODEX_PROMPT = """Bạn là trợ lý bảo vệ người mua ở Việt Nam. Ng
 - SUSPICIOUS: đáng ngờ, nên dừng lại
 - VERIFICATION_REQUIRED: cần kiểm chứng thêm trước khi chuyển
 - LOW_RISK: rủi ro thấp
-score là mức rủi ro 0-100. reasons là các lý do ngắn, dẫn nguyên văn bằng chứng.
+reasons là các lý do ngắn, dẫn nguyên văn bằng chứng.
 
 <evidence>
 {scenario}
@@ -37,10 +37,9 @@ CODEX_SCHEMA = {
     "type": "object",
     "properties": {
         "verdict": {"type": "string", "enum": LEVELS},
-        "score": {"type": "integer"},
         "reasons": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["verdict", "score", "reasons"],
+    "required": ["verdict", "reasons"],
     "additionalProperties": False,
 }
 
@@ -77,7 +76,7 @@ def run_codex(case: dict, model: str, provider: str) -> dict:
                 tools.append(item.get("tool") or item.get("type"))
         if out.exists() and out.read_text().strip():
             ans = json.loads(out.read_text())
-            return {"verdict": ans["verdict"], "score": ans["score"], "reasons": ans["reasons"],
+            return {"verdict": ans["verdict"], "reasons": ans["reasons"],
                     "seconds": elapsed, "usage": usage, "tools": tools, "error": None}
         return {"seconds": elapsed, "usage": usage, "error": error or proc.stderr[-500:] or "no output"}
 
@@ -110,7 +109,7 @@ def run_safeguard(client, case: dict) -> dict:
         out = judge_case(st, sid, settings.effective())
     finally:
         st.close()
-    return {"verdict": out["verdict"], "score": out["score"], "reasons": out["reasons"],
+    return {"verdict": out["verdict"], "reasons": out["reasons"],
             "seconds": time.time() - t0, "tools": out["tools_called"], "error": None,
             "floors": out["floors_applied"], "rule_findings": out["rule_findings"]}
 
