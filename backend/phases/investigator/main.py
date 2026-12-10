@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -13,8 +14,9 @@ from pydantic import BaseModel, ValidationError
 from phases.risk_detection.main import assess_case, rule_steps, transfer_gate
 from common.config import ROOT, Config
 from common.llm.internet import PROVIDERS
-from phases.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
-from phases.investigator.schema import AgentVerdict, CaseContext, CaseState
+from phases.investigator.context import (DEVELOP_PROMPT, JUDGE_PROMPT, PLAN_PROMPT, SUMMARIZE_PROMPT,
+                                         VERDICT_CLASSES, VERDICT_PROMPT)
+from phases.investigator.schema import AgentJudgment, AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
 from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact
@@ -120,49 +122,71 @@ def _findings_block(findings: list[dict]) -> str:
     return "Phát hiện của bộ luật (tín hiệu cố định, hãy xét theo ngữ cảnh):\n" + "\n".join(lines)
 
 
+def _fill(template: str, **values: str) -> str:
+    return re.sub(r"\[(DOC|CLASSES|RESULT)\]", lambda m: values[m.group(1).lower()], template)
+
+
+def _classes(final: bool) -> str:
+    return "\n".join(f"* `{k}`: {v}" for k, v in VERDICT_CLASSES.items() if not (final and k == "NOT_ENOUGH_INFO"))
+
+
+def _call_key(call: dict) -> tuple[str, str]:
+    return call["name"], json.dumps(call["args"], sort_keys=True, ensure_ascii=False)
+
+
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
     if tools is None:
         from phases.investigator.tools import make_tools
         tools = make_tools(config)
     llm = llm or make_llm(config)
     by_name = {t.name: t for t in tools}
-    with_tools = llm.bind_tools(tools)
-    judge = llm.with_structured_output(AgentVerdict, strict=True).with_retry(
-        retry_if_exception_type=(ValidationError,), stop_after_attempt=3, wait_exponential_jitter=False)
+    planner = llm.bind_tools(tools)
+
+    def structured(schema):
+        return llm.with_structured_output(schema, strict=True).with_retry(
+            retry_if_exception_type=(ValidationError,), stop_after_attempt=3, wait_exponential_jitter=False)
+
+    judge_final, judge_step = structured(AgentVerdict), structured(AgentJudgment)
+
+    def ask(prompt: str) -> list[AnyMessage]:
+        return [SystemMessage(JUDGE_PROMPT), HumanMessage(prompt)]
+
+    def doc(state: CaseState) -> str:
+        return "\n\n".join([state["case"], *(state.get("record") or [])])
 
     def load_case(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         store, sid = runtime.context.store, state["session_id"]
         ensure_extracted(store, sid, config)
         evidence = session_evidence(store, sid)
-        return {"evidence": evidence, "turn_start": len(state.get("messages") or []), "verdict": None}
+        update = {"evidence": evidence, "turn_start": len(state.get("messages") or []), "verdict": None,
+                  "iteration": 0, "acted": False}
+        if state.get("record"):
+            update["record"] = ["## Lượt điều tra mới\nBằng chứng có thể đã được cập nhật kể từ lượt trước."]
+        return update
 
     def rule_signals(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         assessment = runtime.context.assessment or assess_case(runtime.context.store, state["session_id"], config)
         findings = [{"id": r.finding_id, "severity": r.severity, "title": r.title,
                      "quotes": [loc.quote for loc in r.where if loc.quote]} for r in assessment.reasons]
         case = f"{fence_evidence(state['evidence']) or '(không có văn bản bằng chứng)'}\n\n{_findings_block(findings)}"
-        return {"rule_findings": findings,
-                "messages": [SystemMessage(JUDGE_PROMPT, id="system"), HumanMessage(case)]}
+        return {"rule_findings": findings, "case": f"## Vụ việc\n{case}"}
 
-    def agent(state: CaseState) -> dict:
-        rounds = sum(1 for m in _turn(state) if isinstance(m, AIMessage) and m.tool_calls)
-        new: list[AnyMessage] = []
-        if rounds < config.assistant.max_iterations:
-            ai = _masked_invoke(with_tools, state["messages"])
-            if ai.tool_calls:
-                unknown = [ToolMessage(json.dumps({"status": "tool_error", "detail": f"không có công cụ {c['name']}"}),
-                                       tool_call_id=c["id"], name=c["name"])
-                           for c in ai.tool_calls if c["name"] not in by_name]
-                return {"messages": [ai, *unknown]}
-            new.append(ai)
-        verdict = _masked_invoke(judge, [*state["messages"], *new, HumanMessage(FINAL_PROMPT)])
-        return {"messages": new, "verdict": verdict}
+    def plan(state: CaseState) -> dict:
+        ai = _masked_invoke(planner, ask(_fill(PLAN_PROMPT, doc=doc(state))))
+        done = {_call_key(c) for m in state.get("messages") or [] if isinstance(m, AIMessage) for c in m.tool_calls}
+        calls = [c for c in ai.tool_calls if c["name"] in by_name and _call_key(c) not in done]
+        reasoning = ai.text.strip()
+        record = [reasoning] if len(reasoning) > 32 else []
+        update: dict = {"iteration": state.get("iteration", 0) + 1, "acted": bool(calls)}
+        if calls:
+            record.append("## Hành động\n" + "\n".join(f"{c['name']}({_call_key(c)[1]})" for c in calls))
+            update["messages"] = [AIMessage(content=reasoning, tool_calls=calls)]
+        return {**update, "record": record}
 
-    def route(state: CaseState) -> list[str] | str:
-        if state.get("verdict") is not None:
-            return "verify"
-        names = [c["name"] for c in state["messages"][-1].tool_calls if c["name"] in by_name]
-        return list(dict.fromkeys(names)) or "agent"
+    def route_plan(state: CaseState) -> list[str] | str:
+        if not state.get("acted"):
+            return "judge"
+        return list(dict.fromkeys(c["name"] for c in state["messages"][-1].tool_calls))
 
     def tool_node(tool: BaseTool):
         def run(state: CaseState) -> dict:
@@ -180,6 +204,35 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
             return {"messages": out}
         return run
 
+    def summarize(state: CaseState) -> dict:
+        messages = state["messages"]
+        last_plan = max(i for i, m in enumerate(messages) if isinstance(m, AIMessage))
+        found = []
+        for m in messages[last_plan + 1:]:
+            if isinstance(m, ToolMessage):
+                result = f"{m.name}: {str(m.content)[:6000]}"
+                summary = _masked_invoke(llm, ask(_fill(SUMMARIZE_PROMPT, doc=doc(state), result=result))).text.strip()
+                if summary and summary.upper() != "NONE":
+                    found.append(f"- {m.name}: {summary}")
+        return {"record": ["## Bằng chứng\n" + ("\n".join(found) or "Không có bằng chứng mới.")]}
+
+    def develop(state: CaseState) -> dict:
+        analysis = _masked_invoke(llm, ask(_fill(DEVELOP_PROMPT, doc=doc(state)))).text.strip()
+        return {"record": ["## Phân tích\n" + analysis]}
+
+    def judge(state: CaseState) -> dict:
+        final = state["iteration"] >= config.assistant.max_iterations or not state.get("acted")
+        prompt = ask(_fill(VERDICT_PROMPT, classes=_classes(final), doc=doc(state)))
+        if final:
+            return {"verdict": _masked_invoke(judge_final, prompt)}
+        j = _masked_invoke(judge_step, prompt)
+        if j.get("verdict") == "NOT_ENOUGH_INFO":
+            return {"record": ["## Nhận định\nChưa đủ thông tin. Còn thiếu: " + (j.get("missing") or "không nêu rõ")]}
+        return {"verdict": {"verdict": j.get("verdict"), "reasons": j.get("reasons") or []}}
+
+    def route_judge(state: CaseState) -> str:
+        return "verify" if state.get("verdict") is not None else "plan"
+
     def verify_node(state: CaseState) -> dict:
         turn = _turn(state)
         result = verify(state["verdict"], state["evidence"], state["rule_findings"],
@@ -190,15 +243,21 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     g = StateGraph(CaseState, context_schema=CaseContext)
     g.add_node("load_case", load_case)
     g.add_node("rule_signals", rule_signals)
-    g.add_node("agent", agent)
+    g.add_node("plan", plan)
+    g.add_node("summarize", summarize)
+    g.add_node("develop", develop)
+    g.add_node("judge", judge)
     g.add_node("verify", verify_node)
     for name, t in by_name.items():
         g.add_node(name, tool_node(t))
-        g.add_edge(name, "agent")
+        g.add_edge(name, "summarize")
     g.add_edge(START, "load_case")
     g.add_edge("load_case", "rule_signals")
-    g.add_edge("rule_signals", "agent")
-    g.add_conditional_edges("agent", route, [*by_name, "agent", "verify"])
+    g.add_edge("rule_signals", "plan")
+    g.add_conditional_edges("plan", route_plan, [*by_name, "judge"])
+    g.add_edge("summarize", "develop")
+    g.add_edge("develop", "judge")
+    g.add_conditional_edges("judge", route_judge, ["plan", "verify"])
     g.add_edge("verify", END)
     return g.compile(checkpointer=checkpointer)
 
@@ -229,7 +288,7 @@ def investigate(store: SessionStore, session_id: str, config: Config, *, tools=N
         graph = build_graph(config, tools, llm, saver)
         for update in graph.stream({"session_id": session_id},
                                    {"configurable": {"thread_id": session_id},
-                                    "recursion_limit": 4 * config.assistant.max_iterations + 20},
+                                    "recursion_limit": 6 * config.assistant.max_iterations + 20},
                                    context=CaseContext(store, assessment), stream_mode="updates"):
             for node, delta in update.items():
                 for m in (delta or {}).get("messages") or []:

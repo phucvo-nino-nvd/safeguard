@@ -3,12 +3,13 @@ from __future__ import annotations
 import json
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 
 import phases.investigator.main as ig
+from phases.investigator.context import PLAN_PROMPT
 from common.config import Config
 from common.schema import TransactionFacts
 from common.store.main import SessionStore
@@ -16,9 +17,14 @@ from common.store.main import SessionStore
 SCAM = "Người bán: Máy còn mới 99%, giá 8 triệu. Chuyển cọc trước 2 triệu qua STK 0123456789, mình ở xa nên không gặp được."
 
 
+def _is_plan(messages) -> bool:
+    return messages[-1].content.startswith(PLAN_PROMPT.split("[DOC]")[0])
+
+
 class FakeLLM(BaseChatModel):
     script: list = []
     verdict: dict = {}
+    judgments: list = []
     seen: list = []
     judged: list = []
 
@@ -28,7 +34,10 @@ class FakeLLM(BaseChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kw):
         self.seen.append(list(messages))
-        msg = self.script.pop(0) if self.script else AIMessage(content="xong")
+        if _is_plan(messages):
+            msg = self.script.pop(0) if self.script else AIMessage(content="không cần tra thêm")
+        else:
+            msg = AIMessage(content="tóm tắt: tài khoản bị báo cáo")
         return ChatResult(generations=[ChatGeneration(message=msg)])
 
     def bind_tools(self, tools, **kw):
@@ -36,9 +45,12 @@ class FakeLLM(BaseChatModel):
 
     def with_structured_output(self, schema, **kw):
         def run(msgs):
-            self.judged.append(list(msgs))
-            return dict(self.verdict)
+            self.judged.append((schema.__name__, list(msgs)))
+            return dict(self.judgments.pop(0) if self.judgments else self.verdict)
         return RunnableLambda(run)
+
+    def plans(self) -> list[str]:
+        return [m[-1].content for m in self.seen if _is_plan(m)]
 
 
 calls: list[tuple[str, dict]] = []
@@ -122,28 +134,57 @@ def test_verify_floors_and_no_evidence():
     assert (clean["verdict"], clean["floors_applied"]) == ("LOW_RISK", [])
 
 
-def test_tool_routing_and_masking(tmp_path, monkeypatch):
+def _call(name, args, cid):
+    return AIMessage(content="Cần tra tài khoản nhận tiền trước khi kết luận về người bán này.",
+                     tool_calls=[{"name": name, "args": args, "id": cid}])
+
+
+def test_defame_loop_routing_and_masking(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
     calls.clear()
-    llm = FakeLLM(script=[AIMessage(content="", tool_calls=[
-        {"name": "check_bank_account", "args": {"account": "[NUMBER_1]"}, "id": "c1"}])],
-        verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")]})
+    llm = FakeLLM(script=[_call("check_bank_account", {"account": "[NUMBER_1]"}, "c1")],
+                  verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")], "missing": ""})
     graph = ig.build_graph(cfg, TOOLS, llm)
-    nodes = set(graph.get_graph().nodes)
-    assert {"load_case", "rule_signals", "agent", "verify", "check_bank_account", "web_search"} <= nodes
+    assert {"load_case", "rule_signals", "plan", "summarize", "develop", "judge", "verify",
+            "check_bank_account", "web_search"} <= set(graph.get_graph().nodes)
 
     seen_nodes = [k for chunk in graph.stream({"session_id": sid}, context=ig.CaseContext(st)) for k in chunk]
-    assert seen_nodes == ["load_case", "rule_signals", "agent", "check_bank_account", "agent", "verify"]
+    assert seen_nodes == ["load_case", "rule_signals", "plan", "check_bank_account", "summarize", "develop",
+                          "judge", "verify"]
     assert calls == [("check_bank_account", {"account": "0123456789"})]
-    sent = json.dumps([m.content for m in llm.seen[0]] + [m.content for m in llm.judged[0]], ensure_ascii=False)
+    sent = json.dumps([m.content for msgs in llm.seen for m in msgs] +
+                      [m.content for _, msgs in llm.judged for m in msgs], ensure_ascii=False)
     assert "0123456789" not in sent and "[NUMBER_1]" in sent
+    judge_prompt = llm.judged[0][1][-1].content
+    assert llm.judged[0][0] == "AgentJudgment" and "NOT_ENOUGH_INFO" in judge_prompt
+    assert "## Bằng chứng\n- check_bank_account: tóm tắt" in judge_prompt and "## Phân tích" in judge_prompt
 
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
-        script=[AIMessage(content="", tool_calls=[{"name": "web_search", "args": {"query": "x"}, "id": "c2"}])],
-        verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")]}))
+        script=[_call("web_search", {"query": "x"}, "c2")],
+        verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")], "missing": ""}))
     assert out["tools_called"] == ["web_search"]
     assert out["reasons"][0]["quote"] == "STK 0123456789" and out["reasons"][0]["grounded"]
+
+
+def test_not_enough_info_plans_another_round(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    llm = FakeLLM(script=[_call("web_search", {"query": "1"}, "w1"), _call("web_search", {"query": "2"}, "w2")],
+                  judgments=[{"verdict": "NOT_ENOUGH_INFO", "reasons": [], "missing": "tên chủ tài khoản"}],
+                  verdict={"verdict": "LOW_RISK", "reasons": [], "missing": ""})
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
+    assert out["tools_called"] == ["web_search", "web_search"]
+    assert "Còn thiếu: tên chủ tài khoản" in llm.plans()[1]
+
+
+def test_no_new_action_goes_straight_to_the_final_verdict(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
+    assert out["tools_called"] == [] and out["verdict"] == "LOW_RISK"
+    assert llm.judged[0][0] == "AgentVerdict" and "NOT_ENOUGH_INFO" not in llm.judged[0][1][-1].content
 
 
 def test_ungrounded_high_risk_downgrades(tmp_path):
@@ -161,32 +202,33 @@ def test_critical_rule_floors_high_risk(tmp_path, monkeypatch):
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["verdict"] == "HIGH_RISK"
     assert out["rule_findings"] == ["TXN_PAY_TO_RECEIVE"]
-    assert "TXN_PAY_TO_RECEIVE" in llm.seen[0][-1].content
+    assert "TXN_PAY_TO_RECEIVE" in llm.plans()[0]
 
 
-def test_tool_rounds_capped(tmp_path, monkeypatch):
+def test_iterations_are_capped(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     cfg.assistant.max_iterations = 2
     _no_rules(monkeypatch)
-    loop = [AIMessage(content="", tool_calls=[{"name": "web_search", "args": {"query": str(i)}, "id": f"w{i}"}])
-            for i in range(5)]
-    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
-        script=loop, verdict={"verdict": "LOW_RISK", "reasons": []}))
+    nei = {"verdict": "NOT_ENOUGH_INFO", "reasons": [], "missing": "thêm"}
+    llm = FakeLLM(script=[_call("web_search", {"query": str(i)}, f"w{i}") for i in range(5)],
+                  judgments=[nei] * 5, verdict={"verdict": "LOW_RISK", "reasons": []})
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == ["web_search", "web_search"]
+    assert [name for name, _ in llm.judged] == ["AgentJudgment", "AgentVerdict"]
 
 
-def test_memory_persists_across_turns(tmp_path, monkeypatch):
+def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
-    v = {"verdict": "SUSPICIOUS", "reasons": [_reason("mình ở xa nên không gặp được")]}
-    ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(script=[AIMessage(content="", tool_calls=[
-        {"name": "check_bank_account", "args": {"account": "0123456789"}, "id": "m1"}])], verdict=v))
-    second = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
+    v = {"verdict": "SUSPICIOUS", "reasons": [_reason("mình ở xa nên không gặp được")], "missing": ""}
+    ig.judge_case(st, sid, cfg, tools=TOOLS,
+                  llm=FakeLLM(script=[_call("check_bank_account", {"account": "0123456789"}, "m1")], verdict=v))
+    second = FakeLLM(script=[_call("check_bank_account", {"account": "0123456789"}, "m2")],
+                     verdict={"verdict": "LOW_RISK", "reasons": []})
+    calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=second)
-    history = second.seen[0]
-    assert any(isinstance(m, ToolMessage) and m.tool_call_id == "m1" for m in history)
-    assert sum(isinstance(m, SystemMessage) for m in history) == 1
-    assert out["tools_called"] == []
+    assert calls == [] and out["tools_called"] == []
+    assert "## Bằng chứng\n- check_bank_account" in second.plans()[0] and "## Lượt điều tra mới" in second.plans()[0]
     assert out["verdict"] == "SUSPICIOUS"
     assert any("tool hit check_bank_account" in f for f in out["floors_applied"])
 
