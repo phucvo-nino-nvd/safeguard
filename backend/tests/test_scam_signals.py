@@ -3,8 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import roles.guardrail.main as am
-import roles.extractor.scam_judge as sj
-import roles.extractor.main as em
+import phases.extractor.scam_judge as sj
+import phases.extractor.main as em
 from common.config import Config
 from roles.guardrail.rules import detect_transaction
 from common.schema import Category, Finding, Severity
@@ -80,7 +80,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
 
 
 def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_path, monkeypatch):
-    from roles.extractor.intake import ingest_text
+    from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
     from common.store.main import SessionStore
     cfg = Config()

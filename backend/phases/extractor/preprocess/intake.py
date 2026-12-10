@@ -13,7 +13,7 @@ from common.runtime import cache_get, cache_set, http_post
 from common.config import Config
 from common.domains import registered_domain
 from common.textutils import fold_vi
-from roles.extractor.ocr_layout import chat_turns, reading_order, sender_hint
+from phases.extractor.preprocess.ocr_layout import chat_turns, reading_order, sender_hint
 from common.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
 from common.vietqr import format_vietqr_line, parse_vietqr
 

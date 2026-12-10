@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from common.config import load_config
 from common.schema import EmailArtifact, UrlItem
-from roles.extractor.parser import _url_parts, parse_bytes
+from phases.extractor.preprocess.parser import _url_parts, parse_bytes
 from detectors.url_analyzer import UrlAnalyzer
 
 CFG = load_config()

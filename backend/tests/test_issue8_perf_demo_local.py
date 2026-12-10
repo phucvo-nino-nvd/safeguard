@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import roles.guardrail.main as am
-import roles.extractor.intake as im
+import phases.extractor.preprocess.intake as im
 from api.router import app
 from common.config import Config
 from common.schema import Fact, TransactionFacts

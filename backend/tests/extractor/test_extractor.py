@@ -5,10 +5,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import roles.extractor.main as ex
+import phases.extractor.main as ex
 from api.router import app
 from common.config import Config
-from roles.extractor.intake import evidence_text
+from phases.extractor.preprocess.intake import evidence_text
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
 from common.store.main import SessionStore
@@ -113,7 +113,7 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
         st.connect()
         return st
 
-    monkeypatch.setattr("roles.extractor.api.open_session_store", _store)
+    monkeypatch.setattr("phases.extractor.api.open_session_store", _store)
     api = TestClient(app)
     assert api.post("/extract", json={"session_id": "nope"}).status_code == 404
 
@@ -122,7 +122,7 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
 
     st = _store(); st.add_attachment(sid, "e1", "chat.txt", "text", text=EVIDENCE["e1"]); st.close()
     reply = json.dumps({"product": _f("MacBook Air M1", "e1", "MacBook Air M1")})
-    monkeypatch.setattr("roles.extractor.api.make_client", lambda cfg: _client(reply))
+    monkeypatch.setattr("phases.extractor.api.make_client", lambda cfg: _client(reply))
     r1 = api.post("/extract", json={"session_id": sid}).json()
     assert r1["version"] == 1 and r1["facts"]["product"]["value"] == "MacBook Air M1"
     st = _store(); st.rename_session(sid, "Vụ của tôi"); st.close()

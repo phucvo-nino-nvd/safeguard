@@ -46,8 +46,8 @@ def _temp_settings(tmp_path, name: str = "app", **assistant_overrides):
 
 
 def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
-    from roles.extractor import audio as intake_audio
-    from roles.extractor import intake as intake_main
+    from phases.extractor.preprocess import audio as intake_audio
+    from phases.extractor.preprocess import intake as intake_main
     from common.schema import OcrToken, SourceType
 
     cfg = load_config()
@@ -163,7 +163,7 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
 
 def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monkeypatch):
     from api.router import app
-    from roles.extractor import intake as intake_main
+    from phases.extractor.preprocess import intake as intake_main
     from common.schema import SourceType
     from common.store import main as store_main
 
@@ -312,9 +312,9 @@ def test_prune_old_sessions_and_safe_drop_unused(tmp_path, monkeypatch):
 
 def test_chunked_upload_returns_413_on_oversized_file(tmp_path, monkeypatch):
     from api.router import app
-    from roles.extractor import intake as intake_main
+    from phases.extractor.preprocess import intake as intake_main
 
-    monkeypatch.setattr("roles.extractor.api.MAX_UPLOAD", 64)
+    monkeypatch.setattr("phases.extractor.api.MAX_UPLOAD", 64)
     with _temp_settings(tmp_path, "upload413", max_upload_bytes=64):
         client = TestClient(app)
         sid = client.post("/assistant/sessions").json()["id"]

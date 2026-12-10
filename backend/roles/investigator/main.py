@@ -16,7 +16,7 @@ from common.llm.internet import PROVIDERS
 from roles.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
 from roles.investigator.schema import AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
-from roles.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
+from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import Fact
 from common.store.main import SessionStore
 

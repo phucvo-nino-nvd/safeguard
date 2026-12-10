@@ -9,8 +9,8 @@ from detectors.platform_verify import (
 from common.config import Config
 from common.schema import Category, Severity
 from common.schema import SourceType, UrlItem
-from roles.extractor.parser import parse_file
-from roles.extractor.intake import ingest_text
+from phases.extractor.preprocess.parser import parse_file
+from phases.extractor.preprocess.intake import ingest_text
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

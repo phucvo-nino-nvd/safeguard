@@ -469,7 +469,7 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
     import common.store.main as store_main
     from api.router import app
     from common import config as S
-    from roles.extractor import intake as intake_main
+    from phases.extractor.preprocess import intake as intake_main
     from common.schema import OcrToken
 
     w, h = 200, 100
@@ -517,7 +517,7 @@ def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypat
     import common.store.main as store_main
     from api.router import app
     from common import config as S
-    from roles.extractor import intake as intake_main
+    from phases.extractor.preprocess import intake as intake_main
     from common.schema import OcrToken
 
     sent = []
@@ -526,7 +526,7 @@ def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypat
     monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (100, 100))
     monkeypatch.setenv("DATALAB_API_KEY", "k")
     monkeypatch.setattr(intake_main, "_datalab_tokens", lambda raw, size: [OcrToken(text="iphone 15", bbox=(1, 1, 50, 10), conf=0.9)])
-    monkeypatch.setattr("roles.extractor.api.reverse_image",
+    monkeypatch.setattr("phases.extractor.api.reverse_image",
                         lambda data, sha: sent.append(data) or ("hit", "7 trang, 2 ảnh trùng hoàn toàn", ["https://shop-khac.vn/sp/1"]))
     a = S.CONFIG.assistant
     orig = (a.db_path, a.settings_path)

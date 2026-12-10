@@ -5,7 +5,7 @@ import pytest
 from common.config import load_config
 from common.schema import Category, Finding, Severity
 from common.schema import EmailArtifact, SourceType, UrlItem
-from roles.extractor import intake as ocr_ingest
+from phases.extractor.preprocess import intake as ocr_ingest
 
 
 def _tok(text, x, y, w=60, h=22, conf=0.9):
@@ -14,13 +14,13 @@ def _tok(text, x, y, w=60, h=22, conf=0.9):
 
 
 def test_reading_order_reconstructs_lines():
-    from roles.extractor.ocr_layout import reading_order
+    from phases.extractor.preprocess.ocr_layout import reading_order
     toks = [_tok("world", 120, 100), _tok("Hello", 30, 102), _tok("second", 30, 160)]
     assert reading_order(toks) == "Hello world\nsecond"
 
 
 def test_sender_hint_prefers_header_handle_then_phone():
-    from roles.extractor.ocr_layout import sender_hint
+    from phases.extractor.preprocess.ocr_layout import sender_hint
     handle_hdr = [_tok("@scam_support", 40, 10), _tok("xin chào", 30, 400)]
     assert sender_hint(handle_hdr, 800) == "@scam_support"
     phone_hdr = [_tok("+84 912 345 678", 40, 12), _tok("tin nhắn", 30, 400)]
@@ -107,7 +107,7 @@ def _chat_tokens():
 
 
 def test_chat_turns_split_by_side_and_merge_consecutive_lines():
-    from roles.extractor.ocr_layout import chat_turns
+    from phases.extractor.preprocess.ocr_layout import chat_turns
 
     W, toks = _chat_tokens()
     assert chat_turns(toks, W) == [
@@ -191,7 +191,7 @@ def test_datalab_works_when_called_from_async_endpoint(monkeypatch):
 
 
 def test_header_line_with_digits_is_not_a_phone():
-    from roles.extractor.intake import _merge_sender, ingest_text
+    from phases.extractor.preprocess.intake import _merge_sender, ingest_text
     art = ingest_text("hello")
     _merge_sender(art, "13PRO MAX 128/256/512 GÓP Bao Nợ Xấu")
     _merge_sender(art, "0902 673 608")
@@ -199,7 +199,7 @@ def test_header_line_with_digits_is_not_a_phone():
 
 
 def test_addresses_from_pins_and_street_lines_not_from_buyer_or_prices():
-    from roles.extractor.intake import extract_addresses
+    from phases.extractor.preprocess.intake import extract_addresses
     assert extract_addresses("📍 171 Đăng Văn Bi\n(Phường Thủ Đức, TP Hồ Chí Minh mới)\n⌚ Cập nhật") == [
         "171 Đăng Văn Bi, Phường Thủ Đức, TP Hồ Chí Minh mới"]
     assert extract_addresses("Bio GOP 0đ - Bao Nợ Xấu 171 Đặng Văn Bi, Trường Thọ, Thủ Đức, Tphcm Giới tính Nam") == [
@@ -211,7 +211,7 @@ def test_addresses_from_pins_and_street_lines_not_from_buyer_or_prices():
 
 
 def test_only_real_phone_shapes_count_as_phones():
-    from roles.extractor.intake import extract_entities
+    from phases.extractor.preprocess.intake import extract_entities
     assert extract_entities("0355-62599-90108 STK 0123456789012")["phones"] == []
     assert extract_entities("gọi 0902.673.608 hoặc +84 902 673 608, tổng đài 1900 1234")["phones"] == [
         "0902.673.608", "+84 902 673 608", "1900 1234"]

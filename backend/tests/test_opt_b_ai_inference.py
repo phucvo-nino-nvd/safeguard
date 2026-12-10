@@ -10,8 +10,8 @@ import roles.guardrail.main as assessor_main
 from common import config as S
 from common.config import load_config
 from detectors import vision_inspect
-from roles.extractor import main as extractor_main
-from roles.extractor import audio as intake_audio
+from phases.extractor import main as extractor_main
+from phases.extractor.preprocess import audio as intake_audio
 from roles.investigator import chat as explainer_main
 from common.llm.internet import InternetClient, wire_messages
 from common.llm.local import LocalClient

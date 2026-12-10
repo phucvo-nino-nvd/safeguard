@@ -6,14 +6,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import roles.guardrail.main as am
-import roles.extractor.main as ex
-import roles.extractor.intake as im
+import phases.extractor.main as ex
+import phases.extractor.preprocess.intake as im
 from api.router import app
 from common.config import Config
 from roles.guardrail.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
-from roles.extractor.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
+from phases.extractor.preprocess.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
 from common.schema import SourceType
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
@@ -87,7 +87,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         captured["json"] = json
         return _FakeResp(200, {"choices": [{"message": {"content": transcript}}]})
 
-    monkeypatch.setattr("roles.extractor.audio.requests.post", _fake_post)
+    monkeypatch.setattr("phases.extractor.preprocess.audio.requests.post", _fake_post)
 
     wav_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt "
     art = ingest_audio(wav_bytes, "call_recording.wav", cfg, content_type="audio/wav")
@@ -116,7 +116,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.extractor.api.open_session_store", _open_store)
+    monkeypatch.setattr("phases.extractor.api.open_session_store", _open_store)
     monkeypatch.setattr("common.config.effective", lambda: cfg)
 
     client = TestClient(app)

@@ -5,7 +5,7 @@ import json
 import pytest
 
 import roles.guardrail.main as am
-import roles.extractor.main as ex
+import phases.extractor.main as ex
 from common.schema import AnalysisResult, CaseVerdict, Check
 from common.config import Config
 from roles.guardrail.rules import detect_transaction

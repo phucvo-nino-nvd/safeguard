@@ -8,7 +8,7 @@ from detectors.url_analyzer import UrlAnalyzer
 from common.config import Config
 from common.schema import Category, Severity
 from common.schema import UrlItem, EmailArtifact
-from roles.extractor.parser import parse_file
+from phases.extractor.preprocess.parser import parse_file
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

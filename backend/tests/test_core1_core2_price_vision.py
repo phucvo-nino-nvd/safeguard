@@ -211,11 +211,11 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.extractor.api.open_session_store", _store)
+    monkeypatch.setattr("phases.extractor.api.open_session_store", _store)
     monkeypatch.setattr("common.config.effective", lambda: cfg)
     monkeypatch.setattr("common.store.main.MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(
-        "roles.extractor.api.ingest_image",
+        "phases.extractor.api.ingest_image",
         lambda raw, src, c: EmailArtifact(
             artifact_id=hashlib.sha256(raw).hexdigest()[:16],
             source_format="image",
@@ -225,9 +225,9 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
     )
 
     rev_calls, vis_calls = [], []
-    monkeypatch.setattr("roles.extractor.api.reverse_image", lambda raw, sha: rev_calls.append(sha) or ("no_match", None, []))
+    monkeypatch.setattr("phases.extractor.api.reverse_image", lambda raw, sha: rev_calls.append(sha) or ("no_match", None, []))
     monkeypatch.setattr(
-        "roles.extractor.api.inspect_product_image",
+        "phases.extractor.api.inspect_product_image",
         lambda raw, sha, c: vis_calls.append(sha) or {"status": "ok", "item_detected": "MacBook", "authenticity_flags": []},
     )
 

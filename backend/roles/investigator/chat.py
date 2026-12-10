@@ -12,7 +12,7 @@ from roles.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PR
 from common.schema import ChatResult
 from common.llm.internet import PROVIDERS
 from common.llm.main import make_client
-from roles.extractor.main import extract_session, session_evidence
+from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
 from roles.investigator.main import investigate
 from roles.investigator.tools import call_tool, enabled_tools

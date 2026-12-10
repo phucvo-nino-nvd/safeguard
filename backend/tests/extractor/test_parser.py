@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from common.schema import EmailArtifact
-from roles.extractor.parser import parse_bytes, parse_file
+from phases.extractor.preprocess.parser import parse_bytes, parse_file
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

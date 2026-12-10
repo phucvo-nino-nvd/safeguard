@@ -7,7 +7,7 @@ from datetime import date
 from fastapi.testclient import TestClient
 
 import roles.guardrail.main as am
-import roles.extractor.main as ex
+import phases.extractor.main as ex
 from api.router import app
 from common.threat_feeds import (
     SNAPSHOT_SEED_VERSION,
@@ -22,7 +22,7 @@ from detectors.threat_intel import ThreatIntelAnalyzer
 from roles.guardrail.rules import _detect_channel_trust, detect_transaction
 from common.schema import Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
-from roles.extractor.intake import ingest_text
+from phases.extractor.preprocess.intake import ingest_text
 from common.schema import SourceType
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
