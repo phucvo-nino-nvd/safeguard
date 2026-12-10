@@ -104,9 +104,9 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
 
 
 def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
-    from detectors import live_intel
-    from detectors.web_live import WebLiveAnalyzer
-    from detectors.websearch import web_search
+    import common.tools.maps as maps
+    from common.tools.web_live import WebLiveAnalyzer
+    from common.tools.websearch import web_search
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "ws.sqlite")
@@ -137,7 +137,7 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
     assert r1 == r2
     assert r1[0]["url"] == "https://example.com/t14"
 
-    live_intel._places.clear()
+    maps._places.clear()
     monkeypatch.setenv("GOOGLE_PLACE_API_KEY", "k")
     place_calls = 0
 
@@ -150,15 +150,15 @@ def test_web_search_and_places_caching_normalized(tmp_path, monkeypatch):
             json=lambda: {"places": [{"id": "p1", "displayName": {"text": "334 Nguyễn Trãi"}}]},
         )
 
-    monkeypatch.setattr(live_intel, "http_post", fake_place_post)
+    monkeypatch.setattr(maps, "http_post", fake_place_post)
     try:
-        p1 = live_intel.place_search("334  Nguyễn Trãi")
-        p2 = live_intel.place_search("334 nguyễn trãi")
+        p1 = maps.place_search("334  Nguyễn Trãi")
+        p2 = maps.place_search("334 nguyễn trãi")
         assert place_calls == 1
         assert p1 == p2
         assert p1[0] == "ok"
     finally:
-        live_intel._places.clear()
+        maps._places.clear()
 
 
 def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monkeypatch):

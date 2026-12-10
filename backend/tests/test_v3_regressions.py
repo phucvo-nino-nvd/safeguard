@@ -109,7 +109,7 @@ def test_phishstats_csv_keeps_comma_urls_whole():
 
 
 def test_safe_resolve_rejects_private_and_peer_ip_is_graceful():
-    from detectors.web_live import WebLiveAnalyzer, _peer_ip
+    from common.tools.web_live import WebLiveAnalyzer, _peer_ip
 
     az = WebLiveAnalyzer()
     assert az._safe_resolve("127.0.0.1") is None

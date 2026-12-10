@@ -7,9 +7,10 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from detectors.base import BaseAnalyzer
+from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import (
+    host_is_internal,
     is_ip,
     is_private_ip,
     is_punycode,
@@ -45,7 +46,7 @@ class UrlAnalyzer(BaseAnalyzer):
         return findings
 
     def _expand_shortlinks(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
-        from detectors.live_intel import expand_shortlink
+        from common.tools.live_intel import expand_shortlink
 
         shorteners = {s.lower() for s in config.url.shorteners}
         out: list[Finding] = []
@@ -442,16 +443,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 ))
         return out
 
-    @staticmethod
-    def _host_is_internal(host: str) -> bool:
-        bare = host.strip("[]")
-        if is_ip(bare):
-            return is_private_ip(bare)
-        try:
-            infos = socket.getaddrinfo(host, None)
-        except Exception:  # noqa: BLE001 — unresolvable -> unsafe
-            return True
-        return any(is_private_ip(info[4][0]) for info in infos)
+    _host_is_internal = staticmethod(host_is_internal)
 
     @staticmethod
     def _host_from_text(text: str) -> Optional[str]:

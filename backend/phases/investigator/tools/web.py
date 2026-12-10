@@ -14,7 +14,7 @@ def _excerpt(html: str, limit: int = 600) -> str:
 
 
 def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.web_live import WebLiveAnalyzer, detect_credential_form
+    from common.tools.web_live import WebLiveAnalyzer, detect_credential_form
 
     url = (args.get("url") or "").strip()
     final_url, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live)
@@ -25,7 +25,7 @@ def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
 
 
 def _t_web_search(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.websearch import web_search
+    from common.tools.websearch import web_search
 
     return {"results": web_search(args.get("query") or "", config)}
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from detectors.platform_verify import (
+from common.tools.platform_verify import (
     PlatformVerifyAnalyzer,
     generate_permutations,
 )

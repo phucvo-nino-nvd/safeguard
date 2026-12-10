@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, unquote, urlparse
 import requests
 
 from common.runtime import cache_get, cache_set, http_get
-from detectors.base import BaseAnalyzer
+from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import email_domains, is_ip, is_private_ip, registered_domain
 from common.schema import Finding, Severity

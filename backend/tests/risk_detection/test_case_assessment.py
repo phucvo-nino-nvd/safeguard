@@ -186,7 +186,7 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
 
 
 def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
-    from detectors import threat_intel as ti
+    from phases.risk_detection.analyzers import threat_intel as ti
 
     pages = {
         "0707011995 lừa đảo": [{"title": "Cảnh báo lừa đảo: 0707.011.995 Jee Agency", "url": "https://x.vn/a", "snippet": ""},
@@ -223,14 +223,15 @@ def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
 
 
 def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(tmp_path, monkeypatch):
-    from detectors import live_intel
+    from common.tools import live_intel
+    import common.tools.url_reputation as url_reputation
 
     calls = []
     monkeypatch.setattr(live_intel, "expand_shortlink", lambda url, cfg: calls.append(url) or ("no_match", "https://shopee-hoantien.top/x"))
-    monkeypatch.setattr(live_intel, "safe_browsing",
+    monkeypatch.setattr(url_reputation, "safe_browsing",
                         lambda url: ("hit", "social_engineering") if "shopee-hoantien" in url else ("no_match", None))
-    monkeypatch.setattr(live_intel, "urlhaus", lambda url, host: ("not_checked", "thiếu URLHAUS_AUTH_KEY"))
-    monkeypatch.setattr(live_intel, "virustotal", lambda url, dom: ("tool_error", "hết quota miễn phí"))
+    monkeypatch.setattr(url_reputation, "urlhaus", lambda url, host: ("not_checked", "thiếu URLHAUS_AUTH_KEY"))
+    monkeypatch.setattr(url_reputation, "virustotal", lambda url, dom: ("tool_error", "hết quota miễn phí"))
     cfg, st, sid = _case(tmp_path, texts=("Nhận hoàn tiền tại https://bit.ly/abc123",))
     a = am.assess_case(st, sid, cfg)
     got = {(c.target, c.check): (c.status, c.detail) for c in a.checks}
@@ -245,15 +246,15 @@ def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(t
 def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
     import requests
 
-    from detectors.url_analyzer import UrlAnalyzer
-    from detectors import live_intel
+    import common.domains as domains
+    from common.tools import live_intel
 
     asked = []
 
     class R:
         status_code, headers = 301, {"Location": "https://evil.example/claim?id=victim42"}
 
-    monkeypatch.setattr(UrlAnalyzer, "_host_is_internal", staticmethod(lambda h: False))
+    monkeypatch.setattr(domains, "host_is_internal", lambda h: False)
     monkeypatch.setattr(requests, "head", lambda url, **k: asked.append(url) or R())
     assert live_intel.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
     assert asked == ["https://bit.ly/x"]
@@ -286,17 +287,17 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
 
 
 def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
-    from detectors import live_intel
-    from detectors.threat_intel import ThreatIntelAnalyzer
+    import common.tools.maps as maps
+    from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
     from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
-    monkeypatch.setattr(live_intel, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
+    monkeypatch.setattr(maps, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
     shop = {"id": "p1", "displayName": {"text": "Táo Xanh"}, "formattedAddress": "171 Đ. Đặng Văn Bi, Thủ Đức, Hồ Chí Minh",
             "types": ["cell_phone_store", "establishment"], "rating": 4.1, "userRatingCount": 12, "googleMapsUri": "https://maps.google.com/?cid=1",
             "reviews": [{"rating": 1, "relativePublishTimeDescription": "2 tuần trước", "text": {"text": "Cọc rồi không giao máy, lừa đảo"}},
                         {"rating": 5, "text": {"text": "Máy đẹp"}}]}
     other = dict(shop, id="p2", formattedAddress="53 Đặng Văn Bi, Thủ Đức")
-    monkeypatch.setattr(live_intel, "place_search", lambda q: ("ok", [other, shop] if q.startswith("171") else [other]))
+    monkeypatch.setattr(maps, "place_search", lambda q: ("ok", [other, shop] if q.startswith("171") else [other]))
     cfg = Config()
     cfg.assistant.allow_web_search = True
     art = ingest_text("Shop: 171 Đường Đặng Văn Bi, Thủ Đức, Tphcm\n📍 99 Lê Lợi, Q1, HCM\n[right] em ở 5 Lê Duẩn, Q1, HCM", SourceType.CHAT)
@@ -313,16 +314,16 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
 
 
 def test_geocode_retries_without_the_house_number(monkeypatch):
-    from detectors import live_intel
+    import common.tools.maps as maps
     asked = []
 
     def fake(q):
         asked.append(q)
         return None if q[0].isdigit() else {"address": {"suburb": "Trường Thọ", "state": "Thành phố Hồ Chí Minh", "ISO3166-2-lvl4": "VN-SG"}}
 
-    monkeypatch.setattr(live_intel, "_nominatim", fake)
-    live_intel._geo.clear()
-    assert live_intel.geocode("171 Đặng Văn Bi (Phường Thủ Đức, TP Hồ Chí Minh mới)") == (
+    monkeypatch.setattr(maps, "_nominatim", fake)
+    maps._geo.clear()
+    assert maps.geocode("171 Đặng Văn Bi (Phường Thủ Đức, TP Hồ Chí Minh mới)") == (
         "ok", "Trường Thọ, Thành phố Hồ Chí Minh", "Thành phố Hồ Chí Minh", "VN-SG")
     assert asked == ["171 Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh", "Đặng Văn Bi Phường Thủ Đức, TP Hồ Chí Minh"]
 
@@ -381,7 +382,7 @@ def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
 
 
 def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, monkeypatch):
-    from detectors import web_live as W
+    from common.tools import web_live as W
     cfg, st, sid = _case(tmp_path, texts=())
     cfg.assistant.allow_web_search = True
     st.add_attachment(sid, "u1", "https://shop.vn/a", "url", text="https://shop.vn/a")

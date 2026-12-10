@@ -65,7 +65,7 @@ def test_garbled_model_text_is_dropped_before_display():
 
 
 def test_official_platform_pages_are_not_crawled_further(monkeypatch):
-    import detectors.web_live as wl
+    import common.tools.web_live as wl
     import phases.risk_detection.main as am
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Agoda", "links": ["https://app.appsflyer.com/x"], "images": []})
     monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
@@ -150,7 +150,7 @@ def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatc
 
 
 def test_a_page_phishagent_flags_is_a_hit_with_its_target_brand(monkeypatch):
-    import detectors.web_live as wl
+    import common.tools.web_live as wl
     import phases.risk_detection.main as am
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Đăng nhập MoMo", "links": [], "images": []})
     monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
@@ -162,7 +162,7 @@ def test_a_page_phishagent_flags_is_a_hit_with_its_target_brand(monkeypatch):
 
 
 def test_phishagent_runs_even_when_the_page_text_cannot_be_read(monkeypatch):
-    import detectors.web_live as wl
+    import common.tools.web_live as wl
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: None)
     monkeypatch.setattr(E, "detect_url", lambda url, cfg: {"status": "hit", "phishing": True, "target_brand": "Vietcombank"})
     out, children = E._probe_url("https://vcb-xacthuc.top", Config())

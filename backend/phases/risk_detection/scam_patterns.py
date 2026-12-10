@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from detectors.base import BaseAnalyzer
+from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import (
     FREEMAIL as _FREEMAIL,

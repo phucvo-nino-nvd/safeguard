@@ -99,7 +99,7 @@ def _status(res, review: Optional[dict], extra_hit: bool = False) -> str:
 
 def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     from phases.risk_detection.main import analyze_artifact
-    from detectors.web_live import read_page
+    from common.tools.web_live import read_page
     from phases.extractor.main import ingest_text
 
     phish = detect_url(url, config)
@@ -121,7 +121,7 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
 
 def _official(url: str, config: Config) -> bool:
     from common.domains import registered_domain
-    from detectors.platform_verify import PlatformVerifyAnalyzer
+    from common.tools.platform_verify import PlatformVerifyAnalyzer
 
     dataset = PlatformVerifyAnalyzer()._load_dataset(config)
     host = (urlsplit(url).hostname or "").lower()
@@ -130,9 +130,9 @@ def _official(url: str, config: Config) -> bool:
 
 def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     from phases.risk_detection.main import analyze_artifact
-    from detectors.web_live import WebLiveAnalyzer
-    from detectors.live_intel import reverse_image
-    from detectors.vision_inspect import inspect_product_image
+    from common.tools.web_live import WebLiveAnalyzer
+    from common.tools.reverse_image import reverse_image
+    from common.tools.vision_inspect import inspect_product_image
     from phases.extractor.main import evidence_text, ingest_image, looks_like_product
 
     _, raw, err = WebLiveAnalyzer()._safe_fetch_bytes(url, config.web_live)

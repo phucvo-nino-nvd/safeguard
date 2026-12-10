@@ -5,7 +5,7 @@ from phases.investigator.schema import Resolver, Tool, params
 
 
 def _t_check_market_price(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.market_price import check_market_price
+    from common.tools.market_price import check_market_price
     from common.schema import Fact, TransactionFacts
 
     product = (args.get("product") or "").strip()

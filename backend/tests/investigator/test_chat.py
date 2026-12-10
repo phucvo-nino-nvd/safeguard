@@ -244,7 +244,7 @@ def test_failed_extraction_still_answers_with_verification_required(tmp):
 
 
 def test_searxng_blocks_private_hosts():
-    from detectors.websearch import _searxng_host_allowed, web_search
+    from common.tools.websearch import _searxng_host_allowed, web_search
     assert _searxng_host_allowed("169.254.169.254") is False
     assert _searxng_host_allowed("127.0.0.1") is False
     assert _searxng_host_allowed("10.0.0.5") is False

@@ -15,12 +15,12 @@ from common.schema import Finding, Severity
 from common import config as settings
 from common.textutils import defang, fold_vi
 from phases.risk_detection.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
-from detectors.market_price import check_market_price
+from common.tools.market_price import check_market_price
 from common.schema import TransactionFacts
 from phases.extractor.main import fresh_nodes, parse_bytes, parse_file
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
-from detectors.websearch import web_search
+from common.tools.websearch import web_search
 from common.store.main import SessionStore
 
 
@@ -93,7 +93,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
 def _read_page(
     store: SessionStore, session_id: str, att: dict, config: Config, *, reextract: bool = True
 ) -> Optional[str]:
-    from detectors.web_live import page_text
+    from common.tools.web_live import page_text
     from phases.extractor.main import evidence_text, ingest_text
     url = att["text"].strip()
     page = page_text(url, config)

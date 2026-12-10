@@ -5,7 +5,7 @@ from phases.investigator.schema import Resolver, Tool, params
 
 
 def _t_find_place(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.live_intel import place_search
+    from common.tools.maps import place_search
 
     status, places = place_search(args.get("query") or "")
     if status == "not_checked":

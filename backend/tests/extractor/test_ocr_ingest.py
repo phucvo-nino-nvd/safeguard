@@ -217,7 +217,7 @@ def test_only_real_phone_shapes_count_as_phones():
 
 def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
     from common.config import Config
-    from detectors import web_live as W
+    from common.tools import web_live as W
     html = ("<html><head><title>Bán iPhone 13 &amp; phụ kiện</title><meta property='og:description' content='Giá 9.900.000đ'>"
             "<script>var x=1</script></head><body><div>Liên hệ 0902673608</div><p>Hồ sơ xấu   đưa trước 4tr3</p></body></html>")
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
@@ -230,7 +230,7 @@ def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
 
 def test_chotot_profile_is_read_rendered_and_never_trusts_placeholder_zero_counts(monkeypatch):
     from common.config import Config
-    from detectors import web_live as W
+    from common.tools import web_live as W
     html = ("<title>Trang cá nhân của Shop Táo</title><div>Shop Táo</div><div>Người theo dõi: 0</div>"
             "<div>Đã tham gia: 1 năm 8 tháng</div><div>Tất cả tin đăng ( 0 )</div>"
             "<div>Tin đang hoạt động ( 0 ) Đã bán ( 0 )</div><div>Chưa có đánh giá</div>" + "<p>Cửa hàng 171 Đặng Văn Bi</p>" * 8)
@@ -247,7 +247,7 @@ def test_chotot_profile_is_read_rendered_and_never_trusts_placeholder_zero_count
 
 def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
     from common.config import Config
-    from detectors import web_live as W
+    from common.tools import web_live as W
     md = ("Title: Swandor Cam Ranh\n\nURL Source: https://agoda.com/x\n\nMarkdown Content:\n"
           "![logo](https://cdn/x.svg)\n[Chỗ ở](https://agoda.com/)\n\n12\n\nLô D13, Đại lộ Nguyễn Tất Thành, Nha Trang\n")
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, "<div id='spa'></div>", None))
@@ -259,7 +259,7 @@ def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
 
 def test_page_text_keeps_outbound_links_but_not_own_or_common_sites(monkeypatch):
     from common.config import Config
-    from detectors import web_live as W
+    from common.tools import web_live as W
     html = ("<title>Shop đồng hồ</title><p>" + "Đồng hồ chính hãng giá tốt. " * 10 + "</p>"
             "<a href='/cart'>Giỏ</a><a href='https://shop.vn/a'>A</a>"
             "<a href='https://www.facebook.com/shop'>FB</a>"

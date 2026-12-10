@@ -9,7 +9,7 @@ import numpy as np
 import phases.risk_detection.main as assessor_main
 from common import config as S
 from common.config import load_config
-from detectors import vision_inspect
+from common.tools import vision_inspect
 from phases.extractor import main as extractor_main
 from phases.extractor.preprocess import audio as intake_audio
 from phases.investigator import chat as explainer_main
@@ -101,7 +101,7 @@ def test_hydrate_unread_urls_prevents_double_extract_in_same_turn(tmp_path, monk
     )
 
     monkeypatch.setattr(
-        "detectors.web_live.page_text",
+        "common.tools.web_live.page_text",
         lambda url, config: "ThinkPad T14 giá 5tr cọc 1tr",
     )
 

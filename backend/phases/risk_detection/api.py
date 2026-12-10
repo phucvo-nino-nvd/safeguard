@@ -14,7 +14,7 @@ from phases.risk_detection.main import _case_vietqrs, analyze_artifact
 from phases.investigator.main import cached_case, case_json, case_steps
 from phases.risk_detection.report import CSP, render_report
 
-router = APIRouter(tags=["guardrail"])
+router = APIRouter(tags=["risk_detection"])
 
 
 @router.get("/result/{artifact_id}")
@@ -61,8 +61,8 @@ def assess_stream(session_id: str) -> StreamingResponse:
 
 @router.post("/cases/{session_id}/evidence/{artifact_id}/product")
 def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
-    from detectors.live_intel import reverse_image
-    from detectors.vision_inspect import inspect_product_image
+    from common.tools.reverse_image import reverse_image
+    from common.tools.vision_inspect import inspect_product_image
 
     cfg = settings.effective()
     if not cfg.assistant.allow_web_search:

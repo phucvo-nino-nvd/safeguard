@@ -4,7 +4,7 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from common.config import Config
-from detectors.web_live import WebLiveAnalyzer
+from common.tools.web_live import WebLiveAnalyzer
 from phases.extractor.tools.phish_agent.preprocess import Webpage
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from detectors.web_live import (
+from common.tools.web_live import (
     WebLiveAnalyzer,
     decode_tracking_params,
     detect_credential_form,
@@ -145,7 +145,7 @@ def test_first_certificate_dates_a_domain_when_rdap_has_no_date(monkeypatch):
 
     az = WebLiveAnalyzer()
     monkeypatch.setattr(az, "_rdap_findings", lambda d, c: [az.finding("WEB_RDAP_NODATA", Severity.INFO, "", "", evidence={"domain": d})])
-    import detectors.web_live as wl
+    import common.tools.web_live as wl
     for days, want in ((350, "WEB_DOMAIN_AGE"), (20, "WEB_DOMAIN_YOUNG")):
         monkeypatch.setattr(wl.requests, "get", lambda *a, _d=days, **k: crt(_d))
         ids = [f.id for f in az._age_findings("x.vn", Config().web_live)]

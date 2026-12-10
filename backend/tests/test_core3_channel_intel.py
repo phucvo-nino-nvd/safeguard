@@ -17,8 +17,8 @@ from common.threat_feeds import (
 )
 from common import config as settings
 from common.config import Config
-from detectors import live_intel
-from detectors.threat_intel import ThreatIntelAnalyzer
+import common.tools.maps as maps
+from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
 from phases.risk_detection.rules import _detect_channel_trust, detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
@@ -333,10 +333,10 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
 
 
 def test_live_intel_place_search_key_priority_and_403(monkeypatch):
-    live_intel._places.clear()
+    maps._places.clear()
     monkeypatch.delenv("GOOGLE_PLACE_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_VISION_API_KEY", raising=False)
-    assert live_intel.place_search("171 Đặng Văn Bi") == ("not_checked", [])
+    assert maps.place_search("171 Đặng Văn Bi") == ("not_checked", [])
 
     used_keys = []
 
@@ -355,15 +355,15 @@ def test_live_intel_place_search_key_priority_and_403(monkeypatch):
         used_keys.append(headers["X-Goog-Api-Key"])
         return _Resp(403)
 
-    monkeypatch.setattr(live_intel.requests, "post", fake_post)
+    monkeypatch.setattr(maps, "http_post", fake_post)
     monkeypatch.setenv("GOOGLE_VISION_API_KEY", "vision-key")
-    status, data = live_intel.place_search("query-vision-403")
+    status, data = maps.place_search("query-vision-403")
     assert status == "tool_error"
     assert "GOOGLE_VISION_API_KEY" in data[0]["error"]
     assert used_keys[-1] == "vision-key"
 
     monkeypatch.setenv("GOOGLE_PLACE_API_KEY", "place-key")
-    status2, data2 = live_intel.place_search("query-place-403")
+    status2, data2 = maps.place_search("query-place-403")
     assert status2 == "tool_error"
     assert "GOOGLE_PLACE_API_KEY" in data2[0]["error"]
     assert used_keys[-1] == "place-key"

@@ -69,7 +69,7 @@ def _searxng_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bo
 
 
 def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:
-    from detectors.web_live import WebLiveAnalyzer
+    from common.tools.web_live import WebLiveAnalyzer
     url = f"https://html.duckduckgo.com/html/?{urlencode({'q': query})}"
     _final, html, error = WebLiveAnalyzer()._safe_fetch(url, config.web_live)
     if error or not html:

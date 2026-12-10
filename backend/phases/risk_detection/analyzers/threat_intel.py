@@ -4,14 +4,15 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-from detectors.base import BaseAnalyzer
+from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import domain_of_email, email_domains, registered_domain
 from common.schema import Finding, Severity
 from common.schema import EmailArtifact
 from common.textutils import defang, fold_vi
-from detectors import live_intel
-from detectors.websearch import web_search
+import common.tools.maps as maps
+import common.tools.url_reputation as url_reputation
+from common.tools.websearch import web_search
 from common.threat_feeds import ThreatIntelStore, normalize_phone
 
 _LIVE = {
@@ -150,14 +151,14 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             return [self._address(p, "geocode", "not_checked", "tìm web đang tắt") for p in artifact.addresses]
         out: list[Finding] = []
         for p in artifact.addresses:
-            status, detail, area, code = live_intel.geocode(p)
+            status, detail, area, code = maps.geocode(p)
             out.append(self._address(p, "geocode", status, detail, area=area, code=code))
             if _STREET.search(p):
                 out.append(self._shop(p))
         return out
 
     def _shop(self, place: str) -> Finding:
-        status, found = live_intel.place_search(place)
+        status, found = maps.place_search(place)
         if status != "ok":
             return self._address(place, "place_reviews", status, found[0].get("error") if found else None)
         want = _words(_STREET.search(place).group(0)) - _STREET_WORDS
@@ -254,10 +255,10 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             if not config.assistant.allow_web_search:
                 return "not_checked", "tìm web đang tắt"
             if src == "safe_browsing":
-                return live_intel.safe_browsing(href)
+                return url_reputation.safe_browsing(href)
             if src == "urlhaus":
-                return live_intel.urlhaus(href, host)
-            return live_intel.virustotal(href, registered_domain(host) or host)
+                return url_reputation.urlhaus(href, host)
+            return url_reputation.virustotal(href, registered_domain(host) or host)
 
         tasks = [(h, s) for h in hrefs for s in _LIVE]
         with ThreadPoolExecutor(max_workers=6) as pool:

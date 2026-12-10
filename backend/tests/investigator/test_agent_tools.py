@@ -42,11 +42,11 @@ def test_make_tools_omits_disallowed_or_unpermitted(tmp_path):
 
 
 def test_url_reputation_aggregates_hit(tmp_path, monkeypatch):
-    import detectors.live_intel as li
+    import common.tools.url_reputation as url_reputation
 
-    monkeypatch.setattr(li, "safe_browsing", lambda url: ("no_match", None))
-    monkeypatch.setattr(li, "urlhaus", lambda url, host: ("hit", "link phát tán mã độc"))
-    monkeypatch.setattr(li, "virustotal", lambda url, domain: ("not_checked", "thiếu VIRUSTOTAL_API_KEY"))
+    monkeypatch.setattr(url_reputation, "safe_browsing", lambda url: ("no_match", None))
+    monkeypatch.setattr(url_reputation, "urlhaus", lambda url, host: ("hit", "link phát tán mã độc"))
+    monkeypatch.setattr(url_reputation, "virustotal", lambda url, domain: ("not_checked", "thiếu VIRUSTOTAL_API_KEY"))
     out = _tool(_cfg(tmp_path), "check_url_reputation").invoke({"url": "http://evil.example/login"})
     assert out["status"] == "hit"
     assert out["sources"]["urlhaus"]["status"] == "hit"
@@ -59,12 +59,12 @@ def test_url_reputation_without_keys_is_not_checked(tmp_path):
 
 
 def test_wrapped_function_raising_returns_tool_error(tmp_path, monkeypatch):
-    import detectors.live_intel as li
+    import common.tools.maps as maps
 
     def boom(query):
         raise RuntimeError("down")
 
-    monkeypatch.setattr(li, "place_search", boom)
+    monkeypatch.setattr(maps, "place_search", boom)
     out = _tool(_cfg(tmp_path), "find_place").invoke({"query": "Khách sạn A Đà Lạt"})
     assert out["status"] == "tool_error" and out["detail"] == "RuntimeError"
 
@@ -102,8 +102,8 @@ def test_bank_account_offline_then_web(tmp_path, monkeypatch):
 
 
 def test_market_price_and_short_link(tmp_path, monkeypatch):
-    import detectors.live_intel as li
-    import detectors.market_price as mp
+    import common.tools.live_intel as li
+    import common.tools.market_price as mp
 
     monkeypatch.setattr(mp, "web_search", lambda q, c: [
         {"title": f"iPhone 14 cũ {i}", "url": f"https://shop{i}.vn", "snippet": "giá 15.000.000đ"} for i in range(3)])
@@ -116,12 +116,12 @@ def test_market_price_and_short_link(tmp_path, monkeypatch):
 
 def test_url_reputation_skips_host_lookups_for_shorteners(monkeypatch):
     from common.config import Config
-    from detectors import live_intel
+    import common.tools.url_reputation as url_reputation
     from phases.investigator.tools.main import call_tool
 
     seen = {}
-    monkeypatch.setattr(live_intel, "safe_browsing", lambda url: ("no_match", None))
-    monkeypatch.setattr(live_intel, "urlhaus", lambda url, host: seen.setdefault("urlhaus", host) and ("hit", "host") or ("no_match", None))
-    monkeypatch.setattr(live_intel, "virustotal", lambda url, domain: seen.setdefault("vt", domain) and ("hit", "host") or ("no_match", None))
+    monkeypatch.setattr(url_reputation, "safe_browsing", lambda url: ("no_match", None))
+    monkeypatch.setattr(url_reputation, "urlhaus", lambda url, host: seen.setdefault("urlhaus", host) and ("hit", "host") or ("no_match", None))
+    monkeypatch.setattr(url_reputation, "virustotal", lambda url, domain: seen.setdefault("vt", domain) and ("hit", "host") or ("no_match", None))
     assert call_tool("check_url_reputation", {"url": "https://bit.ly/abc"}, Config())["status"] == "no_match"
     assert seen == {"urlhaus": "", "vt": ""}

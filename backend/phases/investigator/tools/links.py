@@ -13,16 +13,16 @@ def _host(value: str) -> str:
 
 def _t_check_url_reputation(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.domains import registered_domain
-    from detectors import live_intel
+    import common.tools.url_reputation as url_reputation
 
     url = (args.get("url") or "").strip()
     host = _host(url)
     if (registered_domain(host) or host) in config.url.shorteners:
         host = ""
     runs = {
-        "safe_browsing": live_intel.safe_browsing(url),
-        "urlhaus": live_intel.urlhaus(url, host),
-        "virustotal": live_intel.virustotal(url, registered_domain(host) or host),
+        "safe_browsing": url_reputation.safe_browsing(url),
+        "urlhaus": url_reputation.urlhaus(url, host),
+        "virustotal": url_reputation.virustotal(url, registered_domain(host) or host),
     }
     sources = {k: {"status": s, "detail": d} for k, (s, d) in runs.items()}
     statuses = [v["status"] for v in sources.values()]
@@ -33,7 +33,7 @@ def _t_check_url_reputation(args: dict, config: Config, resolver: Resolver) -> d
 
 
 def _t_expand_short_link(args: dict, config: Config, resolver: Resolver) -> dict:
-    from detectors.live_intel import expand_shortlink
+    from common.tools.live_intel import expand_shortlink
 
     status, detail = expand_shortlink((args.get("url") or "").strip(), config)
     if status == "no_match":
@@ -43,7 +43,7 @@ def _t_expand_short_link(args: dict, config: Config, resolver: Resolver) -> dict
 
 def _t_check_official_domain(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.domains import registered_domain
-    from detectors.platform_verify import PlatformVerifyAnalyzer
+    from common.tools.platform_verify import PlatformVerifyAnalyzer
 
     host = _host(args.get("domain_or_url") or "")
     if not host:

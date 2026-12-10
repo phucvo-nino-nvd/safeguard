@@ -94,6 +94,22 @@ class TTLCache:
             self._data.clear()
 
 
+LOOKUP_TIMEOUT = (4.0, 8.0)
+LOOKUP_USER_AGENT = "SafeGuard/1.0 (+buyer-protection; lookups only)"
+LOOKUP_CACHE_TTL = 1800.0
+_lookup_cache = TTLCache(max_size=512, ttl_seconds=LOOKUP_CACHE_TTL)
+
+
+def cached_lookup(source: str, key: str, fn) -> tuple:
+    hit = _lookup_cache.get((source, key))
+    if hit is not None:
+        return hit
+    res = fn()
+    if res[0] in ("hit", "no_match"):
+        _lookup_cache.set((source, key), res, ttl_seconds=LOOKUP_CACHE_TTL)
+    return res
+
+
 def _disk_cache_enabled(config: Config) -> bool:
     if os.environ.get("PYTEST_CURRENT_TEST") and config.assistant.db_path == "store/data/sessions.sqlite":
         return False

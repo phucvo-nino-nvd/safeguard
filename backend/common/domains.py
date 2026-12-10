@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 import re
 from functools import lru_cache
 from typing import Optional
@@ -36,6 +37,17 @@ def is_private_ip(value: Optional[str]) -> bool:
         return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
     except ValueError:
         return False
+
+
+def host_is_internal(host: str) -> bool:
+    bare = host.strip("[]")
+    if is_ip(bare):
+        return is_private_ip(bare)
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except Exception:  # noqa: BLE001
+        return True
+    return any(is_private_ip(info[4][0]) for info in infos)
 
 
 def domain_of_email(addr: Optional[str]) -> Optional[str]:

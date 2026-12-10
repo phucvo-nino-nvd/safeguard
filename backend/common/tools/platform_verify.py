@@ -7,7 +7,7 @@ import re
 
 import yaml
 
-from detectors.base import BaseAnalyzer
+from common.tools.base import BaseAnalyzer
 from common.config import ROOT, Config
 from common.domains import (
     FREEMAIL,

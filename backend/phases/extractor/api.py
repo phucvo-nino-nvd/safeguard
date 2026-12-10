@@ -14,8 +14,8 @@ from common.llm.main import make_client
 from common.schema import AnalysisResult, EmailArtifact, ExtractRequest, FactsVersion, SourceType, TransactionFacts
 from common.store import main as store_main
 from common.store.main import open_session_store
-from detectors.live_intel import reverse_image
-from detectors.vision_inspect import inspect_product_image
+from common.tools.reverse_image import reverse_image
+from common.tools.vision_inspect import inspect_product_image
 from phases.extractor.preprocess.audio import AUDIO_EXTENSIONS, ingest_audio
 from phases.extractor.preprocess.intake import evidence_text, ingest_image, ingest_text, ingest_url
 from phases.extractor.main import extract_session, session_evidence
@@ -123,7 +123,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 raise HTTPException(status_code=404, detail="unknown session")
             bytes_ref = None
             if url and url.strip():
-                from detectors.web_live import page_text
+                from common.tools.web_live import page_text
                 page = page_text(url.strip(), cfg)
                 artifact = ingest_text(f"{url.strip()}\n{page}", SourceType.URL) if page else ingest_url(url.strip())
                 kind, ev_name = "url", url.strip()[:200]

@@ -11,7 +11,7 @@ from common.textutils import defang, fold_vi
 from common.schema import Finding, Severity
 from common.schema import TransactionFacts
 from common.vietqr import format_vnd
-from detectors.websearch import web_search
+from common.tools.websearch import web_search
 
 _FLUFF_RE = re.compile(
     r"(?i)(?:"
