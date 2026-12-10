@@ -54,6 +54,7 @@ class CaseState(TypedDict, total=False):
     turn_start: int
     case: str
     record: Annotated[list[str], operator.add]
+    tool_evidence: Annotated[dict[str, str], operator.or_]
     iteration: int
     acted: bool
     verdict: Optional[dict]

@@ -343,7 +343,7 @@ class TransferGate(Model):
 
 
 class AgentConclusion(Model):
-    reasons: list[dict] = Field(default_factory=list, description="Grounded reasons: text, quote, evidence_id")
+    reasons: list[dict] = Field(default_factory=list, description="Grounded reasons: text, quote, evidence_id, source (case | lookup)")
     tools_called: list[str] = Field(default_factory=list)
     floors_applied: list[str] = Field(default_factory=list)
 

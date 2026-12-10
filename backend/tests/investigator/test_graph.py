@@ -134,6 +134,29 @@ def test_verify_floors_and_no_evidence():
     assert (clean["verdict"], clean["floors_applied"]) == ("LOW_RISK", [])
 
 
+def test_verify_accepts_quotes_from_lookup_results():
+    ev = {"e1": SCAM}
+    lookups = {"tool_1": "check_bank_account\nstatus: hit\ndetail: STK bị tố lừa đảo 3 lần"}
+    verdict = {"verdict": "HIGH_RISK", "reasons": [_reason("bị tố LUA DAO", "tool_1"), _reason("bị công an bắt", "tool_1"),
+                                                  _reason("chuyển cọc trước")]}
+    out = ig.verify(verdict, ev, [], [], lookups)
+    assert out["verdict"] == "HIGH_RISK"
+    assert [(r["grounded"], r["source"]) for r in out["reasons"]] == [(True, "lookup"), (False, "lookup"), (True, "case")]
+    assert ig.verify(verdict, ev, [], [])["reasons"][0]["grounded"] is False
+
+
+def test_reasons_can_quote_what_a_tool_returned(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    llm = FakeLLM(script=[_call("check_bank_account", {"account": "0123456789"}, "k1")],
+                  verdict={"verdict": "HIGH_RISK", "reasons": [_reason("reported 3 times", "tool_1")], "missing": ""})
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
+    judge_prompt = llm.judged[0][1][-1].content
+    assert '<evidence id="tool_1">\ncheck_bank_account\nstatus: hit\ndetail: reported 3 times' in judge_prompt
+    assert out["verdict"] == "HIGH_RISK"
+    assert out["reasons"][0]["grounded"] and out["reasons"][0]["source"] == "lookup"
+
+
 def _call(name, args, cid):
     return AIMessage(content="Cần tra tài khoản nhận tiền trước khi kết luận về người bán này.",
                      tool_calls=[{"name": name, "args": args, "id": cid}])
@@ -223,11 +246,16 @@ def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch)
     v = {"verdict": "SUSPICIOUS", "reasons": [_reason("mình ở xa nên không gặp được")], "missing": ""}
     ig.judge_case(st, sid, cfg, tools=TOOLS,
                   llm=FakeLLM(script=[_call("check_bank_account", {"account": "0123456789"}, "m1")], verdict=v))
-    second = FakeLLM(script=[_call("check_bank_account", {"account": "0123456789"}, "m2")],
-                     verdict={"verdict": "LOW_RISK", "reasons": []})
+    second = FakeLLM(script=[AIMessage(content="Tra lại tài khoản và tìm thêm trên web.", tool_calls=[
+        {"name": "check_bank_account", "args": {"account": "0123456789"}, "id": "m2"},
+        {"name": "web_search", "args": {"query": "0123456789"}, "id": "m3"}])],
+        verdict={"verdict": "LOW_RISK", "reasons": []})
     calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=second)
-    assert calls == [] and out["tools_called"] == []
+    assert calls == [("web_search", {"query": "0123456789"})] and out["tools_called"] == ["web_search"]
+    judge_prompt = second.judged[0][1][-1].content
+    assert '<evidence id="tool_1">\ncheck_bank_account' in judge_prompt
+    assert '<evidence id="tool_2">\nweb_search' in judge_prompt
     assert "## Bằng chứng\n- check_bank_account" in second.plans()[0] and "## Lượt điều tra mới" in second.plans()[0]
     assert out["verdict"] == "SUSPICIOUS"
     assert any("tool hit check_bank_account" in f for f in out["floors_applied"])

@@ -70,12 +70,15 @@ HIT_TOOLS = {"check_url_reputation", "lookup_threat_intel", "check_bank_account"
 
 
 def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
-           tool_results: list[tuple[str, dict]]) -> dict:
+           tool_results: list[tuple[str, dict]], lookups: dict[str, str] | None = None) -> dict:
     v = verdict.get("verdict") if verdict.get("verdict") in VERDICTS else "VERIFICATION_REQUIRED"
     floors: list[str] = []
+    lookups = lookups or {}
+    known = {**evidence, **lookups}
 
     reasons = [{"text": r.get("text", ""), "quote": r.get("quote", ""), "evidence_id": r.get("evidence_id", ""),
-                "grounded": is_grounded(Fact(value="-", source=r.get("evidence_id", ""), quote=r.get("quote", "")), evidence)}
+                "grounded": is_grounded(Fact(value="-", source=r.get("evidence_id", ""), quote=r.get("quote", "")), known),
+                "source": "lookup" if r.get("evidence_id") in lookups else "case"}
                for r in verdict.get("reasons") or []]
     dropped = sum(not r["grounded"] for r in reasons)
     if dropped:
@@ -113,6 +116,14 @@ def _tool_results(messages: list[AnyMessage]) -> list[tuple[str, dict]]:
             except (TypeError, ValueError):
                 continue
     return out
+
+
+def _flat(value: Any, key: str = "") -> str:
+    if isinstance(value, dict):
+        return "\n".join(_flat(v, f"{key}.{k}" if key else str(k)) for k, v in value.items())
+    if isinstance(value, list):
+        return "\n".join(_flat(v, key) for v in value)
+    return f"{key}: {value}" if key else str(value)
 
 
 def _findings_block(findings: list[dict]) -> str:
@@ -208,14 +219,20 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def summarize(state: CaseState) -> dict:
         messages = state["messages"]
         last_plan = max(i for i, m in enumerate(messages) if isinstance(m, AIMessage))
-        found = []
+        n = sum(isinstance(m, ToolMessage) for m in messages[:last_plan])
+        found, lookups = [], {}
         for m in messages[last_plan + 1:]:
-            if isinstance(m, ToolMessage):
-                result = f"{m.name}: {str(m.content)[:6000]}"
-                summary = _masked_invoke(llm, ask(_fill(SUMMARIZE_PROMPT, doc=doc(state), result=result))).text.strip()
-                if summary and summary.upper() != "NONE":
-                    found.append(f"- {m.name}: {summary}")
-        return {"record": ["## Bằng chứng\n" + ("\n".join(found) or "Không có bằng chứng mới.")]}
+            if not isinstance(m, ToolMessage):
+                continue
+            n += 1
+            result = f"{m.name}: {str(m.content)[:6000]}"
+            summary = _masked_invoke(llm, ask(_fill(SUMMARIZE_PROMPT, doc=doc(state), result=result))).text.strip()
+            if summary and summary.upper() != "NONE":
+                tid = f"tool_{n}"
+                lookups[tid] = f"{m.name}\n{_flat(_loads(m.content))}"[:2000]
+                found.append(f"- {m.name}: {summary}\n{fence_evidence({tid: lookups[tid]})}")
+        return {"record": ["## Bằng chứng\n" + ("\n".join(found) or "Không có bằng chứng mới.")],
+                "tool_evidence": lookups}
 
     def develop(state: CaseState) -> dict:
         analysis = _masked_invoke(llm, ask(_fill(DEVELOP_PROMPT, doc=doc(state)))).text.strip()
@@ -237,7 +254,7 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def verify_node(state: CaseState) -> dict:
         turn = _turn(state)
         result = verify(state["verdict"], state["evidence"], state["rule_findings"],
-                        _tool_results(state["messages"]))
+                        _tool_results(state["messages"]), state.get("tool_evidence"))
         called = [c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
         return {"result": {**result, "tools_called": called}}
 
