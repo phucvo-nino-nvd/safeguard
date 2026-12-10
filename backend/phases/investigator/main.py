@@ -136,7 +136,7 @@ def _call_key(call: dict) -> tuple[str, str]:
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
     if tools is None:
-        from phases.investigator.tools import make_tools
+        from phases.investigator.tools.main import make_tools
         tools = make_tools(config)
     llm = llm or make_llm(config)
     by_name = {t.name: t for t in tools}

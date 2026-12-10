@@ -4,7 +4,7 @@ from langchain_core.tools import BaseTool
 
 from common.config import Config
 from common.vietqr import build_vietqr
-from phases.investigator.tools import REGISTRY, TOOL_NAMES, call_tool, make_tools
+from phases.investigator.tools.main import REGISTRY, TOOL_NAMES, call_tool, make_tools
 
 NEW = ("check_url_reputation", "expand_short_link", "check_official_domain", "lookup_threat_intel",
        "check_bank_account", "check_market_price", "parse_vietqr", "find_place")
@@ -117,7 +117,7 @@ def test_market_price_and_short_link(tmp_path, monkeypatch):
 def test_url_reputation_skips_host_lookups_for_shorteners(monkeypatch):
     from common.config import Config
     from detectors import live_intel
-    from phases.investigator.tools import call_tool
+    from phases.investigator.tools.main import call_tool
 
     seen = {}
     monkeypatch.setattr(live_intel, "safe_browsing", lambda url: ("no_match", None))

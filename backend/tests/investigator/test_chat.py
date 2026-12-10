@@ -12,7 +12,7 @@ from phases.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
 from tests.mock_llm import MockLlmClient
 from common.store.main import SessionStore
-from phases.investigator.tools import REGISTRY, _permitted, call_tool, enabled_tools
+from phases.investigator.tools.main import REGISTRY, _permitted, call_tool, enabled_tools
 
 
 @pytest.fixture

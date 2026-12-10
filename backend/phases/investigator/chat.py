@@ -15,7 +15,7 @@ from common.llm.main import make_client
 from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
 from phases.investigator.main import case_steps
-from phases.investigator.tools import call_tool, enabled_tools
+from phases.investigator.tools.main import call_tool, enabled_tools
 
 
 def build_memory(store: SessionStore, sid: str) -> list[dict]:

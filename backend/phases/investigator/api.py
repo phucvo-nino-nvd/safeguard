@@ -11,7 +11,7 @@ from common.llm.internet import PROVIDERS
 from common.runtime import is_demo_settings_locked
 from common.store.main import SessionStore, get_result, open_session_store
 from phases.investigator.chat import Assistant
-from phases.investigator.tools import enabled_tools
+from phases.investigator.tools.main import enabled_tools
 
 router = APIRouter(tags=["investigator"])
 

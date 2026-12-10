@@ -25,6 +25,10 @@ class Tool:
     fn: Callable[[dict, Config, Resolver], dict]
 
 
+def params(props: dict, required: list[str]) -> dict:
+    return {"type": "object", "properties": props, "required": required}
+
+
 class AgentReason(BaseModel):
     text: str = Field(description="Vì sao điều này đáng chú ý, viết bằng tiếng Việt")
     quote: str = Field(description="Đoạn ngắn chép nguyên văn từ khối bằng chứng")
