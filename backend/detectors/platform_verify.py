@@ -19,7 +19,7 @@ from common.domains import (
     registered_domain,
     subdomain_labels,
 )
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import EmailArtifact
 from common.textutils import ascii_skeleton, defang, levenshtein
 
@@ -93,7 +93,6 @@ def generate_permutations(domain: str, limit: int) -> set[str]:
 class PlatformVerifyAnalyzer(BaseAnalyzer):
 
     name = "platform_verify"
-    category = Category.BRAND
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         dataset = self._load_dataset(config)
@@ -103,7 +102,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 title="Thiếu danh sách tên miền chính thức",
                 description="Không tải được danh sách tên miền chính thức, nên bỏ qua bước kiểm tra mạo danh thương hiệu và tên miền nhái.",
                 evidence={"expected_path": str(self._resolve_path(config))},
-                confidence=1.0, tags=["brand", "degraded"], defense_ref="D3-HD",
+                confidence=1.0,
             )]
         brand_domains, official_set = dataset
 
@@ -123,7 +122,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 title="Không thấy mạo danh thương hiệu nào",
                 description="Không link hay tên miền người gửi nào gợi tới thương hiệu được theo dõi, cũng không giống tên miền chính thức nào.",
                 evidence={"brands_tracked": len(brand_domains)},
-                confidence=1.0, tags=["brand"], defense_ref="D3-HD",
+                confidence=1.0,
             ))
         return out
 
@@ -153,7 +152,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                           "official_domains": sorted(brand_domains[brand])},
                 confidence=0.8,
                 recommendation=f"{brand} không liên hệ qua {dom}. Chỉ tin kênh trên trang chính thức.",
-                tags=["brand", "impersonation", "freemail"], attack_technique="T1656", defense_ref="D3-HD",
             ))
         return out
 
@@ -220,7 +218,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 description=f"'{reg}' là tên miền chính thức của '{owner or 'một thương hiệu được theo dõi'}'. Chỉ để tham khảo, không làm giảm mức rủi ro.",
                 evidence={"host": host, "registrable_domain": reg, "brand": owner,
                           "url": defang(host)},
-                confidence=1.0, tags=["brand", "verified"], defense_ref="D3-HD",
+                confidence=1.0,
             )]
 
         evoked = self._evoked_brand(host, reg, brand_domains)
@@ -243,8 +241,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.9,
                 recommendation="Đừng nhập thông tin đăng nhập. Tự gõ tên miền chính thức của thương hiệu, đừng đi qua link này.",
-                tags=["brand", "impersonation", "lookalike"],
-                attack_technique="T1656", defense_ref="D3-HD",
             ))
 
         typo = self._typosquat_of(reg, brand_domains, evoked, config)
@@ -269,8 +265,6 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
                     },
                     confidence=0.88,
                     recommendation="Coi là nguy hiểm. Tự gõ tên miền chính thức của thương hiệu để kiểm tra.",
-                    tags=["brand", "typosquat", "lookalike"],
-                    attack_technique="T1656", defense_ref="D3-HD",
                 ))
         return out
 

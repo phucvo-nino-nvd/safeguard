@@ -32,7 +32,4 @@ def test_disabled_analyzer_is_skipped():
     cfg.analyzers.url_analyzer = False
     _, res = analyze_file(FIXTURES / "spoofed_paypal.eml", cfg)
     assert res.analyzer_status["url_analyzer"] == "skipped:disabled"
-    assert not any(
-        (f.category if isinstance(f.category, str) else f.category.value) == "url"
-        for f in res.findings
-    )
+    assert not any(f.analyzer == "url_analyzer" for f in res.findings)

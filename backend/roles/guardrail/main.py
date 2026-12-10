@@ -4,7 +4,6 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
@@ -12,7 +11,7 @@ from common.threat_feeds import ThreatIntelStore
 from common.config import Config
 from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              TransferGate)
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common import config as settings
 from common.textutils import defang, fold_vi
 from roles.guardrail.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
@@ -42,10 +41,8 @@ _FAMILY = {
 
 def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
     config = config or settings.effective()
-    findings, status, authorship = detect(artifact, config)
-    return AnalysisResult(artifact_ref=artifact.artifact_id, source_type=artifact.source_type,
-                          created_at=datetime.now(timezone.utc), findings=findings, authorship=authorship,
-                          analyzer_status=status, iocs=_extract_iocs(artifact, findings))
+    findings, status = detect(artifact, config)
+    return AnalysisResult(findings=findings, analyzer_status=status, iocs=_extract_iocs(artifact, findings))
 
 
 def analyze_file(
@@ -55,10 +52,8 @@ def analyze_file(
     return artifact, analyze_artifact(artifact, config)
 
 
-def analyze_bytes(
-    raw: bytes, config: Optional[Config] = None, source_path: Optional[str] = None
-) -> tuple[EmailArtifact, AnalysisResult]:
-    artifact = parse_bytes(raw, source_path=source_path)
+def analyze_bytes(raw: bytes, config: Optional[Config] = None) -> tuple[EmailArtifact, AnalysisResult]:
+    artifact = parse_bytes(raw)
     return artifact, analyze_artifact(artifact, config)
 
 
@@ -463,7 +458,6 @@ def bank_account_reputation(
             findings.append(Finding(
                 id="INTEL_MALICIOUS_BANK_ACCOUNT",
                 analyzer="threat_intel",
-                category=Category.INTEL,
                 severity=Severity.HIGH,
                 title=f"Số tài khoản '{display_stk}' nằm trong danh sách lừa đảo",
                 description=f"Số tài khoản {display_stk} khớp danh sách cảnh báo lừa đảo nội bộ ({rep['detail']}).",
@@ -475,7 +469,6 @@ def bank_account_reputation(
                 },
                 confidence=0.85,
                 recommendation="Dừng chuyển tiền ngay; tài khoản nhận đã bị báo cáo liên quan tới lừa đảo.",
-                tags=["intel", "reputation", "bank_account"],
             ))
             checks.append(Check(
                 target=display_stk,
@@ -504,7 +497,6 @@ def bank_account_reputation(
                 findings.append(Finding(
                     id="INTEL_BANK_ACCOUNT_WEB_REPORT",
                     analyzer="threat_intel",
-                    category=Category.INTEL,
                     severity=Severity.MEDIUM,
                     title=f"Có trang web nhắc số tài khoản {display_stk} kèm cảnh báo lừa đảo",
                     description=(
@@ -519,7 +511,6 @@ def bank_account_reputation(
                     },
                     confidence=0.45,
                     recommendation="Đọc kỹ các bài tố cáo và chỉ giao dịch COD đồng kiểm hoặc gặp trực tiếp.",
-                    tags=["intel", "online", "bank_account", "web-search"],
                 ))
                 checks.append(Check(
                     target=display_stk,
@@ -575,7 +566,7 @@ def _channel_checks(facts: Optional[TransactionFacts], findings: list[Finding]) 
 
 def _transfer_gate(
     verdict: CaseVerdict,
-    findings: list[Finding],
+    finding_ids: list[str],
     facts: Optional[TransactionFacts],
     vietqrs: list[dict],
 ) -> Optional[TransferGate]:
@@ -593,14 +584,12 @@ def _transfer_gate(
     has_signal = (
         bool(vietqrs)
         or bool(facts and (facts.bank_account_number or facts.deposit or facts.deposit_vnd))
-        or any(f.id in txn_triggers for f in findings)
+        or bool(txn_triggers & set(finding_ids))
     )
     if not has_signal:
         return None
 
-    has_qr_amt_mismatch = any(f.id == "TXN_VIETQR_AMOUNT_MISMATCH" for f in findings)
-    has_malicious_bank = any(f.id == "INTEL_MALICIOUS_BANK_ACCOUNT" for f in findings)
-    if verdict == CaseVerdict.HIGH_RISK or has_qr_amt_mismatch or has_malicious_bank:
+    if verdict == CaseVerdict.HIGH_RISK or {"TXN_VIETQR_AMOUNT_MISMATCH", "INTEL_MALICIOUS_BANK_ACCOUNT"} & set(finding_ids):
         action = "stop"
         title = "DỪNG CHUYỂN TIỀN"
         detail = (
@@ -792,7 +781,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
         missing.append("seller_identity")
 
     return CaseAssessment(
-        session_id=session_id, findings=findings,
+        session_id=session_id,
         reasons=_reasons(findings, per_evidence, probe_nodes),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
                                   tools=_tools(res),
@@ -816,7 +805,7 @@ def _ensure_judged(store: SessionStore, session_id: str, config: Config) -> None
     signals, model = judge_scams(session_evidence(store, session_id), config)
     if model:
         facts.scam_signals, facts.scam_model = signals, model
-        store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
+        store.add_facts(session_id, facts.model_dump_json())
 
 
 def rule_steps(store: SessionStore, session_id: str, config: Config):
@@ -825,8 +814,8 @@ def rule_steps(store: SessionStore, session_id: str, config: Config):
 
 
 def transfer_gate(store: SessionStore, session_id: str, verdict: CaseVerdict,
-                  findings: list[Finding]) -> Optional[TransferGate]:
+                  finding_ids: list[str]) -> Optional[TransferGate]:
     versions = store.get_facts(session_id)
     facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     vietqrs = _case_vietqrs(store, session_id, store.get_attachments(session_id))
-    return _transfer_gate(verdict, findings, facts, vietqrs)
+    return _transfer_gate(verdict, finding_ids, facts, vietqrs)

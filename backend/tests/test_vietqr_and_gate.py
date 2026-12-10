@@ -202,7 +202,7 @@ def _setup_case(tmp_path, facts=None, qr_payloads=None, texts=("Bán iPhone",)):
             artifact_json=art.model_dump_json(),
         )
     if facts is not None:
-        st.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+        st.add_facts(sid, facts.model_dump_json())
     return cfg, st, sid
 
 
@@ -217,7 +217,7 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "none", facts=facts_none)
     a_none = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_none.findings) is None
+    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_none.reasons]) is None
     st.close()
 
     qr_ok = parse_vietqr(build_vietqr("970436", "0123456789", receiver_name="NGUYEN VAN AN"))
@@ -233,13 +233,13 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "low", facts=facts_low, qr_payloads=[qr_ok])
     a_low = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_low.findings).action == "verify_and_cap"
+    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_low.reasons]).action == "verify_and_cap"
     assert any(c.kind == "vietqr" and c.check == "vietqr" and c.status == "ok" for c in a_low.checks)
     st.close()
 
     cfg, st, sid = _setup_case(tmp_path / "caution", facts=None, qr_payloads=[qr_ok])
     a_caution = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.VERIFICATION_REQUIRED, a_caution.findings).action == "caution"
+    assert am.transfer_gate(st, sid, CaseVerdict.VERIFICATION_REQUIRED, [r.finding_id for r in a_caution.reasons]).action == "caution"
     st.close()
 
     qr_bad = parse_vietqr(build_vietqr("970422", "99887766", amount_vnd=5_000_000))
@@ -256,7 +256,7 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "stop", facts=facts_bad, qr_payloads=[qr_bad])
     a_stop = am.assess_case(st, sid, cfg)
-    gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a_stop.findings)
+    gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_stop.reasons])
     assert gate.action == "stop" and gate.qr_amount_vnd == 5_000_000
     assert any(c.kind == "vietqr" and c.status == "hit" for c in a_stop.checks)
     st.close()

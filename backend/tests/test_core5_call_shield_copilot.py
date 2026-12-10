@@ -128,7 +128,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         atts = st2.get_attachments(sid)
         assert len(atts) == 1
         assert atts[0]["kind"] == "audio"
-        assert atts[0]["sha256"] is not None
 
         llm_payload = {
             "deal_type": "electronics",
@@ -153,8 +152,8 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
         assert saved["facts"].seller_verification_response is not None
 
         assessment = am.assess_case(st2, sid, cfg)
-        assert any(f.id == "TXN_EVADES_VERIFICATION" for f in assessment.findings)
-        assert am.transfer_gate(st2, sid, CaseVerdict.SUSPICIOUS, assessment.findings) is not None
+        assert any(f.finding_id == "TXN_EVADES_VERIFICATION" for f in assessment.reasons)
+        assert am.transfer_gate(st2, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons]) is not None
     finally:
         st2.close()
 

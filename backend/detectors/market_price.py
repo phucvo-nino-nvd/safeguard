@@ -8,7 +8,7 @@ from typing import Optional
 from common.schema import Check
 from common.config import Config
 from common.textutils import defang, fold_vi
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import TransactionFacts
 from common.vietqr import format_vnd
 from detectors.websearch import web_search
@@ -256,7 +256,6 @@ def check_market_price(
         finding = Finding(
             id="TXN_PRICE_TOO_LOW",
             analyzer="market_price",
-            category=Category.SCAM,
             severity=Severity.HIGH,
             title=f"Giá rao rẻ bất thường (thấp hơn ~{abs(diff_pct):.0%} giá thị trường)",
             description=(
@@ -266,7 +265,6 @@ def check_market_price(
             evidence=ev_base,
             confidence=0.8,
             recommendation="Cảnh giác bẫy giá rẻ câu cọc; tuyệt đối không chuyển tiền trước khi kiểm tra hàng thật tận tay.",
-            tags=["transaction", "market_price"],
         )
         check = Check(
             target=target,
@@ -286,7 +284,6 @@ def check_market_price(
         finding = Finding(
             id="TXN_PRICE_BELOW_MARKET",
             analyzer="market_price",
-            category=Category.SCAM,
             severity=Severity.MEDIUM,
             title=f"Giá rao thấp hơn mặt bằng thị trường (~{abs(diff_pct):.0%})",
             description=(
@@ -296,7 +293,6 @@ def check_market_price(
             evidence=ev_base,
             confidence=0.65,
             recommendation="Kiểm tra kỹ ngoại trang, số serial và đối chiếu lý do bán rẻ trước khi trả tiền.",
-            tags=["transaction", "market_price"],
         )
         check = Check(
             target=target,

@@ -4,7 +4,6 @@ from fastapi.testclient import TestClient
 
 import roles.guardrail.main as am
 from api.router import app
-from common.schema import CaseVerdict
 from common.config import Config
 from common.schema import Fact, TransactionFacts
 from common.store.main import SessionStore
@@ -23,7 +22,7 @@ def _case(tmp_path, facts=None, texts=("Bán MacBook Air M1, giá 12tr",)):
     for i, t in enumerate(texts, 1):
         st.add_attachment(sid, f"e{i}", f"f{i}.txt", "text", text=t)
     if facts is not None:
-        st.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+        st.add_facts(sid, facts.model_dump_json())
     return cfg, st, sid
 
 
@@ -61,7 +60,7 @@ def test_new_evidence_after_extraction_makes_it_stale(tmp_path):
 def test_same_cue_on_two_screenshots_counts_once(tmp_path):
     text = "Mẹ ơi con đây, đổi số mới. Chuyển khoản gấp 5.000.000đ trước 22h, đừng nói với bố."
     cfg, st, sid = _case(tmp_path, texts=(text, text))
-    ids = [f.id for f in am.assess_case(st, sid, cfg).findings]
+    ids = [f.finding_id for f in am.assess_case(st, sid, cfg).reasons]
     assert ids and len(ids) == len(set(ids))
 
 
@@ -137,7 +136,6 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
 
 def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
     from roles.extractor.intake import evidence_text, ingest_url
-    from common.store import main as sm
 
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     cfg, st, sid = _case(tmp_path, texts=())
@@ -153,7 +151,7 @@ def test_same_words_same_kind_of_signal_count_once(tmp_path):
     facts = TransactionFacts(seller_claims=[F("ở xa", "Mình ở xa nên không gặp được")],
                              seller_requests=[F("gửi OTP", "gửi mình mã OTP để giữ máy")], based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts, texts=(text,))
-    ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
+    ids = {f.finding_id for f in am.assess_case(st, sid, cfg).reasons}
     assert {"TXN_OTP_REQUEST", "TXN_AVOIDS_MEETING"} <= ids
     assert not ids & {"CONTENT_CREDENTIAL_REQUEST", "SCAM_BANK_OTP"}
 
@@ -163,7 +161,7 @@ def test_one_sentence_two_signals_are_both_kept(tmp_path):
     facts = TransactionFacts(deposit=F("5tr", "cọc trước 5tr"), deposit_vnd=5_000_000,
                              seller_requests=[F("cọc giữ máy", q)], based_on=["e1"])
     cfg, st, sid = _case(tmp_path, facts, texts=(f"[left] {q}",))
-    ids = {f.id for f in am.assess_case(st, sid, cfg).findings}
+    ids = {f.finding_id for f in am.assess_case(st, sid, cfg).reasons}
     assert {"TXN_DEPOSIT_BEFORE_INSPECTION", "TXN_PRESSURE"} <= ids
 
 
@@ -241,7 +239,7 @@ def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(t
     assert got[("shopee-hoantien.top", "safe_browsing")] == ("hit", "social_engineering")
     assert got[("shopee-hoantien.top", "urlhaus")][0] == "not_checked"
     assert got[("shopee-hoantien.top", "virustotal")][0] == "tool_error"
-    assert any(f.id == "INTEL_SAFE_BROWSING" and f.severity == "critical" for f in a.findings)
+    assert any(f.finding_id == "INTEL_SAFE_BROWSING" and f.severity == "critical" for f in a.reasons)
 
 
 def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
@@ -263,7 +261,7 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
 
 def _addr(place, check, status, detail=None, **extra):
     from common.schema import Finding
-    return Finding(id="INTEL_ADDRESS", analyzer="threat_intel", category="intel", severity="info", title="",
+    return Finding(id="INTEL_ADDRESS", analyzer="threat_intel", severity="info", title="",
                    description="", evidence={"target": place, "check": check, "status": status, "detail": detail, **extra})
 
 
@@ -338,7 +336,7 @@ def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monke
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: calls.append(1) or real(art, c))
     first = am.assess_case(st, sid, cfg)
     again = am.assess_case(st, sid, cfg)
-    assert len(calls) == 1 and again.findings == first.findings
+    assert len(calls) == 1 and again.reasons == first.reasons
     monkeypatch.setattr(sm, "RESULT_VERSION", sm.RESULT_VERSION + 1)
     am.assess_case(st, sid, cfg)
     am.assess_case(st, sid, cfg)
@@ -348,7 +346,7 @@ def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monke
 def test_each_evidence_lists_the_tools_that_ran_on_it():
     from common.schema import AnalysisResult
     from common.schema import Finding
-    hit = Finding(id="SCAM_LOAN_UPFRONT", analyzer="scam_patterns", category="scam", severity="high", title="Bao duyệt", description="")
+    hit = Finding(id="SCAM_LOAN_UPFRONT", analyzer="scam_patterns", severity="high", title="Bao duyệt", description="")
     res = AnalysisResult.model_construct(findings=[hit, _addr("x", "geocode", "ok")], iocs=[], analyzer_status={
         "scam_patterns": "ok", "threat_intel": "ok", "web_live": "degraded:WEB_LIVE_SKIPPED", "content_nlp": "error:ValueError"})
     tools = {t.name: t for t in am._tools(res)}
@@ -383,16 +381,15 @@ def test_deleting_a_case_keeps_an_image_another_case_still_uses(tmp_path):
 
 
 def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, monkeypatch):
-    import common.store.main as sm
     from detectors import web_live as W
     cfg, st, sid = _case(tmp_path, texts=())
     cfg.assistant.allow_web_search = True
     st.add_attachment(sid, "u1", "https://shop.vn/a", "url", text="https://shop.vn/a")
-    st.add_facts(sid, ["u1"], "{}", "m")
+    st.add_facts(sid, "{}")
     reads, extracts = [], []
     monkeypatch.setattr(W, "page_text", lambda url, c: reads.append(url) or "Bán iPhone 13 giá 9.900.000đ")
     monkeypatch.setattr(am, "_reextract", lambda store, s, c, only: extracts.append((s, only)))
-    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult(artifact_ref=art.artifact_id))
+    monkeypatch.setattr(am, "analyze_artifact", lambda art, c: am.AnalysisResult())
     am.assess_case(st, sid, cfg)
     am.assess_case(st, sid, cfg)
     assert reads == ["https://shop.vn/a"] and extracts == [(sid, {"u1"})]
@@ -458,8 +455,8 @@ def test_assessment_reports_its_stages_in_order(tmp_path, monkeypatch):
 
 
 def test_reasons_from_a_crawled_page_name_that_page():
-    from common.schema import Category, Finding, Severity
-    f = Finding(id="X", analyzer="transaction", category=Category.CONTENT, severity=Severity.HIGH, title="t",
+    from common.schema import Finding, Severity
+    f = Finding(id="X", analyzer="transaction", severity=Severity.HIGH, title="t",
                 description="d", evidence={"facts": [{"source": "ev1~ab12cd34", "quote": "chuyển khoản trước"}]})
     nodes = [{"id": "ev1~ab12cd34", "value": "https://pay.xyz"}]
     [r] = am._reasons([f], [], nodes)

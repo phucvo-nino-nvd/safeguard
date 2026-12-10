@@ -25,7 +25,7 @@ def _summarize(result) -> dict:
     findings = sorted(result.findings, key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)
     return {
         "top_findings": [
-            {"id": f.id, "severity": _sev(f), "title": f.title, "technique": f.attack_technique}
+            {"id": f.id, "severity": _sev(f), "title": f.title}
             for f in findings if _sev(f) != "info"
         ][:8],
         "iocs": [{"type": i.type, "value": i.defanged or i.value, "reputation": i.reputation}

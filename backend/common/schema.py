@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import Enum
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 @dataclass
@@ -31,54 +29,6 @@ class SourceType(str, Enum):
     AUDIO = "audio"
 
 
-class AuthCheck(str, Enum):
-
-    PASS = "pass"
-    FAIL = "fail"
-    SOFTFAIL = "softfail"
-    NEUTRAL = "neutral"
-    NONE = "none"
-    TEMPERROR = "temperror"
-    PERMERROR = "permerror"
-    NOT_CHECKED = "not_checked"
-
-
-class ReceivedHop(Model):
-
-    index: int = Field(..., description="0 = topmost/newest hop")
-    raw: str
-    from_host: Optional[str] = None
-    from_ip: Optional[str] = None
-    by_host: Optional[str] = None
-    with_protocol: Optional[str] = None
-    hop_id: Optional[str] = None
-    helo: Optional[str] = None
-    timestamp: Optional[datetime] = None
-    delay_seconds: Optional[float] = Field(
-        None, description="Seconds elapsed vs. the next (older) hop; None if unknown"
-    )
-
-
-class AuthResults(Model):
-
-    declared_spf: AuthCheck = AuthCheck.NOT_CHECKED
-    declared_dkim: AuthCheck = AuthCheck.NOT_CHECKED
-    declared_dmarc: AuthCheck = AuthCheck.NOT_CHECKED
-    authentication_results_raw: list[str] = Field(default_factory=list)
-    arc_raw: list[str] = Field(default_factory=list)
-    received_spf_raw: list[str] = Field(default_factory=list)
-
-    verified_spf: AuthCheck = AuthCheck.NOT_CHECKED
-    verified_dkim: AuthCheck = AuthCheck.NOT_CHECKED
-    verified_dmarc: AuthCheck = AuthCheck.NOT_CHECKED
-    spf_domain: Optional[str] = None
-    dkim_domains: list[str] = Field(default_factory=list)
-    dmarc_policy: Optional[str] = None
-    dmarc_aligned_spf: Optional[bool] = None
-    dmarc_aligned_dkim: Optional[bool] = None
-    notes: list[str] = Field(default_factory=list)
-
-
 class UrlItem(Model):
 
     href: str
@@ -90,35 +40,9 @@ class UrlItem(Model):
 
 class Attachment(Model):
 
+    model_config = ConfigDict(extra="ignore")
+
     filename: Optional[str] = None
-    content_type: Optional[str] = Field(None, description="MIME type as *declared* in the part")
-    size: int = 0
-    sha256: Optional[str] = None
-    content_disposition: Optional[str] = None
-    data: Optional[bytes] = Field(
-        default=None, repr=False, description="Raw bytes; base64 in JSON, excluded from reports"
-    )
-
-    @field_serializer("data")
-    def _ser_data(self, value: Optional[bytes]) -> Optional[str]:
-        return None if value is None else base64.b64encode(value).decode("ascii")
-
-    @field_validator("data", mode="before")
-    @classmethod
-    def _deser_data(cls, value: Any) -> Optional[bytes]:
-        if value is None or isinstance(value, (bytes, bytearray)):
-            return bytes(value) if value is not None else None
-        if isinstance(value, str):
-            return base64.b64decode(value.encode("ascii"))
-        raise TypeError(f"attachment data must be bytes|base64-str, got {type(value)!r}")
-
-
-class InlineImage(Model):
-
-    content_id: Optional[str] = None
-    filename: Optional[str] = None
-    content_type: Optional[str] = None
-    size: int = 0
     sha256: Optional[str] = None
 
 
@@ -138,35 +62,21 @@ class OcrBox(Model):
 
 class EmailArtifact(Model):
 
+    model_config = ConfigDict(extra="ignore")
+
     artifact_id: str = Field(..., description="Stable id (sha256 of the raw message, truncated)")
-    source_path: Optional[str] = None
-    source_format: str = Field("eml", description="'eml', 'msg', 'image', 'url', 'html', 'audio'")
+    source_format: str = Field("eml", description="'eml', 'msg', 'image', 'url', 'text', 'audio'")
     source_type: SourceType = Field(SourceType.EMAIL, description="channel: email/chat/web/social/url/audio")
 
     from_addr: Optional[str] = None
-    from_name: Optional[str] = None
-    to: list[str] = Field(default_factory=list)
-    cc: list[str] = Field(default_factory=list)
     reply_to: list[str] = Field(default_factory=list)
     return_path: Optional[str] = None
-    sender: Optional[str] = None
-
     subject: Optional[str] = None
-    date: Optional[datetime] = None
-    date_raw: Optional[str] = None
-    message_id: Optional[str] = None
-
-    received_chain: list[ReceivedHop] = Field(default_factory=list)
-    auth_results: AuthResults = Field(default_factory=AuthResults)
-
-    headers: dict[str, list[str]] = Field(default_factory=dict)
+    received_ips: list[str] = Field(default_factory=list, description="Sender IPs from the Received headers")
 
     body_text: Optional[str] = None
-    body_html: Optional[str] = None
-
     urls: list[UrlItem] = Field(default_factory=list)
     attachments: list[Attachment] = Field(default_factory=list)
-    inline_images: list[InlineImage] = Field(default_factory=list)
 
     phones: list[str] = Field(default_factory=list, description="Phone numbers / short-codes extracted")
     emails: list[str] = Field(default_factory=list, description="Email addresses written in the text")
@@ -178,14 +88,10 @@ class EmailArtifact(Model):
     product_vision: Optional[dict] = None
     ocr_engine: Optional[str] = Field(None, description="OCR engine used, e.g. 'datalab'")
     ocr_confidence: Optional[float] = Field(None, description="Median OCR confidence 0..1")
-    ocr_theme: Optional[str] = Field(None, description="Detected screenshot theme: 'light'|'dark'")
     sender_hint: Optional[str] = Field(None, description="Sender inferred from a chat header (@handle/phone)")
     turns: list[ChatTurn] = Field(default_factory=list, description="Chat bubbles by side (screenshots only)")
     ocr_boxes: list[OcrBox] = Field(default_factory=list, description="OCR text blocks, coordinates as fractions of the image")
     vietqr: list[dict] = Field(default_factory=list, description="Decoded VietQR / MoMo payment QR payloads")
-
-    raw_size: int = 0
-    parse_warnings: list[str] = Field(default_factory=list)
 
 
 @dataclass
@@ -220,52 +126,16 @@ class Severity(str, Enum):
         return {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}[self.value]
 
 
-class Category(str, Enum):
-
-    HEADER = "header"
-    AUTH = "auth"
-    URL = "url"
-    ATTACHMENT = "attachment"
-    CONTENT = "content"
-    AI_AUTHORSHIP = "ai_authorship"
-    SCAM = "scam"
-    WEB = "web"
-    BRAND = "brand"
-    INTEL = "intel"
-    OTHER = "other"
-
-
 class Finding(Model):
 
-    id: str = Field(..., description="Stable code, e.g. 'HEADER_FROM_RETURNPATH_MISMATCH'")
-    analyzer: str = Field(..., description="Module that produced it, e.g. 'header_forensics'")
-    category: Category
+    id: str = Field(..., description="Stable code, e.g. 'TXN_OTP_REQUEST'")
+    analyzer: str = Field(..., description="Module that produced it, e.g. 'scam_patterns'")
     severity: Severity
     title: str
     description: str
     evidence: dict[str, Any] = Field(default_factory=dict)
     confidence: float = Field(1.0, ge=0.0, le=1.0, description="How sure the analyzer is")
     recommendation: Optional[str] = None
-    tags: list[str] = Field(default_factory=list)
-    attack_technique: Optional[str] = Field(None, description="MITRE ATT&CK id, e.g. 'T1566.002'")
-    defense_ref: Optional[str] = Field(None, description="MITRE D3FEND ref, e.g. 'D3-URLA'")
-
-
-class AuthorshipResult(Model):
-
-    model_config = ConfigDict(use_enum_values=True, extra="ignore", validate_default=True)
-
-    p_ai: float = Field(..., ge=0.0, le=1.0, description="Estimated P(text written by an LLM)")
-    confidence: float = Field(..., ge=0.0, le=1.0)
-    label: str = Field(..., description="'human', 'ai', or 'uncertain'")
-    perplexity: Optional[float] = None
-    burstiness: Optional[float] = None
-    stylometry: dict[str, Any] = Field(default_factory=dict)
-    signals: list[dict[str, Any]] = Field(default_factory=list)
-    limitations: str = (
-        "Probabilistic and evadable. Short texts, machine translation, and human-edited "
-        "AI output all reduce reliability. Treat as a signal, not evidence."
-    )
 
 
 class IOC(Model):
@@ -399,13 +269,7 @@ class FactsVersion(BaseModel):
 
 class AnalysisResult(Model):
 
-    artifact_ref: str = Field(..., description="EmailArtifact.artifact_id")
-    source_type: SourceType = SourceType.EMAIL
-    created_at: Optional[datetime] = None
-
     findings: list[Finding] = Field(default_factory=list)
-    authorship: Optional[AuthorshipResult] = None
-
     iocs: list[IOC] = Field(default_factory=list, description="Residual indicators for the appendix")
     analyzer_status: dict[str, str] = Field(
         default_factory=dict, description="analyzer -> 'ok'|'skipped'|'degraded:<reason>'|'error:<x>'"
@@ -489,10 +353,9 @@ class CaseAssessment(Model):
     verdict: Optional[CaseVerdict] = Field(None, description="The investigator agent's verdict; None = it has not concluded")
     summary: str = ""
     agent: Optional[AgentConclusion] = None
-    findings: list[Finding] = Field(default_factory=list, description="Per-evidence + transaction, deduped by id")
     facts_version: Optional[int] = Field(None, description="Latest /extract version used; None = never extracted")
     facts_stale: bool = Field(False, description="Evidence was added/removed after that extraction")
-    reasons: list[Reason] = Field(default_factory=list, description="Non-info findings, worst first, with locations")
+    reasons: list[Reason] = Field(default_factory=list, description="Non-info rule findings, deduped, worst first, with locations")
     evidence: list[EvidenceSummary] = Field(default_factory=list, description="Per-evidence tools and facts, upload order")
     missing: list[str] = Field(default_factory=list, description="Key facts not established by the evidence")
     not_checked: list[str] = Field(default_factory=list, description="Checks that did not run (NOT_CHECKED)")

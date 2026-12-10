@@ -40,10 +40,9 @@ def extract_iocs(artifact: EmailArtifact, reputation: Optional[dict[str, str]] =
             drep = rep(dom)
             add("domain", dom, defanged=defang(dom), reputation=drep)
 
-    for hop in artifact.received_chain:
-        if hop.from_ip and is_ip(hop.from_ip):
-            iprep = rep(hop.from_ip)
-            add("ip", hop.from_ip, reputation=iprep, source="received")
+    for ip in artifact.received_ips:
+        if is_ip(ip):
+            add("ip", ip, reputation=rep(ip), source="received")
 
     for addr in artifact.emails:
         add("email", addr, defanged=defang(addr))

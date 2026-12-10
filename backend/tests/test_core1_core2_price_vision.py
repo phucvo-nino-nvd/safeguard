@@ -31,7 +31,7 @@ def _case(tmp_path: Path, facts: TransactionFacts | None = None, texts=("Bán iP
     for i, t in enumerate(texts, 1):
         st.add_attachment(sid, f"e{i}", f"f{i}.txt", "text", text=t)
     if facts is not None:
-        st.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+        st.add_facts(sid, facts.model_dump_json())
     return cfg, st, sid
 
 
@@ -112,22 +112,22 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     )
     a_high = am.assess_case(st, sid, cfg)
     assert "market_price" not in a_high.not_checked
-    high_f = next(f for f in a_high.findings if f.id == "TXN_PRICE_TOO_LOW")
+    high_f = next(f for f in a_high.reasons if f.finding_id == "TXN_PRICE_TOO_LOW")
     assert high_f.severity == Severity.HIGH
     assert any(c.check == "market_price" and c.status == "hit" for c in a_high.checks)
 
     facts_med = facts.model_copy(update={"asking_price_vnd": 7_000_000, "asking_price": F("7tr")})
-    st.add_facts(sid, ["e1"], facts_med.model_dump_json(), "m")
+    st.add_facts(sid, facts_med.model_dump_json())
     a_med = am.assess_case(st, sid, cfg)
     assert "market_price" not in a_med.not_checked
-    med_f = next(f for f in a_med.findings if f.id == "TXN_PRICE_BELOW_MARKET")
+    med_f = next(f for f in a_med.reasons if f.finding_id == "TXN_PRICE_BELOW_MARKET")
     assert med_f.severity == Severity.MEDIUM
 
     facts_ok = facts.model_copy(update={"asking_price_vnd": 9_500_000, "asking_price": F("9tr5")})
-    st.add_facts(sid, ["e1"], facts_ok.model_dump_json(), "m")
+    st.add_facts(sid, facts_ok.model_dump_json())
     a_ok = am.assess_case(st, sid, cfg)
     assert "market_price" not in a_ok.not_checked
-    assert not any(f.id in ("TXN_PRICE_TOO_LOW", "TXN_PRICE_BELOW_MARKET") for f in a_ok.findings)
+    assert not any(f.finding_id in ("TXN_PRICE_TOO_LOW", "TXN_PRICE_BELOW_MARKET") for f in a_ok.reasons)
     ok_chk = next(c for c in a_ok.checks if c.check == "market_price")
     assert ok_chk.status == "ok" and "Gợi ý deal:" in (ok_chk.detail or "")
 
@@ -333,10 +333,10 @@ def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
         product_vision=vis_defect[0],
     )
     st.add_attachment(sid, "e2", "photo.png", "image", text="", artifact_json=img_art.model_dump_json())
-    st.add_facts(sid, ["e1", "e2"], facts_mint.model_copy(update={"based_on": ["e1", "e2"]}).model_dump_json(), "m")
+    st.add_facts(sid, facts_mint.model_copy(update={"based_on": ["e1", "e2"]}).model_dump_json())
 
     assessment = am.assess_case(st, sid, cfg)
-    assert any(f.id == "IMAGE_VISUAL_MISMATCH" for f in assessment.findings)
+    assert any(f.finding_id == "IMAGE_VISUAL_MISMATCH" for f in assessment.reasons)
     pv_check = next(c for c in assessment.checks if c.check == "product_vision")
     assert pv_check.status == "hit"
     assert "Nhược điểm:" in (pv_check.detail or "")

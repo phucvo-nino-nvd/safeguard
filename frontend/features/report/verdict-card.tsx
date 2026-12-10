@@ -5,7 +5,7 @@ import { GlassIcon, Icon, type IconName } from '@/components/icon';
 import { checkArt, toolArt } from '@/features/pipeline/graph';
 import { Art, Logo, StageArt, type LogoKey } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
-import { EMAIL_ONLY, FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
+import { FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
 	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
 	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate, type Verdict,
@@ -19,15 +19,14 @@ const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link
 
 type Chip = { key: string; st: string; name: string; state: string; icon: IconName; logo?: LogoKey; art?: string; title?: string };
 
-function toolChips(att: Attachment, tools: ToolRun[], findings: Assessment['findings'] = []): Chip[] {
+function toolChips(tools: ToolRun[], reasons: Assessment['reasons']): Chip[] {
 	return tools
-		.filter((t) => !EMAIL_ONLY.has(t.name) || att.kind === 'eml')
 		.flatMap((t) => {
 			const base = { name: TOOL[t.name] ?? t.name, ...toolArt(t.name) };
 			if (t.status === 'error') return [{ ...base, key: t.name, st: 'tool_error', state: 'lỗi khi chạy' }];
 			if (t.status !== 'ok') return [{ ...base, key: t.name, st: 'not_checked', state: t.status === 'skipped' ? 'đang tắt' : 'bỏ qua' }];
 			if (!t.found.length) return [{ ...base, key: t.name, st: 'no_match', state: 'không thấy dấu hiệu' }];
-			return t.found.map((f) => ({ ...base, key: `${t.name}|${f}`, st: findings.find((x) => x.analyzer === t.name && x.title === f)?.severity ?? 'medium', state: f }));
+			return t.found.map((f) => ({ ...base, key: `${t.name}|${f}`, st: reasons.find((r) => r.title === f)?.severity ?? 'medium', state: f }));
 		});
 }
 
@@ -174,7 +173,7 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 		const mine = checks.filter((c) => c.evidence_ids?.includes(att.artifact_id));
 		const ev = a.evidence.find((e) => e.evidence_id === att.artifact_id);
 		const facts = ev?.facts ?? [];
-		const chips = toolChips(att, ev?.tools ?? [], a.findings);
+		const chips = toolChips(ev?.tools ?? [], a.reasons);
 		const ran = chips.filter((c) => c.st !== 'not_checked' && c.st !== 'no_match');
 		const look = mine.filter((c) => c.status === 'hit' || (c.status !== 'not_checked' && c.check !== 'virustotal' && !['không có', 'không thấy'].includes(checkChip(c).state)));
 		const skipped = [

@@ -209,7 +209,7 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         events = list(Assistant(cfg, store, client=client).run(sid, "có an toàn không?"))
         case = next(e for e in events if e["type"] == "case")["assessment"]
         assert case["verdict"] is None
-        assert "TXN_OTP_REQUEST" in {f["id"] for f in case["findings"]}
+        assert "TXN_OTP_REQUEST" in {r["finding_id"] for r in case["reasons"]}
         assert {"type": "status", "stage": "extracting"} in events
         stages = [e["name"] for e in events if e.get("stage") == "assessing"]
         assert stages == ["detect", "lookup", "rules", "investigate"]
@@ -347,19 +347,23 @@ def test_attachments_keep_upload_order_and_text(tmp):
     atts = s.get_attachments(sid)
     assert [a["artifact_id"] for a in atts] == [f"a{i}" for i in range(8)]
     assert atts[0]["text"] == "t0"
-    assert s.add_facts(sid, ["a0"], "{}", "m")["version"] == 1
-    assert s.add_facts(sid, ["a0", "a1"], "{}", "m")["version"] == 2
+    assert s.add_facts(sid, "{}")["version"] == 1
+    assert s.add_facts(sid, "{}")["version"] == 2
     s.delete_session(sid)
     assert s.get_facts(sid) == []
     s.close()
 
 
-def test_db_from_before_evidence_text_is_migrated(tmp):
+def test_db_and_artifacts_from_older_schemas_still_load(tmp):
     import sqlite3
+
+    from common.schema import EmailArtifact
 
     c = sqlite3.connect(os.path.join(tmp, "s.sqlite"))
     c.execute("CREATE TABLE attachments (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, artifact_id TEXT, "
               "filename TEXT, kind TEXT, sha256 TEXT, bytes_ref TEXT, created TEXT NOT NULL)")
+    c.execute("CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, "
+              "based_on TEXT NOT NULL, facts TEXT NOT NULL, model TEXT, created TEXT NOT NULL)")
     c.commit()
     c.close()
     s = SessionStore(_cfg(tmp))
@@ -367,7 +371,11 @@ def test_db_from_before_evidence_text_is_migrated(tmp):
     sid = s.create_session()["id"]
     s.add_attachment(sid, "a", "f", "text", text="xin chào")
     assert s.get_attachments(sid)[0]["text"] == "xin chào"
+    assert s.add_facts(sid, "{}")["version"] == 1
     s.close()
+    old = ('{"artifact_id": "a", "from_name": "x", "headers": {}, "raw_size": 3, "ocr_theme": "dark", '
+           '"attachments": [{"filename": "f.docm", "size": 9, "content_disposition": "attachment"}]}')
+    assert EmailArtifact.model_validate_json(old).attachments[0].filename == "f.docm"
 
 
 def test_case_evidence_upload_works_without_the_assistant(tmp):
@@ -524,7 +532,7 @@ def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypat
         api.post(f"/cases/{sid}/evidence", files={"file": ("sp.png", b"product-bytes", "image/png")}, data={"product": "true"})
         assert sent == [b"product-bytes"]
         case = api.get(f"/assess/{sid}").json()
-        assert any(f["id"] == "IMAGE_FOUND_ONLINE" and f["severity"] == "medium" for f in case["findings"])
+        assert any(r["finding_id"] == "IMAGE_FOUND_ONLINE" and r["severity"] == "medium" for r in case["reasons"])
         assert {"target": "sp.png", "kind": "image", "check": "reverse_image", "status": "hit",
                 "detail": "7 trang, 2 ảnh trùng hoàn toàn", "reviews": [], "url": None, "evidence_ids": [ANY]} in case["checks"]
         assert "reverse_image" not in case["not_checked"]

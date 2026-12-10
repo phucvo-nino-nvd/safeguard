@@ -9,7 +9,7 @@ from detectors.web_live import (
     is_external_action,
 )
 from common.config import Config
-from common.schema import Category, Severity
+from common.schema import Severity
 from common.schema import SourceType
 from roles.extractor.intake import ingest_text, ingest_url
 
@@ -47,7 +47,6 @@ def test_skips_with_exactly_one_finding_when_network_off():
     f = findings[0]
     assert f.id == "WEB_LIVE_SKIPPED"
     assert f.severity == Severity.INFO
-    assert f.category == Category.WEB
     assert f.analyzer == "web_live"
     assert "Tìm kiếm web" in f.description
 
@@ -77,7 +76,6 @@ def test_analyzer_contract_identity():
     a = WebLiveAnalyzer()
     assert a.name == "web_live"
     assert hasattr(Config().analyzers, "web_live")
-    assert a.category == Category.WEB
 
 
 def test_detect_credential_form_password_input():

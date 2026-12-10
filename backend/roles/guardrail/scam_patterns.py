@@ -10,7 +10,7 @@ from common.domains import (
     is_private_ip,
     registered_domain,
 )
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import EmailArtifact, SourceType
 from common.textutils import defang, fold_vi, match_phrases
 
@@ -93,7 +93,6 @@ _CREDENTIAL = _rx(
 class ScamPatternsAnalyzer(BaseAnalyzer):
 
     name = "scam_patterns"
-    category = Category.SCAM
 
     _PARCEL = _rx(
         r"\b(?:don\s+hang|kien\s+hang|buu\s+pham|buu\s+kien|goi\s+hang)\b(?=.*\b(?:tam\s+giu|bi\s+giu|that\s+lac|hai\s+quan|khong\s+(?:the\s+)?giao|giao\s+(?:khong\s+thanh\s+cong|that\s+bai)|phi\s+luu\s+kho)\b)",
@@ -272,7 +271,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 title="Bỏ qua phân tích kịch bản lừa đảo",
                 description=f"Bỏ qua chấm điểm kịch bản lừa đảo: {reason}.",
                 evidence={"reason": reason}, confidence=1.0,
-                tags=["degraded", "scam"], defense_ref="D3-MA",
             )]
 
         urgency = match_phrases(text, _URGENCY)
@@ -298,8 +296,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 offdomain=self._link_offbrand(artifact, _PARCEL_BRANDS),
             )
             sev = self._scale(signals, floor=Severity.MEDIUM)
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_PARCEL_SMISHING",
                 severity=sev,
                 title="Kịch bản giả shipper (đòi phí giao hàng, giữ bưu kiện)",
@@ -313,7 +310,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.85,
                 recommendation="Đừng trả tiền hay mở link. Chỉ tra cứu đơn hàng trên app hoặc trang chính thức của đơn vị giao hàng, tự gõ địa chỉ.",
-                tags=["scam", "smishing", "parcel", "vi"],
             ))
 
         bank = match_phrases(text, self._BANK)
@@ -330,8 +326,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             hard = off_brand or has_money or has_urgency or has_sender_anom
             if not hard and sev == Severity.HIGH:
                 sev = Severity.MEDIUM
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_BANK_OTP",
                 severity=sev,
                 title="Kịch bản lừa qua ngân hàng, OTP, chuyển khoản",
@@ -348,7 +343,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.85,
                 recommendation="Không bao giờ đưa mã OTP hay xác nhận thông tin qua link. Liên hệ ngân hàng qua app chính thức hoặc số in trên thẻ.",
-                tags=["scam", "bank", "otp", "vi"],
             ))
 
         new_number = match_phrases(text, self._NEW_NUMBER)
@@ -364,8 +358,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 sev = Severity.HIGH if (has_urgency or secrecy or (kinship and new_number)) else Severity.MEDIUM
             elif kinship and new_number:
                 sev = Severity.MEDIUM
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_FAMILY_IN_DISTRESS",
                 severity=sev,
                 title="Family-in-distress / new-number scam ('người thân vay tiền')",
@@ -380,7 +373,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.85 if has_money else 0.6,
                 recommendation="Gọi cho người thân bằng số bạn đã biết trước khi gửi tiền. Hỏi một câu chỉ người đó mới trả lời được.",
-                tags=["scam", "family-in-distress", "vi"],
             ))
 
         invest = match_phrases(text, self._INVEST)
@@ -390,8 +382,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 sender=has_sender_anom,
             )
             sev = self._scale(signals, floor=Severity.LOW)
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_INVESTMENT_CRYPTO",
                 severity=sev,
                 title="Mồi nhử đầu tư, tiền ảo 'cam kết lợi nhuận'",
@@ -404,7 +395,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.7,
                 recommendation="Bỏ qua lời mời đầu tư không mong đợi; kiểm tra 'sàn' hay 'công ty môi giới' trong danh sách được cấp phép của Ủy ban Chứng khoán Nhà nước trước khi tham gia.",
-                tags=["scam", "investment", "crypto"],
             ))
 
         prize = match_phrases(text, self._PRIZE)
@@ -414,8 +404,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 credential=has_cred, sender=has_sender_anom,
             )
             sev = self._scale(signals, floor=Severity.LOW)
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_PRIZE_LOTTERY",
                 severity=sev,
                 title="Mồi nhử trúng thưởng, xổ số, thẻ quà tặng",
@@ -428,7 +417,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.65,
                 recommendation="Không thể trúng giải mà mình chưa từng tham gia. Đừng bấm link hay cung cấp thông tin cá nhân, thông tin thanh toán.",
-                tags=["scam", "prize", "lottery"],
             ))
 
         tech = match_phrases(text, self._TECH)
@@ -438,8 +426,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 phone=bool(artifact.phones), sender=has_sender_anom,
             )
             sev = self._scale(signals, floor=Severity.LOW)
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_TECH_SUPPORT",
                 severity=sev,
                 title="Giả hỗ trợ kỹ thuật, dọa 'thiết bị bị nhiễm virus'",
@@ -452,15 +439,13 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.65,
                 recommendation="Hãng thật không tự liên hệ báo máy bạn nhiễm virus. Đừng gọi số đó hay cho người lạ điều khiển máy từ xa.",
-                tags=["scam", "tech-support"],
             ))
 
         romance = match_phrases(text, self._ROMANCE)
         if romance:
             signals = dict(script=True, money=has_money, urgency=has_urgency)
             sev = Severity.MEDIUM if has_money else Severity.LOW
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_ROMANCE",
                 severity=sev,
                 title="Kịch bản lừa tình (tán tỉnh rồi hỏi tiền)",
@@ -473,7 +458,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.6,
                 recommendation="Không bao giờ gửi tiền cho người chưa gặp mặt. Tìm ảnh của họ bằng Google Hình ảnh để xem có bị lấy ảnh người khác không.",
-                tags=["scam", "romance"],
             ))
 
         job = match_phrases(text, self._JOB)
@@ -483,8 +467,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 handle=bool(artifact.handles), sender=has_sender_anom,
             )
             sev = self._scale(signals, floor=Severity.LOW)
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_FAKE_JOB",
                 severity=sev,
                 title="Tuyển dụng giả (việc nhẹ lương cao, cho mượn tài khoản)",
@@ -497,7 +480,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.6,
                 recommendation="Đừng nhận việc cho tiền đi qua tài khoản của bạn. Tự xác minh nhà tuyển dụng qua kênh khác.",
-                tags=["scam", "fake-job", "money-mule"],
             ))
 
         rental_deposit = match_phrases(text, self._RENTAL_DEPOSIT) if _PROPERTY.search(fold_vi(text)[0]) else []
@@ -506,8 +488,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
         if rental_no_view:
             signals = dict(script=True, money=has_money, urgency=has_urgency)
             sev = Severity.MEDIUM if has_money else Severity.LOW
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_FAKE_RENTAL",
                 severity=sev,
                 title="Đòi cọc thuê nhà nhưng không cho xem nhà",
@@ -520,14 +501,12 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 },
                 confidence=0.6,
                 recommendation="Chỉ cọc sau khi bạn hoặc người quen đã tới xem nhà, và ghi khoản cọc vào giấy tờ có tên, số điện thoại của chủ nhà.",
-                tags=["scam", "fake-rental"],
             ))
 
         promise = match_phrases(text, self._LOAN_PROMISE)
         upfront = match_phrases(text, self._UPFRONT)
         if promise:
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_LOAN_UPFRONT",
                 severity=Severity.HIGH if upfront else Severity.LOW,
                 title="Bao duyệt trả góp nhưng đòi tiền trước" if upfront else "Hứa bao duyệt trả góp cho nợ xấu",
@@ -543,13 +522,11 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                                            **{p: "Đòi đưa tiền trước để được duyệt" for p in upfront}}},
                 confidence=0.85 if upfront else 0.5,
                 recommendation="Không đưa tiền trước để 'bao duyệt'. Chỉ trả khi đã cầm máy và hợp đồng trả góp có tên công ty tài chính thật.",
-                tags=["scam", "advance-fee", "installment"],
             ))
 
         warning = match_phrases(text, self._WARNING)
         if warning:
-            findings.append(self._make(
-                artifact,
+            findings.append(self.finding(
                 id="SCAM_COMMUNITY_WARNING",
                 severity=Severity.MEDIUM if len(warning) >= 2 else Severity.LOW,
                 title="Có người cảnh báo về bên này",
@@ -560,7 +537,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 evidence={"matched_phrases": warning},
                 confidence=0.6,
                 recommendation="Tìm tên, số điện thoại, tài khoản của bên này kèm từ 'lừa đảo' và đọc các phản ánh khác.",
-                tags=["scam", "community-report"],
             ))
 
         if artifact.source_type in (SourceType.URL, SourceType.WEB, SourceType.SOCIAL):
@@ -583,8 +559,7 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 lines.setdefault(start, " ".join(nfc[start:end if end >= 0 else len(nfc)].split())[:200])
         if hits < 3 or len(kinds) < 2:
             return []
-        return [self._make(
-            artifact,
+        return [self.finding(
             id="SCAM_PAGE_COMPLAINTS",
             severity=Severity.HIGH if hits >= 6 and len(lines) >= 3 else Severity.MEDIUM,
             title=f"Bình luận, đánh giá có {hits} lần tố lừa đảo hoặc không nhận được hàng",
@@ -596,7 +571,6 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             evidence={"hits": hits, "lines": len(lines), "samples": list(lines.values())[:5]},
             confidence=0.7,
             recommendation="Đọc kỹ các bình luận này và tìm thêm phản ánh về người bán trước khi chuyển tiền.",
-            tags=["scam", "community-report", "reviews"],
         )]
 
     @staticmethod
@@ -647,16 +621,11 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
                 notes.append(f"short-code:{raw.strip()}")
         return notes
 
-    def _make(self, artifact: EmailArtifact, **kw) -> Finding:
-        mobile = artifact.source_type in (SourceType.CHAT, SourceType.SOCIAL)
-        return self.finding(**kw, attack_technique="T1660" if mobile else "T1566.002", defense_ref="D3-MA")
-
     def _qr_findings(self, artifact: EmailArtifact) -> list[Finding]:
         qr_urls = [u for u in artifact.urls if u.source == "qr"]
         if not qr_urls:
             return []
-        return [self._make(
-            artifact,
+        return [self.finding(
             id="SCAM_QR_URL",
             severity=Severity.MEDIUM,
             title="Mã QR trong ảnh dẫn ra một link (có thể là lừa qua QR)",
@@ -666,5 +635,4 @@ class ScamPatternsAnalyzer(BaseAnalyzer):
             evidence={"qr_urls": [defang(u.href) for u in qr_urls]},
             confidence=0.6,
             recommendation="Đừng quét mã QR. Đọc kỹ địa chỉ đích trước khi tin.",
-            tags=["scam", "qr", "quishing"],
         )]

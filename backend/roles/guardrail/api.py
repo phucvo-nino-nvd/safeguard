@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -75,7 +76,7 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
             raise HTTPException(status_code=404, detail="không tìm thấy ảnh")
         raw = Path(att["bytes_ref"]).read_bytes()
         artifact = EmailArtifact.model_validate_json(saved)
-        sha = artifact.image_sha256 or att.get("sha256") or ""
+        sha = artifact.image_sha256 or hashlib.sha256(raw).hexdigest()
         status, detail, pages = reverse_image(raw, sha)
         artifact.product_photo = True
         artifact.image_web = {"status": status, "detail": detail, "pages": pages}

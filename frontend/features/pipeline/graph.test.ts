@@ -43,7 +43,7 @@ test('intake leaves: link titled by its site, image notes its text blocks, faile
 
 test('tree branches are the backend stages; leaves are the services each stage called', () => {
 	const ev = [
-		{ evidence_id: 'a1', file: 'chat.jpg', facts: ['Giá 9tr', 'Cọc 2tr'], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: ['Đòi cọc trước'] }, { name: 'header_forensics', status: 'degraded' as const, found: [] }] },
+		{ evidence_id: 'a1', file: 'chat.jpg', facts: ['Giá 9tr', 'Cọc 2tr'], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: ['Đòi cọc trước'] }] },
 		{ evidence_id: 'a3', file: 'pasted text', facts: [], tools: [{ name: 'scam_patterns', status: 'ok' as const, found: [] }, { name: 'web_live', status: 'error' as const, found: [] }] },
 	];
 	const tree = buildTree({ inputs, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a: { ...a, evidence: ev } });

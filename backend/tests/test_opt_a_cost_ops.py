@@ -193,7 +193,6 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
     png = _mini_png()
     art = intake_main.ingest_image(png, SourceType.CHAT, cfg)
     assert art.ocr_engine == "datalab_fallback"
-    assert any("Datalab" in w or "fallback" in w for w in art.parse_warnings)
     assert datalab_calls == 1
 
     art_skip = intake_main.ingest_image(png, SourceType.CHAT, cfg, skip_cloud_ocr=True)

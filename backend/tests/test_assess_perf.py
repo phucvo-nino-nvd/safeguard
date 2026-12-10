@@ -24,7 +24,7 @@ def _setup_case(tmp_path, facts: TransactionFacts | None = None):
     sid = store.create_session("test")["id"]
     store.add_attachment(sid, "e1", "chat.txt", "text", text="Bán ThinkPad T14 giá 5.200.000đ")
     if facts is not None:
-        store.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+        store.add_facts(sid, facts.model_dump_json())
     return cfg, store, sid
 
 

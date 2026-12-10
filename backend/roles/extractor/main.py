@@ -376,5 +376,5 @@ def extract_session(store, session_id: str, client, model: Optional[str], only: 
     fresh = only or (set(evidence) - set(previous.based_on) if previous else None)
     facts = extract(evidence, client, model=model, previous=previous, fresh=fresh)
     facts.scam_signals, facts.scam_model = judge_scams(evidence, settings.effective())
-    saved = store.add_facts(session_id, facts.based_on, facts.model_dump_json(), facts.model)
+    saved = store.add_facts(session_id, facts.model_dump_json())
     return {**saved, "facts": facts}

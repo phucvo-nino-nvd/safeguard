@@ -16,7 +16,7 @@ from common.domains import (
     registered_domain,
     subdomain_labels,
 )
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import EmailArtifact, UrlItem
 from common.textutils import ascii_skeleton, defang, levenshtein
 
@@ -33,7 +33,6 @@ _PERCENT_HEX_RE = re.compile(r"%[0-9a-fA-F]{2}")
 class UrlAnalyzer(BaseAnalyzer):
 
     name = "url_analyzer"
-    category = Category.URL
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         findings: list[Finding] = self._expand_shortlinks(artifact, config)
@@ -69,7 +68,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     title=f"Link rút gọn {link} dẫn tới {urlsplit(landing).hostname}",
                     description="Chỉ hỏi dịch vụ rút gọn link, không mở trang đích.",
                     evidence={"link": link, "landing": landing, "host": reg}, confidence=1.0,
-                    tags=["url", "shortener", "expanded"],
                 ))
             else:
                 out.append(self.finding(
@@ -77,7 +75,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     title=f"Không mở được link rút gọn {link}",
                     description=landing or "Tìm kiếm web đang tắt.",
                     evidence={"link": link, "status": status, "error": landing}, confidence=1.0,
-                    tags=["url", "shortener", "degraded"],
                 ))
         return out
 
@@ -109,7 +106,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "scheme": scheme},
                 confidence=0.85,
                 recommendation="Đừng mở. Chỉ kiểm tra nội dung trong môi trường cách ly.",
-                tags=["url", "scheme", scheme],
             ))
             return out
 
@@ -137,7 +133,6 @@ class UrlAnalyzer(BaseAnalyzer):
                           "subdomain_labels": subs, "brands_matched": matched_brands},
                 confidence=0.9,
                 recommendation=f"Coi đây là giả mạo {matched_brands[0]}. Đừng nhập thông tin đăng nhập.",
-                tags=["url", "brand-spoof", "credential-capture", matched_brands[0]],
             ))
 
         if is_punycode(host):
@@ -151,7 +146,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "ascii_skeleton": skel},
                 confidence=0.6,
                 recommendation="Giải mã tên miền và so với thương hiệu mà nó đang nhái.",
-                tags=["url", "idn", "punycode", "homoglyph"],
             ))
 
         if reg and reg_skel and reg_skel != reg and not brand_owned:
@@ -168,7 +162,6 @@ class UrlAnalyzer(BaseAnalyzer):
                               "ascii_skeleton": reg_skel, "brand": hit},
                     confidence=0.85,
                     recommendation=f"Coi đây là giả mạo {hit}. Chặn và báo cáo.",
-                    tags=["url", "homoglyph", "brand-spoof", hit],
                 ))
 
         if not brand_owned:
@@ -187,7 +180,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 recommendation=(
                     "Bật tính năng mở link rút gọn an toàn (bật Tìm kiếm web) để xem địa chỉ đích."
                 ),
-                tags=["url", "shortener", "wrapper"],
             ))
 
         out.extend(self._anatomy(url, host, subs, base_ev))
@@ -219,7 +211,6 @@ class UrlAnalyzer(BaseAnalyzer):
                       "href_host": host, "href_domain": reg},
             confidence=0.95,
             recommendation="Đừng bấm. Link không đi tới nơi nó ghi.",
-            tags=["url", "href-mismatch", "deception"],
         )]
 
     def _typosquat(
@@ -247,7 +238,6 @@ class UrlAnalyzer(BaseAnalyzer):
                               "edit_distance": dist},
                     confidence=0.8,
                     recommendation=f"So với tên miền thật của {brand} trước khi tin.",
-                    tags=["url", "typosquat", "lookalike", brand],
                 )]
         return []
 
@@ -270,7 +260,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "is_private": priv},
                 confidence=0.6,
                 recommendation="Đừng tin link IP trần từ người lạ.",
-                tags=["url", "ip-host", *(["private-ip"] if priv else [])],
             ))
 
         authority = self._authority(href)
@@ -286,7 +275,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "userinfo": userinfo},
                 confidence=0.85,
                 recommendation="Đọc địa chỉ nằm BÊN PHẢI dấu '@'. Phần còn lại là ngụy trang.",
-                tags=["url", "userinfo", "deception"],
             ))
 
         if len(subs) >= 4:
@@ -299,7 +287,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 ),
                 evidence={**base_ev, "host": host, "subdomain_labels": subs},
                 confidence=0.5,
-                tags=["url", "subdomains"],
             ))
 
         port = self._port(href)
@@ -314,7 +301,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 ),
                 evidence={**base_ev, "host": host, "port": port, "scheme": scheme},
                 confidence=0.45,
-                tags=["url", "port"],
             ))
 
         if _PERCENT_HEX_RE.search(host):
@@ -327,7 +313,6 @@ class UrlAnalyzer(BaseAnalyzer):
                 ),
                 evidence={**base_ev, "host": host},
                 confidence=0.6,
-                tags=["url", "obfuscation", "encoding"],
             ))
         return out
 
@@ -349,7 +334,6 @@ class UrlAnalyzer(BaseAnalyzer):
                       "lure_tokens": tokens},
             confidence=0.5,
             recommendation="Đừng tin các tên miền chung chung kiểu xác minh tài khoản.",
-            tags=["url", "lure", "credential-capture"],
         )]
 
     def _resolve_redirects(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
@@ -388,7 +372,7 @@ class UrlAnalyzer(BaseAnalyzer):
                             title="Không mở được chuỗi chuyển hướng",
                             description=f"Không phân giải được tên miền '{host}'.",
                             evidence={"href": fanged, "error": "unresolvable"},
-                            confidence=1.0, tags=["url", "redirect", "network-error"],
+                            confidence=1.0,
                         ))
                         blocked = ("error", host)
                     break
@@ -400,7 +384,7 @@ class UrlAnalyzer(BaseAnalyzer):
                         title="Không mở được chuỗi chuyển hướng",
                         description=f"Hỏi địa chỉ của link thất bại: {type(exc).__name__}.",
                         evidence={"href": fanged, "error": type(exc).__name__},
-                        confidence=1.0, tags=["url", "redirect", "network-error"],
+                        confidence=1.0,
                     ))
                     blocked = ("error", host)
                     break
@@ -423,7 +407,6 @@ class UrlAnalyzer(BaseAnalyzer):
                     evidence={"href": fanged, "blocked_host": blocked[1]},
                     confidence=0.8,
                     recommendation="Chỉ mở link này trong môi trường cách ly.",
-                    tags=["url", "redirect", "ssrf", "blocked"],
                 ))
             elif blocked and blocked[0] == "host":
                 out.append(self.finding(
@@ -433,7 +416,7 @@ class UrlAnalyzer(BaseAnalyzer):
                         f"Chuỗi chuyển hướng cố đi tới '{blocked[1]}', không nằm trong danh sách được phép, nên dừng ở đó."
                     ),
                     evidence={"href": fanged, "blocked_host": blocked[1]},
-                    confidence=0.5, tags=["url", "redirect", "allowlist"],
+                    confidence=0.5,
                 ))
 
             if excessive:
@@ -442,7 +425,7 @@ class UrlAnalyzer(BaseAnalyzer):
                     title="Link chuyển hướng quá nhiều lần",
                     description=(f"Link chuyển hướng quá {ucfg.max_redirects} lần, vượt giới hạn."),
                     evidence={"href": fanged, "max_redirects": ucfg.max_redirects},
-                    confidence=0.6, tags=["url", "redirect"],
+                    confidence=0.6,
                 ))
 
             if final_host and final_host != host0 and not blocked:
@@ -456,7 +439,6 @@ class UrlAnalyzer(BaseAnalyzer):
                               "landing_domain": registered_domain(final_host)},
                     confidence=0.7,
                     recommendation="Đánh giá địa chỉ đích, không phải link bọc ngoài.",
-                    tags=["url", "redirect", "landing"],
                 ))
         return out
 

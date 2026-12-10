@@ -7,7 +7,7 @@ from detectors.platform_verify import (
     generate_permutations,
 )
 from common.config import Config
-from common.schema import Category, Severity
+from common.schema import Severity
 from common.schema import SourceType, UrlItem
 from roles.extractor.parser import parse_file
 from roles.extractor.intake import ingest_text
@@ -56,12 +56,9 @@ def test_spoofed_paypal_impersonation_high():
     assert imp, "expected a BRAND_IMPERSONATION finding"
     f = imp[0]
     assert f.severity == Severity.HIGH
-    assert f.category == Category.BRAND
     assert f.evidence["evoked_brand"] == "paypal"
     assert f.evidence["registrable_domain"] == "secure-verify-desk.com"
     assert "paypal.com" in f.evidence["official_domains"]
-    assert f.attack_technique == "T1656"
-    assert f.defense_ref == "D3-HD"
     assert "[.]" in f.evidence["url"]
 
 
@@ -107,7 +104,6 @@ def test_typosquat_fires_on_leet_lookalike():
     t = _by_id(findings, "BRAND_TYPOSQUAT")[0]
     assert t.severity == Severity.HIGH
     assert t.evidence["official_domain"] == "paypal.com"
-    assert t.attack_technique == "T1656"
 
 
 def test_benign_transactional_no_high():
@@ -115,7 +111,6 @@ def test_benign_transactional_no_high():
     findings = _run(art)
     assert not any(Severity(f.severity).rank >= Severity.HIGH.rank for f in findings), \
         f"benign message produced high findings: {_ids(findings)}"
-    assert all(f.category == Category.BRAND for f in findings)
 
 
 def test_missing_dataset_emits_info(tmp_path):

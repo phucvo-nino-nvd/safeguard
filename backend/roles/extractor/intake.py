@@ -101,9 +101,7 @@ def _artifact_from_text(
     image_sha256: Optional[str] = None,
     ocr_engine: Optional[str] = None,
     ocr_confidence: Optional[float] = None,
-    ocr_theme: Optional[str] = None,
     sender: Optional[str] = None,
-    raw_size: int = 0,
 ) -> EmailArtifact:
     ent = extract_entities(text)
     seed = (image_sha256 or "") + text
@@ -120,10 +118,7 @@ def _artifact_from_text(
         image_sha256=image_sha256,
         ocr_engine=ocr_engine,
         ocr_confidence=ocr_confidence,
-        ocr_theme=ocr_theme,
         sender_hint=sender,
-        raw_size=raw_size,
-        parse_warnings=([] if ocr_engine or source_type == SourceType.URL else ["no OCR engine used (text supplied directly)"]),
     )
 
 
@@ -144,11 +139,11 @@ def looks_like_product(artifact: EmailArtifact) -> bool:
 
 
 def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailArtifact:
-    return _artifact_from_text(text, source_type, raw_size=len(text.encode("utf-8", "ignore")))
+    return _artifact_from_text(text, source_type)
 
 
 def ingest_url(url: str) -> EmailArtifact:
-    art = _artifact_from_text(url, SourceType.URL, raw_size=len(url))
+    art = _artifact_from_text(url, SourceType.URL)
     if not art.urls:
         art.urls = [_url_item(url, "user")]
     return art
@@ -187,11 +182,8 @@ def ingest_image(
     sender = sender_hint(ocr.tokens, height)
     artifact = _artifact_from_text(
         ocr.text, source_type, image_sha256=image_sha256,
-        ocr_engine=ocr.engine, ocr_confidence=ocr.mean_confidence, ocr_theme=ocr.theme,
-        sender=sender, raw_size=len(data),
+        ocr_engine=ocr.engine, ocr_confidence=ocr.mean_confidence, sender=sender,
     )
-    if ocr.warnings:
-        artifact.parse_warnings.extend(ocr.warnings)
     artifact.turns = [ChatTurn(side=s, text=t) for s, t in chat_turns(ocr.tokens, width)]
     if width and height:
         artifact.ocr_boxes = [OcrBox(text=t.text, x=round(t.bbox[0] / width, 4), y=round(t.bbox[1] / height, 4),
@@ -212,7 +204,6 @@ def _merge_vietqr(artifact: EmailArtifact, qr_strings: list[str]) -> list[str]:
         for q in artifact.vietqr
     }
     remaining: list[str] = []
-    added = 0
     for s in qr_strings:
         parsed = parse_vietqr(s)
         if parsed is None:
@@ -222,9 +213,6 @@ def _merge_vietqr(artifact: EmailArtifact, qr_strings: list[str]) -> list[str]:
         if key not in existing:
             artifact.vietqr.append(parsed)
             existing.add(key)
-            added += 1
-    if added:
-        artifact.parse_warnings.append(f"{added} VietQR payment code(s) decoded")
     return remaining
 
 
@@ -232,7 +220,6 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
     if not qr_strings:
         return
     existing = {u.href for u in artifact.urls}
-    added = 0
     for s in qr_strings:
         candidates = extract_entities(s)["urls"]
         if not candidates and ("://" in s or "." in s):
@@ -243,9 +230,6 @@ def _merge_qr_urls(artifact: EmailArtifact, qr_strings: list[str]) -> None:
                 continue
             artifact.urls.append(item)
             existing.add(item.href)
-            added += 1
-    if added:
-        artifact.parse_warnings.append(f"{added} URL(s) recovered from QR code(s)")
 
 
 def refresh_entities(artifact: EmailArtifact) -> EmailArtifact:

@@ -9,7 +9,7 @@ import roles.extractor.main as ex
 from common.schema import AnalysisResult, CaseVerdict, Check
 from common.config import Config
 from roles.guardrail.rules import detect_transaction
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import Fact, ManipulationCue, TransactionFacts
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
@@ -41,18 +41,16 @@ def _case(tmp_path, facts: TransactionFacts, texts: dict[str, str], cached_resul
         st.add_attachment(sid, eid, f"{eid}.txt", "text", text=text)
         if cached_results and eid in cached_results:
             st.set_result_json(sid, eid, cached_results[eid].model_dump_json())
-    st.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+    st.add_facts(sid, facts.model_dump_json())
     return cfg, st, sid
 
 
 def _addr_result(eid: str, *, check: str = "geocode", status: str = "ok") -> AnalysisResult:
     return AnalysisResult(
-        artifact_ref=eid,
         findings=[
             Finding(
                 id="INTEL_ADDRESS",
                 analyzer="threat_intel",
-                category=Category.INTEL,
                 severity=Severity.INFO,
                 title="Địa chỉ cửa hàng",
                 description="Kết quả kiểm tra địa chỉ",
@@ -96,11 +94,11 @@ def test_trusted_shop_small_hold_deposit_softens_to_low_risk(tmp_path):
     )
     try:
         assessment = am.assess_case(st, sid, cfg)
-        gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, assessment.findings)
+        gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in assessment.reasons])
     finally:
         st.close()
 
-    assert not any(f.severity in ("high", "critical") for f in assessment.findings)
+    assert not any(f.severity in ("high", "critical") for f in assessment.reasons)
     assert gate is not None and gate.action == "verify_and_cap"
 
 
@@ -229,11 +227,11 @@ def test_lodging_personal_account_and_urgent_deposit_raise_high_risk(tmp_path):
     )
     try:
         assessment = am.assess_case(st, sid, cfg)
-        gate = am.transfer_gate(st, sid, CaseVerdict.SUSPICIOUS, assessment.findings)
+        gate = am.transfer_gate(st, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons])
     finally:
         st.close()
 
-    assert any(f.severity in ("high", "critical") for f in assessment.findings)
+    assert any(f.severity in ("high", "critical") for f in assessment.reasons)
     assert gate is not None
     reason_quotes = {
         loc.quote
@@ -335,7 +333,6 @@ def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     f_pressure = Finding(
         id="TXN_PRESSURE",
         analyzer="transaction",
-        category=Category.SCAM,
         severity=Severity.LOW,
         title="Hối thúc chốt nhanh",
         description="...",
@@ -345,7 +342,6 @@ def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     f_se_dup = Finding(
         id="TXN_SE_TIME_PRESSURE",
         analyzer="transaction",
-        category=Category.SCAM,
         severity=Severity.MEDIUM,
         title="Ép quyết định gấp",
         description="...",
@@ -358,7 +354,6 @@ def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     f_se_distinct = Finding(
         id="TXN_SE_TIME_PRESSURE",
         analyzer="transaction",
-        category=Category.SCAM,
         severity=Severity.MEDIUM,
         title="Ép quyết định gấp",
         description="...",
@@ -368,7 +363,6 @@ def test_drop_overlaps_deduplicates_family_and_respects_distinct_phrases():
     f_content_urg = Finding(
         id="CONTENT_URGENCY",
         analyzer="content_nlp",
-        category=Category.CONTENT,
         severity=Severity.MEDIUM,
         title="Ngôn ngữ thúc ép",
         description="...",

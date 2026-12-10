@@ -18,9 +18,6 @@ from roles.investigator.main import case_steps
 from roles.investigator.tools import call_tool, enabled_tools
 
 
-_SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
-
-
 def build_memory(store: SessionStore, sid: str) -> list[dict]:
     raw_msgs = [m for m in store.get_messages(sid)[-16:] if m["role"] in ("user", "assistant", "tool")]
     while raw_msgs and raw_msgs[0]["role"] == "tool":
@@ -252,16 +249,11 @@ class Assistant:
         return CaseAssessment.model_validate_json((yield from case_steps(self.store, session_id, config)))
 
     def _case_context(self, a: CaseAssessment, attachments: list[dict]) -> dict:
-        def _sev(f):
-            return f.severity if isinstance(f.severity, str) else f.severity.value
-
-        top = sorted((f for f in a.findings if _sev(f) != "info"),
-                     key=lambda f: _SEV_RANK.get(_sev(f), 0), reverse=True)[:6]
         case = {
             "verdict": a.verdict.value if a.verdict else None,
             "summary": a.summary,
-            "findings": [{"id": f.id, "severity": _sev(f), "title": f.title,
-                          "quotes": [c["quote"] for c in f.evidence.get("facts", [])]} for f in top],
+            "findings": [{"id": r.finding_id, "severity": r.severity, "title": r.title,
+                          "quotes": [w.quote for w in r.where if w.quote]} for r in a.reasons[:6]],
             "unknown_facts": [_UNKNOWN.get(m, m) for m in a.missing], "not_checked": a.not_checked,
             "facts_stale": a.facts_stale,
             "checks": [c.model_dump() for c in a.checks],

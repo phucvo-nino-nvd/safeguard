@@ -36,8 +36,6 @@ def test_parcel_smishing_high():
     assert f.evidence["matched_phrases"], "must surface the matched script phrases"
     assert any("tạm giữ" in p or "hải quan" in p for p in f.evidence["matched_phrases"])
     assert any("hxxps://" in x or "[.]" in x for x in f.evidence["links_defanged"])
-    assert f.attack_technique == "T1660"
-    assert f.defense_ref == "D3-MA"
 
 
 def test_parcel_offbrand_domain_detected():
@@ -55,7 +53,6 @@ def test_family_in_distress_high():
     assert f.evidence["kinship_claim"] or f.evidence["new_number_opener"]
     assert f.evidence["money_terms"], "the transfer/amount ask must be captured"
     assert f.evidence["secrecy_plea"], "'đừng nói với bố' must be captured"
-    assert f.attack_technique == "T1660"
 
 
 def test_family_in_distress_new_number_captured():

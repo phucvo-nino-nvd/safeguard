@@ -271,7 +271,7 @@ def conclude(store: SessionStore, session_id: str, base: CaseAssessment, result:
         "summary": grounded[0]["text"] if grounded else _SUMMARY[verdict],
         "agent": AgentConclusion(reasons=grounded, tools_called=result.get("tools_called") or [],
                                  floors_applied=result.get("floors_applied") or []),
-        "transfer_gate": transfer_gate(store, session_id, verdict, base.findings)})
+        "transfer_gate": transfer_gate(store, session_id, verdict, [r.finding_id for r in base.reasons])})
 
 
 def case_steps(store: SessionStore, session_id: str, config: Config, *, tools=None, llm=None):

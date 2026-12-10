@@ -7,7 +7,7 @@ import roles.extractor.scam_judge as sj
 import roles.extractor.main as em
 from common.config import Config
 from roles.guardrail.rules import detect_transaction
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import ScamSignal, TransactionFacts
 
 
@@ -45,7 +45,7 @@ def test_only_confident_signals_become_findings():
 
 
 def _kw(fid, sev=Severity.HIGH):
-    return Finding(id=fid, analyzer="scam_patterns", category=Category.SCAM, severity=sev, title="t", description="d")
+    return Finding(id=fid, analyzer="scam_patterns", severity=sev, title="t", description="d")
 
 
 def test_keyword_guesses_drop_once_judged_and_are_capped_otherwise():
@@ -67,7 +67,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
     st.connect()
     sid = st.create_session()["id"]
     st.add_attachment(sid, "e1", "e1.txt", "text", text="Cọc 8tr mình gửi chìa khoá")
-    st.add_facts(sid, ["e1"], TransactionFacts(based_on=["e1"]).model_dump_json(), "m")
+    st.add_facts(sid, TransactionFacts(based_on=["e1"]).model_dump_json())
     calls = []
     monkeypatch.setattr(em, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
     am._ensure_judged(st, sid, cfg)
@@ -89,9 +89,9 @@ def test_a_pasted_link_is_analyzed_alone_not_with_every_link_on_its_page(tmp_pat
     art = ingest_text("https://www.agoda.com/hotel\nĐặt phòng https://careersatagoda.com https://app.appsflyer.com/x", SourceType.URL)
     assert len(art.urls) == 3
     st.add_attachment(sid, art.artifact_id, "link", "url", text="https://www.agoda.com/hotel\nĐặt phòng",
-                      artifact_json=art.model_dump_json(), result_json=am.AnalysisResult(artifact_ref="x").model_dump_json())
+                      artifact_json=art.model_dump_json(), result_json=am.AnalysisResult().model_dump_json())
     seen = []
-    monkeypatch.setattr(am, "analyze_artifact", lambda a, c: seen.append([u.href for u in a.urls]) or am.AnalysisResult(artifact_ref=a.artifact_id))
+    monkeypatch.setattr(am, "analyze_artifact", lambda a, c: seen.append([u.href for u in a.urls]) or am.AnalysisResult())
     att = st.get_attachments(sid)[0]
     am._evidence_result(st, sid, att, cfg)
     am._evidence_result(st, sid, st.get_attachments(sid)[0], cfg)

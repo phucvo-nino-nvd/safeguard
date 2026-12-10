@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from common.config import load_config
 from common.schema import EmailArtifact, UrlItem
-from roles.extractor.parser import _url_parts, parse_bytes
+from roles.extractor.parser import _url_parts
 from detectors.url_analyzer import UrlAnalyzer
 
 CFG = load_config()
@@ -59,11 +59,3 @@ def test_redirect_resolution_follows_the_network_switch():
     assert not any(f.id.startswith("URL_REDIRECT") for f in AZ.analyze(art, off))
     on = {f.id: f.severity for f in AZ.analyze(art, CFG) if f.id.startswith("URL_REDIRECT")}
     assert on == {"URL_REDIRECT_ERROR": "info"}
-
-
-def test_mixed_timezone_received_chain_parses():
-    raw = (b"Received: from a by b; Wed, 01 Jan 2020 10:00:00 +0000\r\n"
-           b"Received: from c by d; Wed, 01 Jan 2020 09:00:00 -0000\r\n"
-           b"From: x@y.com\r\nSubject: hi\r\n\r\nbody\r\n")
-    art = parse_bytes(raw)
-    assert art.received_chain[0].delay_seconds == 3600.0

@@ -40,7 +40,6 @@ export type Assessment = {
 	not_checked: string[];
 	checks?: Check[];
 	transfer_gate?: TransferGate | null;
-	findings?: { analyzer: string; title: string; severity: Severity }[];
 };
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };

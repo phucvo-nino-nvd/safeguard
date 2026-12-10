@@ -71,7 +71,7 @@ def _case(tmp_path, texts=(SCAM,)):
     for i, t in enumerate(texts, 1):
         st.add_attachment(sid, f"e{i}", f"f{i}.txt", "text", text=t)
         ids.append(f"e{i}")
-    st.add_facts(sid, ids, TransactionFacts(based_on=ids).model_dump_json(), "m")
+    st.add_facts(sid, TransactionFacts(based_on=ids).model_dump_json())
     return cfg, st, sid
 
 

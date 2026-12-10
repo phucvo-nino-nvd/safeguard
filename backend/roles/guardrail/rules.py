@@ -12,7 +12,7 @@ from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
 from detectors.threat_intel import ThreatIntelAnalyzer
 from detectors.url_analyzer import UrlAnalyzer
 from detectors.web_live import WebLiveAnalyzer
-from common.schema import AuthorshipResult, Category, Check, Finding, Severity
+from common.schema import Check, Finding, Severity
 from common.schema import Fact, TransactionFacts
 from common.schema import EmailArtifact
 from common.vietqr import format_vietqr_line, format_vnd
@@ -106,12 +106,11 @@ def detect(
     artifact: EmailArtifact,
     config: Config,
     analyzers: Optional[Sequence[BaseAnalyzer]] = None,
-) -> tuple[list[Finding], dict[str, str], Optional[AuthorshipResult]]:
+) -> tuple[list[Finding], dict[str, str]]:
     analyzers = list(analyzers) if analyzers is not None else [cls() for cls in ANALYZER_CLASSES]
 
     findings: list[Finding] = []
     status: dict[str, str] = {}
-    authorship: Optional[AuthorshipResult] = None
 
     for az in analyzers:
         if not az.is_enabled(config):
@@ -127,7 +126,7 @@ def detect(
         status[az.name] = _status_from_findings(produced)
 
     _apply_ocr_confidence(artifact, findings, config)
-    return findings, status, authorship
+    return findings, status
 
 
 def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], config: Config) -> None:
@@ -143,7 +142,7 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
                 f.confidence = round(f.confidence * damp, 4)
     if conf < hi:
         findings.append(Finding(
-            id="OCR_LOW_CONFIDENCE", analyzer="ocr_ingest", category=Category.OTHER,
+            id="OCR_LOW_CONFIDENCE", analyzer="ocr_ingest",
             severity=Severity.INFO,
             title="Chữ trong ảnh đọc không rõ, kết quả có thể chưa chính xác",
             description=(
@@ -151,7 +150,7 @@ def _apply_ocr_confidence(artifact: EmailArtifact, findings: list[Finding], conf
             ),
             evidence={"ocr_confidence": round(conf, 3), "ocr_engine": artifact.ocr_engine,
                       "damping": round(damp, 3)},
-            confidence=1.0, tags=["ocr", "quality"],
+            confidence=1.0,
         ))
 
 
@@ -172,9 +171,9 @@ def _cite(*facts: Fact) -> list[dict]:
 
 def _txn(id: str, severity: Severity, title: str, description: str, facts: list[Fact], *,
          confidence: float, recommendation: str, **evidence) -> Finding:
-    return Finding(id=id, analyzer="transaction", category=Category.SCAM, severity=severity,
+    return Finding(id=id, analyzer="transaction", severity=severity,
                    title=title, description=description, evidence={"facts": _cite(*facts), **evidence},
-                   confidence=confidence, recommendation=recommendation, tags=["transaction"])
+                   confidence=confidence, recommendation=recommendation)
 
 
 def _names_match(holder: str, seller: str) -> bool:
@@ -893,7 +892,7 @@ def exploration_finding(nodes: list[dict]) -> Optional[Finding]:
     severe = any((n.get("review") or {}).get("category") in RISKY_CATEGORIES
                  or (n.get("review") or {}).get("risk") == "high" for n in hits)
     return Finding(
-        id="LINKED_CONTENT_RISK", analyzer="explore", category=Category.WEB,
+        id="LINKED_CONTENT_RISK", analyzer="explore",
         severity=Severity.HIGH if severe else Severity.MEDIUM,
         title=f"{len(hits)} trang hoặc ảnh liên kết có dấu hiệu rủi ro",
         description="Hệ thống đã lần theo các link và ảnh người bán đưa (và link, ảnh bên trong chúng). "
@@ -902,5 +901,4 @@ def exploration_finding(nodes: list[dict]) -> Optional[Finding]:
         evidence={"items": [{"value": n["value"], "depth": n["depth"], "label": _label(n)} for n in hits]},
         confidence=0.7,
         recommendation="Xem bước 'Điều tra sâu' trong workflow để biết từng trang và ảnh đã kiểm tra trước khi chuyển tiền.",
-        tags=["explore", "linked-content"],
     )

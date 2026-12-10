@@ -196,7 +196,6 @@ def ingest_audio(data: bytes, filename: str, config: Config, *, content_type: st
 
     return EmailArtifact(
         artifact_id=hashlib.sha256(data).hexdigest()[:16],
-        source_path=filename,
         source_format="audio",
         source_type=SourceType.AUDIO,
         body_text=plain_text,
@@ -206,6 +205,4 @@ def ingest_audio(data: bytes, filename: str, config: Config, *, content_type: st
         handles=ent["handles"],
         emails=ent["emails"],
         turns=turns,
-        raw_size=len(data),
-        parse_warnings=["audio transcribed via OpenRouter multimodal STT"],
     )

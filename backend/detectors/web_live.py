@@ -18,7 +18,7 @@ from common.runtime import cache_get, cache_set, http_get
 from detectors.base import BaseAnalyzer
 from common.config import Config
 from common.domains import email_domains, is_ip, is_private_ip, registered_domain
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import EmailArtifact
 from common.textutils import defang
 
@@ -151,7 +151,6 @@ def _try_b64(value: str) -> Optional[str]:
 class WebLiveAnalyzer(BaseAnalyzer):
 
     name = "web_live"
-    category = Category.WEB
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         cfg = config.web_live
@@ -210,8 +209,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             ),
             evidence={"href": defang(href), "decoded": [defang(d) for d in decoded]},
             confidence=0.7, recommendation="Coi địa chỉ đã giải mã là đích thật.",
-            tags=["web", "redirect", "obfuscation"],
-            attack_technique="T1566.002", defense_ref="D3-URLA",
         )]
 
     def _dns_findings(self, domain: str) -> list[Finding]:
@@ -237,14 +234,12 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"Không tìm thấy bản ghi DNS nào cho {domain}",
                 description="Tên miền đích không có bản ghi A, AAAA, MX, NS hay TXT nào.",
                 evidence={"domain": domain}, confidence=0.6,
-                tags=["web", "dns"], defense_ref="D3-DNRA",
             )]
         return [self.finding(
             id="WEB_DNS_RESOLVED", severity=Severity.INFO,
             title=f"Bản ghi DNS của {domain}",
             description="Các bản ghi DNS hiện tại của địa chỉ đích (để tham khảo, không phải kết luận).",
             evidence={"domain": domain, "records": records}, confidence=1.0,
-            tags=["web", "dns"], defense_ref="D3-DNRA",
         )]
 
     def _age_findings(self, domain: str, cfg) -> list[Finding]:
@@ -268,7 +263,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"RDAP không có dữ liệu cho {domain}",
                 description=f"RDAP trả về HTTP {resp.status_code}; chưa rõ tuổi tên miền (không có nghĩa là sạch).",
                 evidence={"domain": domain, "status": resp.status_code}, confidence=0.6,
-                tags=["web", "rdap"], defense_ref="D3-DNRA",
             )]
         try:
             data = resp.json()
@@ -281,7 +275,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"RDAP không có ngày đăng ký của {domain}",
                 description="RDAP không ghi ngày đăng ký; chưa rõ tuổi tên miền (không coi là sạch).",
                 evidence={"domain": domain}, confidence=0.6,
-                tags=["web", "rdap"], defense_ref="D3-DNRA",
             )]
         age_days = (datetime.now(timezone.utc) - reg).days
         if age_days < _YOUNG_DOMAIN_DAYS:
@@ -293,15 +286,13 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 ),
                 evidence={"domain": domain, "registered": reg.isoformat(), "age_days": age_days},
                 confidence=0.85, recommendation="Coi mọi link tới tên miền này là nguy hiểm.",
-                tags=["web", "rdap", "domain-age"],
-                attack_technique="T1566.002", defense_ref="D3-DNRA",
             )]
         return [self.finding(
             id="WEB_DOMAIN_AGE", severity=Severity.INFO,
             title=f"Tuổi tên miền đích '{domain}': {age_days} ngày",
             description=f"'{domain}' đăng ký ngày {reg.date().isoformat()} ({age_days} ngày trước).",
             evidence={"domain": domain, "registered": reg.isoformat(), "age_days": age_days},
-            confidence=1.0, tags=["web", "rdap", "domain-age"], defense_ref="D3-DNRA",
+            confidence=1.0,
         )]
 
     def _crtsh_findings(self, domain: str, cfg, age: bool = False) -> list[Finding]:
@@ -326,7 +317,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"Không có lịch sử chứng chỉ nào cho {domain}",
                 description="crt.sh không có bản ghi chứng chỉ nào (chỉ để tham khảo; không thấy không có nghĩa là an toàn).",
                 evidence={"domain": domain}, confidence=0.6,
-                tags=["web", "ct"], defense_ref="D3-DNRA",
             )]
         subdomains: set[str] = set()
         newest: Optional[datetime] = None
@@ -354,15 +344,14 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     "domain": domain, "newest_cert": newest.isoformat(),
                     "subdomains": sorted(subdomains)[:20],
                 },
-                confidence=0.6, tags=["web", "ct", "certificate"],
-                attack_technique="T1566.002", defense_ref="D3-DNRA",
+                confidence=0.6,
             )]
         return out + [self.finding(
             id="WEB_CT_HISTORY", severity=Severity.INFO,
             title=f"Lịch sử chứng chỉ của {domain}",
             description=f"crt.sh có {len(entries)} bản ghi chứng chỉ và {len(subdomains)} tên miền phụ.",
             evidence={"domain": domain, "subdomains": sorted(subdomains)[:20]},
-            confidence=1.0, tags=["web", "ct"], defense_ref="D3-DNRA",
+            confidence=1.0,
         )]
 
     def _first_cert_age(self, domain: str, first: datetime) -> Finding:
@@ -375,14 +364,13 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 description=(
                     f"Không có ngày đăng ký (RDAP không có dữ liệu cho đuôi tên miền này); chứng chỉ đầu tiên của '{domain}' cấp ngày {first.date().isoformat()}. Tên miền có thể cũ hơn, nhưng trang mới như vậy là dấu hiệu rủi ro."
                 ),
-                evidence=evidence, confidence=0.6, tags=["web", "ct", "domain-age"],
-                attack_technique="T1566.002", defense_ref="D3-DNRA",
+                evidence=evidence, confidence=0.6,
             )
         return self.finding(
             id="WEB_DOMAIN_AGE", severity=Severity.INFO,
             title=f"Tên miền '{domain}' đã có chứng chỉ bảo mật được {age_days} ngày",
             description=f"Chứng chỉ đầu tiên cấp ngày {first.date().isoformat()} ({age_days} ngày trước): tên miền ít nhất đã tồn tại chừng đó.",
-            evidence=evidence, confidence=1.0, tags=["web", "ct", "domain-age"], defense_ref="D3-DNRA",
+            evidence=evidence, confidence=1.0,
         )
 
     def _tls_findings(self, host: str, cfg) -> list[Finding]:
@@ -392,7 +380,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 id="WEB_TLS_SKIPPED", severity=Severity.INFO,
                 title=f"Bỏ qua kiểm tra chứng chỉ của {host}",
                 description="Địa chỉ không trỏ tới IP công khai (hoặc tra cứu thất bại).",
-                evidence={"host": host}, confidence=0.6, tags=["web", "tls"],
+                evidence={"host": host}, confidence=0.6,
             )]
         ctx = ssl.create_default_context()
         try:
@@ -422,8 +410,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 "not_after": not_after.isoformat() if not_after else None,
                 "san": sans[:20],
             },
-            confidence=0.7 if recent else 1.0, tags=["web", "tls", "certificate"],
-            defense_ref="D3-DNRA",
+            confidence=0.7 if recent else 1.0,
         )]
 
     def _fetch_findings(self, href: str, host: str, cfg) -> list[Finding]:
@@ -434,7 +421,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"Không tải được trang {host}",
                 description=f"Không tải trang một cách an toàn được: {err}. Không coi là sạch.",
                 evidence={"href": defang(href), "error": err}, confidence=0.6,
-                tags=["web", "fetch", "degraded"], defense_ref="D3-URLA",
             )]
         out: list[Finding] = []
         page_host = _host_of(final_url) or host
@@ -447,8 +433,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 ),
                 evidence={"href": defang(final_url)}, confidence=0.8,
                 recommendation="Đừng nhập thông tin đăng nhập. Báo cáo link này.",
-                tags=["web", "fetch", "credential-form"],
-                attack_technique="T1566.002", defense_ref="D3-URLA",
             ))
         for action in _form_actions(html):
             if is_external_action(action, page_host):
@@ -459,8 +443,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
                         f"Form gửi dữ liệu tới '{_host_of(action)}', khác tên miền với trang. Thông tin bạn nhập ở đây sẽ bị gửi cho bên thứ ba."
                     ),
                     evidence={"page": defang(final_url), "action": defang(action)},
-                    confidence=0.8, tags=["web", "fetch", "form-action"],
-                    attack_technique="T1566.002", defense_ref="D3-URLA",
+                    confidence=0.8,
                 ))
                 break
         if _OBFUSCATED_JS_RE.search(html):
@@ -471,8 +454,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                     "Trang chứa JavaScript bị mã hóa, làm rối (packed, base64, hex). Làm rối code thường để giấu việc gửi trộm thông tin đăng nhập hoặc chuyển hướng."
                 ),
                 evidence={"href": defang(final_url)}, confidence=0.6,
-                tags=["web", "fetch", "obfuscation"],
-                attack_technique="T1566.002", defense_ref="D3-URLA",
             ))
         if not out:
             out.append(self.finding(
@@ -480,7 +461,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
                 title=f"Đã tải trang {page_host}",
                 description="Tải trang an toàn (không chạy JavaScript); không thấy form đăng nhập.",
                 evidence={"href": defang(final_url), "bytes": len(html)}, confidence=1.0,
-                tags=["web", "fetch"], defense_ref="D3-URLA",
             ))
         return out
 
@@ -546,7 +526,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
     def _skip(self, *, id: str, title: str, description: str, evidence: dict[str, Any]) -> Finding:
         return self.finding(
             id=id, severity=Severity.INFO, title=title, description=description,
-            evidence=evidence, confidence=1.0, tags=["web", "degraded"], defense_ref="D3-URLA",
+            evidence=evidence, confidence=1.0,
         )
 
     def _probe_failed(self, probe: str, target: str, exc: Any) -> Finding:
@@ -556,7 +536,7 @@ class WebLiveAnalyzer(BaseAnalyzer):
             title=f"Kiểm tra {probe} cho {target} thất bại",
             description=f"{probe} không phản hồi ({reason}); chưa rõ kết quả, không có nghĩa là sạch.",
             evidence={"target": target, "probe": probe, "error": str(reason)},
-            confidence=0.6, tags=["web", "degraded", probe.lower()], defense_ref="D3-DNRA",
+            confidence=0.6,
         )
 
     def _ssrf_blocked(self, host: str, ip: str) -> Finding:
@@ -565,7 +545,6 @@ class WebLiveAnalyzer(BaseAnalyzer):
             title=f"Từ chối kết nối tới địa chỉ nội bộ của {host}",
             description=f"{host} trỏ tới địa chỉ nội bộ {ip}; đã từ chối kết nối để chống tấn công.",
             evidence={"host": host, "ip": ip}, confidence=1.0,
-            tags=["web", "ssrf", "degraded"], defense_ref="D3-URLA",
         )
 
 

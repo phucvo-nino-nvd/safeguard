@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 MEDIA_DIR = ROOT / "store" / "data" / "sessions_media"
 CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
-RESULT_VERSION = 8
+RESULT_VERSION = 9
 _DB_INIT_LOCK = threading.Lock()
 _INITIALIZED_SESSION_DBS: set[str] = set()
 
@@ -74,6 +74,9 @@ class SessionStore:
                 conn.execute(f"ALTER TABLE attachments ADD COLUMN {col} TEXT")
         if "result_v" not in have:
             conn.execute("ALTER TABLE attachments ADD COLUMN result_v INTEGER")
+        for table, col in (("attachments", "sha256"), ("facts", "based_on"), ("facts", "model")):
+            if col in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
         scols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}
         if "titled" not in scols:
             conn.execute("ALTER TABLE sessions ADD COLUMN titled INTEGER NOT NULL DEFAULT 0")
@@ -215,27 +218,26 @@ class SessionStore:
         return [{"role": r[0], "content": r[1], "tool_calls": json.loads(r[2]) if r[2] else None,
                  "tool_name": r[3], "created": r[4]} for r in rows]
 
-    def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str,
-                       sha256: Optional[str] = None, bytes_ref: Optional[str] = None,
+    def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str, bytes_ref: Optional[str] = None,
                        text: Optional[str] = None, artifact_json: Optional[str] = None,
                        result_json: Optional[str] = None) -> dict:
         aid = uuid.uuid4().hex[:16]
         conn = self.connect()
         conn.execute(
-            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact,result,result_v) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (aid, sid, artifact_id, filename, kind, sha256, bytes_ref, _now(), text, artifact_json, result_json, RESULT_VERSION))
+            "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,bytes_ref,created,text,artifact,result,result_v) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, sid, artifact_id, filename, kind, bytes_ref, _now(), text, artifact_json, result_json, RESULT_VERSION))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
 
     def get_attachments(self, sid: str) -> list[dict]:
         rows = self.connect().execute(
-            "SELECT id,artifact_id,filename,kind,sha256,bytes_ref,created,text,artifact FROM attachments "
+            "SELECT id,artifact_id,filename,kind,bytes_ref,created,text,artifact FROM attachments "
             "WHERE session_id=? ORDER BY rowid", (sid,)).fetchall()
         return [{"id": r[0], "artifact_id": r[1], "filename": r[2], "kind": r[3],
-                 "sha256": r[4], "bytes_ref": r[5], "created": r[6], "text": r[7],
-                 "image": bool(r[5]), "boxes": json.loads(r[8]).get("ocr_boxes", []) if r[8] else []}
+                 "bytes_ref": r[4], "created": r[5], "text": r[6],
+                 "image": bool(r[4]), "boxes": json.loads(r[7]).get("ocr_boxes", []) if r[7] else []}
                 for r in rows]
 
     def get_artifact_json(self, sid: str, artifact_id: str) -> Optional[str]:
@@ -262,11 +264,10 @@ class SessionStore:
                      (result_json, RESULT_VERSION, sid, artifact_id))
         conn.commit()
 
-    def add_facts(self, sid: str, based_on: list[str], facts_json: str, model: Optional[str]) -> dict:
+    def add_facts(self, sid: str, facts_json: str) -> dict:
         conn = self.connect()
         now = _now()
-        conn.execute("INSERT INTO facts(session_id,based_on,facts,model,created) VALUES(?,?,?,?,?)",
-                     (sid, json.dumps(based_on), facts_json, model, now))
+        conn.execute("INSERT INTO facts(session_id,facts,created) VALUES(?,?,?)", (sid, facts_json, now))
         self._touch(sid)
         conn.commit()
         n = conn.execute("SELECT COUNT(*) FROM facts WHERE session_id=?", (sid,)).fetchone()[0]
@@ -289,7 +290,7 @@ class SessionStore:
 
     def inputs_stamp(self, sid: str, salt: str) -> str:
         conn = self.connect()
-        h = hashlib.sha256(salt.encode())
+        h = hashlib.sha256(f"{RESULT_VERSION}|{salt}".encode())
         for sql in ("SELECT id,text,artifact,result,result_v FROM attachments WHERE session_id=? ORDER BY rowid",
                     "SELECT COUNT(*),MAX(id) FROM facts WHERE session_id=?",
                     "SELECT based_on,data FROM explorations WHERE session_id=?"):

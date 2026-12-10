@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import inspect
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
@@ -49,7 +48,7 @@ def _respond(artifact: EmailArtifact, result: AnalysisResult) -> JSONResponse:
     if artifact.image_sha256:
         payload["ocr"] = {
             "engine": artifact.ocr_engine, "confidence": artifact.ocr_confidence,
-            "theme": artifact.ocr_theme, "sender_hint": artifact.sender_hint,
+            "sender_hint": artifact.sender_hint,
         }
     return JSONResponse(payload)
 
@@ -60,7 +59,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     raw = await _read_upload_bounded(file, MAX_UPLOAD)
     cfg = settings.effective()
     try:
-        artifact, result = await run_in_threadpool(analyze_bytes, raw, cfg, source_path=file.filename)
+        artifact, result = await run_in_threadpool(analyze_bytes, raw, cfg)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=422, detail=f"could not analyze: {exc}") from exc
     return await run_in_threadpool(_respond, artifact, result)
@@ -178,16 +177,15 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                         raise HTTPException(status_code=501, detail=str(exc)) from exc
                     kind = "audio"
                 elif lname.endswith((".eml", ".msg")):
-                    artifact, kind = parse_bytes(raw, source_path=name), "eml"
+                    artifact, kind = parse_bytes(raw), "eml"
                 else:
                     artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
             result = analyze_artifact(artifact, cfg)
             store.add_attachment(
                 session_id, artifact.artifact_id, ev_name, kind,
-                sha256=artifact.image_sha256 or (hashlib.sha256(raw).hexdigest() if (kind == "audio" and raw is not None) else None),
                 bytes_ref=bytes_ref,
                 text=evidence_text(artifact),
-                artifact_json=artifact.model_dump_json(exclude={"attachments": {"__all__": {"data"}}}),
+                artifact_json=artifact.model_dump_json(),
                 result_json=result.model_dump_json())
             return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind})
         finally:

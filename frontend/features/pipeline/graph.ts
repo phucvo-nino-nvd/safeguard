@@ -1,7 +1,7 @@
 import type { IconName } from '../../components/icon.tsx';
 import type { LogoKey } from './logo.tsx';
 import type { Assessment, Check } from '../../shared/api/client.ts';
-import { checkChip, EMAIL_ONLY, NOT_CHECKED, SEV, TOOL, VERDICT } from '../../lib/format.ts';
+import { checkChip, NOT_CHECKED, SEV, TOOL, VERDICT } from '../../lib/format.ts';
 
 export type Phase = 'wait' | 'run' | 'done';
 export type Status = 'ok' | 'hit' | 'nomatch' | 'off' | 'err';
@@ -67,8 +67,8 @@ const KIND_ICON: Record<Check['kind'], IconName> = {
 const LOGO: Record<string, LogoKey> = {
 	blacklist: 'feed', threat_intel: 'feed', domain_age: 'whois', safe_browsing: 'safebrowsing', urlhaus: 'urlhaus', virustotal: 'virustotal',
 	expand: 'link', url_analyzer: 'link', platform_verify: 'link', reverse_image: 'lens', web_search: 'search', market_price: 'search', bank_account_reputation: 'search',
-	geocode: 'maps', same_area: 'maps', place_reviews: 'maps', vietqr: 'vietqr', product_vision: 'agent', deep_probe: 'agent', ai_authorship: 'agent', scam_patterns: 'agent',
-	web_live: 'reader', header_forensics: 'mail', attachment_analyzer: 'mail',
+	geocode: 'maps', same_area: 'maps', place_reviews: 'maps', vietqr: 'vietqr', product_vision: 'agent', deep_probe: 'agent', scam_patterns: 'agent',
+	web_live: 'reader',
 };
 const ASSIST_LOGO: Record<string, LogoKey> = { web_search: 'search', fetch_page: 'reader', analyze_content: 'agent' };
 const assistLeaf = (t: AssistTool, i: number): Leaf => ({ id: `a${i}-${t.name}`, icon: 'globe', logo: ASSIST_LOGO[t.name] ?? 'agent', title: t.label, sub: 'Trợ lý', st: t.phase === 'done' ? 'ok' : 'off', note: t.label });
@@ -97,8 +97,8 @@ const inputLeaf = (x: Input, a?: Assessment): Leaf => ({ id: x.key, icon: INPUT_
 const roll = (leaves: Leaf[]): Status =>
 	leaves.some((l) => l.st === 'hit') ? 'hit' : leaves.some((l) => l.st === 'err') ? 'err' : !leaves.length ? 'nomatch' : leaves.every((l) => l.st === 'off') ? 'off' : 'ok';
 
-function toolLeaves(a: Assessment, email: boolean): Leaf[] {
-	const runs = a.evidence.flatMap((e) => e.tools ?? []).filter((t) => email || !EMAIL_ONLY.has(t.name));
+function toolLeaves(a: Assessment): Leaf[] {
+	const runs = a.evidence.flatMap((e) => e.tools ?? []);
 	return [...new Set(runs.map((t) => t.name))].map((name) => {
 		const mine = runs.filter((t) => t.name === name);
 		const found = [...new Set(mine.flatMap((t) => t.found))];
@@ -129,7 +129,7 @@ export function buildTree({ inputs, extract, scoring, a, failed, tools = [], ass
 				return { id: `x${i}-${e.evidence_id}`, icon: 'brackets-curly' as const, logo: 'agent' as const, title: e.file === 'pasted text' ? 'Chữ dán vào' : (e.file ?? e.evidence_id), sub: `LLM · ${facts.length} dữ kiện`, st: facts.length ? ('ok' as const) : ('nomatch' as const), note: facts.join(' · ') || NONE.note };
 			}),
 		},
-		{ id: 'detect', icon: 'shield-check', title: 'Bộ phát hiện', phase: stage('detect', assist(true).some((t) => t.phase === 'run')), leaves: [...assist(true).map(assistLeaf), ...(done ? toolLeaves(done, inputs.some((x) => x.kind === 'eml')) : [])] },
+		{ id: 'detect', icon: 'shield-check', title: 'Bộ phát hiện', phase: stage('detect', assist(true).some((t) => t.phase === 'run')), leaves: [...assist(true).map(assistLeaf), ...(done ? toolLeaves(done) : [])] },
 		{
 			id: 'lookup', icon: 'list-magnifying-glass', title: 'Tra cứu ngoài', phase: stage('lookup', assist(false).some((t) => t.phase === 'run')),
 			leaves: [

@@ -48,7 +48,7 @@ def _case(tmp_path, facts=None, texts=("Bán iPhone 13 giá 10tr",)):
     for i, t in enumerate(texts, 1):
         st.add_attachment(sid, f"e{i}", f"f{i}.txt", "text", text=t)
     if facts is not None:
-        st.add_facts(sid, facts.based_on, facts.model_dump_json(), "m")
+        st.add_facts(sid, facts.model_dump_json())
     return cfg, st, sid
 
 
@@ -277,9 +277,9 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path / "t1", facts_hit, texts=("STK 0000 1111 2222 VCB",))
     cfg.assistant.allow_web_search = False
     a1 = am.assess_case(st, sid, cfg)
-    gate1 = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, a1.findings)
+    gate1 = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a1.reasons])
     st.close()
-    assert any(f.id == "INTEL_MALICIOUS_BANK_ACCOUNT" and f.severity == Severity.HIGH for f in a1.findings)
+    assert any(f.finding_id == "INTEL_MALICIOUS_BANK_ACCOUNT" and f.severity == Severity.HIGH for f in a1.reasons)
     assert gate1 is not None and gate1.action == "stop"
     assert "bank_account_reputation" not in a1.not_checked
     assert any(c.kind == "bank_account" and c.check == "bank_account_reputation" and c.status == "hit" for c in a1.checks)
@@ -303,8 +303,8 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg2.assistant.allow_web_search = True
     a2 = am.assess_case(st2, sid2, cfg2)
     st2.close()
-    web_f = next(f for f in a2.findings if f.id == "INTEL_BANK_ACCOUNT_WEB_REPORT")
-    assert web_f.severity == Severity.MEDIUM and web_f.confidence == 0.45
+    web_f = next(f for f in a2.reasons if f.finding_id == "INTEL_BANK_ACCOUNT_WEB_REPORT")
+    assert web_f.severity == Severity.MEDIUM
     assert "bank_account_reputation" not in a2.not_checked
 
     facts_clean = TransactionFacts(
@@ -321,7 +321,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg3.assistant.allow_web_search = False
     a3 = am.assess_case(st3, sid3, cfg3)
     st3.close()
-    assert all(f.severity == "info" for f in a3.findings if f.id.startswith("INTEL_"))
+    assert not any(r.finding_id.startswith("INTEL_") for r in a3.reasons)
     assert "bank_account_reputation" not in a3.not_checked
     assert any(c.kind == "bank_account" and c.status == "no_match" for c in a3.checks)
 

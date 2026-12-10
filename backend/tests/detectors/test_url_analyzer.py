@@ -6,7 +6,7 @@ import pytest
 
 from detectors.url_analyzer import UrlAnalyzer
 from common.config import Config
-from common.schema import Category, Severity
+from common.schema import Severity
 from common.schema import UrlItem, EmailArtifact
 from roles.extractor.parser import parse_file
 
@@ -54,7 +54,6 @@ def test_spoofed_paypal_evidence_is_useful_and_defanged():
 def test_spoofed_paypal_findings_are_url_category():
     findings = _analyze("spoofed_paypal.eml")
     assert findings
-    assert all(f.category == Category.URL.value for f in findings)
     assert all(f.analyzer == "url_analyzer" for f in findings)
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from common.config import load_config
-from common.schema import Category, Finding, Severity
+from common.schema import Finding, Severity
 from common.schema import EmailArtifact, SourceType, UrlItem
 from roles.extractor import intake as ocr_ingest
 
@@ -31,7 +31,7 @@ def test_sender_hint_prefers_header_handle_then_phone():
 def test_pipeline_damps_low_ocr_and_flags():
     from roles.guardrail.rules import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x", image_sha256="abc", ocr_confidence=0.2, source_type=SourceType.CHAT)
-    findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
+    findings = [Finding(id="F", analyzer="t", severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
     _apply_ocr_confidence(art, findings, load_config())
     assert findings[0].confidence < 1.0
@@ -41,7 +41,7 @@ def test_pipeline_damps_low_ocr_and_flags():
 def test_pipeline_leaves_non_ocr_untouched():
     from roles.guardrail.rules import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x")
-    findings = [Finding(id="F", analyzer="t", category=Category.URL, severity=Severity.HIGH,
+    findings = [Finding(id="F", analyzer="t", severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
     _apply_ocr_confidence(art, findings, load_config())
     assert findings[0].confidence == 1.0 and len(findings) == 1
@@ -52,7 +52,6 @@ def test_qr_urls_merged_as_source_qr():
     ocr_ingest._merge_qr_urls(art, ["https://pagar.evil-qr.co/x", "no es una url"])
     qr = [u for u in art.urls if u.source == "qr"]
     assert any("evil-qr.co" in (u.host or "") for u in qr)
-    assert any("QR" in w for w in art.parse_warnings)
 
 
 def test_scam_qr_finding_fires():
@@ -79,8 +78,8 @@ def test_ingest_image_no_engine_raises():
 def test_ocr_artifact_round_trip_new_fields():
     art = ocr_ingest._artifact_from_text(
         "visit paypa1.com now", SourceType.CHAT, image_sha256="abc",
-        ocr_engine="datalab", ocr_confidence=0.82, ocr_theme="dark", sender="@scammer")
-    assert art.ocr_theme == "dark" and art.sender_hint == "@scammer"
+        ocr_engine="datalab", ocr_confidence=0.82, sender="@scammer")
+    assert art.sender_hint == "@scammer"
     assert EmailArtifact.model_validate_json(art.model_dump_json()) == art
 
 
