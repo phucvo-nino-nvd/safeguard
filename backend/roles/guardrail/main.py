@@ -7,20 +7,19 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from datetime import datetime, timezone
 from math import prod
 from pathlib import Path
-from typing import Optional, Union
+from typing import Optional, Sequence, Union
 
 from common.threat_feeds import ThreatIntelStore
 from common.config import Config
-from roles.guardrail.explore import based_on, exploration_checks, exploration_finding
 from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              SignalContribution, TransferGate, Verdict)
 from common.schema import AuthorshipResult, Category, Finding, Severity
 from common import config as settings
 from common.textutils import defang, fold_vi, match_phrases
-from roles.guardrail.rules import KEYWORD_GUESSES, _SAFE_PAYMENT, detect, detect_transaction
+from roles.guardrail.rules import KEYWORD_GUESSES, _SAFE_PAYMENT, detect, detect_transaction, exploration_checks, exploration_finding
 from detectors.market_price import check_market_price
 from common.schema import TransactionFacts
-from roles.extractor.main import parse_bytes, parse_file
+from roles.extractor.main import fresh_nodes, parse_bytes, parse_file
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
 from detectors.websearch import web_search
@@ -297,8 +296,9 @@ def _unique(locs: list[Location]) -> list[Location]:
 
 
 def _reasons(findings: list[Finding], per_evidence: list[tuple[dict, Optional[AnalysisResult]]],
-             engine: RiskEngine) -> list[Reason]:
-    files = {a["artifact_id"]: a.get("filename") for a, _ in per_evidence}
+             engine: RiskEngine, probe_nodes: Sequence[dict] = ()) -> list[Reason]:
+    files = {n["id"]: n["value"] for n in probe_nodes if n.get("id")}
+    files.update({a["artifact_id"]: a.get("filename") for a, _ in per_evidence})
     where: dict[str, list[Location]] = {}
     for a, res in per_evidence:
         for f in (res.findings if res else []):
@@ -904,8 +904,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
         pool.shutdown(wait=False, cancel_futures=True)
     tagged += [(f, None) for f in bank_findings]
     tagged += [(f, None) for f in price_findings]
-    explored = store.get_exploration(session_id)
-    probe_nodes = explored["nodes"] if explored and explored["based_on"] == based_on(store, session_id) else []
+    probe_nodes = fresh_nodes(store, session_id) or []
     linked = exploration_finding(probe_nodes)
     if linked:
         tagged.append((linked, None))
@@ -961,7 +960,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
     return CaseAssessment(
         session_id=session_id, verdict=verdict, score=scored.score, summary=(_OFFICIAL_SUMMARY if official_listing else _SUMMARY[verdict] if pay_after_inspection else _NO_SIGNS_SUMMARY) if verdict == CaseVerdict.LOW_RISK else _SUMMARY[verdict],
         findings=findings, contributions=scored.contributions,
-        reasons=_reasons(findings, per_evidence, engine),
+        reasons=_reasons(findings, per_evidence, engine, probe_nodes),
         evidence=[EvidenceSummary(evidence_id=a["artifact_id"], file=a.get("filename"), kind=a.get("kind"),
                                   score=res.score if res else None, tools=_tools(res),
                                   facts=_facts_from(facts, a["artifact_id"]),

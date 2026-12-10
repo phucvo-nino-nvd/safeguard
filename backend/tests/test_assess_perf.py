@@ -1,20 +1,13 @@
 from __future__ import annotations
 
-import sys
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
-import cv2
-import numpy as np
-import pytest
 
 import roles.guardrail.main as am
-import roles.extractor.intake as im
 from common.config import Config
 from common.schema import Fact, TransactionFacts
-from common.schema import OcrToken
 from common.store.main import SessionStore
 
 
@@ -146,124 +139,6 @@ def test_assess_case_times_out_slow_bank_lookup_emits_tool_error(tmp_path, monke
         assert "quá thời gian chờ" in (bank_checks[0].detail or "")
     finally:
         store.close()
-
-
-def _png_bytes(width: int = 200, height: int = 100) -> bytes:
-    img = np.full((height, width, 3), 240, dtype=np.uint8)
-    ok, buf = cv2.imencode(".png", img)
-    assert ok
-    return buf.tobytes()
-
-
-def test_run_ocr_fallback_order_rapidocr_tesseract_none(monkeypatch):
-    raw = _png_bytes(200, 100)
-    cfg = Config()
-    cfg.assistant.allow_cloud_ocr = False
-    cfg.assistant.backend = "openrouter"
-
-    monkeypatch.setattr(
-        im,
-        "_rapidocr_tokens",
-        lambda r, size: ([OcrToken("Cọc", (10, 10, 40, 20), 0.9), OcrToken("500k", (60, 10, 50, 20), 0.8)], 0.85),
-    )
-    monkeypatch.setattr(im, "_tesseract_tokens", lambda img, r, size: pytest.fail("should not fall back to tesseract"))
-
-    res1 = im._run_ocr(None, cfg, "light", raw)
-    assert res1.engine == "rapidocr"
-    assert res1.mean_confidence == pytest.approx(0.85)
-    assert "Cọc 500k" in res1.text
-
-    monkeypatch.setattr(im, "_rapidocr_tokens", lambda r, size: None)
-    monkeypatch.setattr(
-        im,
-        "_tesseract_tokens",
-        lambda img, r, size: ([OcrToken("STK", (10, 20, 30, 15), 0.72)], 0.72),
-    )
-    res2 = im._run_ocr(None, cfg, "light", raw)
-    assert res2.engine == "tesseract"
-    assert res2.mean_confidence == pytest.approx(0.72)
-    assert res2.text == "STK"
-
-    monkeypatch.setattr(im, "_tesseract_tokens", lambda img, r, size: None)
-    assert im._run_ocr(None, cfg, "light", raw).engine is None
-
-
-def test_rapidocr_tokens_and_bboxes_rescale(monkeypatch):
-    raw = _png_bytes(200, 100)
-
-    class FakeRapidOCR:
-        def __call__(self, img):
-            return [
-                [[[10, 20], [50, 20], [50, 40], [10, 40]], "Hello", 0.90],
-                [[[60, 20], [100, 20], [100, 40], [60, 40]], "VietQR", 0.80],
-            ], None
-
-    monkeypatch.setattr(im, "_RAPID_OCR", None)
-    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", SimpleNamespace(RapidOCR=FakeRapidOCR))
-
-    out = im._rapidocr_tokens(raw, (1000, 500))
-    assert out is not None
-    toks, med = out
-    assert [t.text for t in toks] == ["Hello", "VietQR"]
-    assert toks[0].bbox == (50, 100, 200, 100)
-    assert toks[1].bbox == (300, 100, 200, 100)
-    assert med == pytest.approx(0.85)
-
-
-def test_tesseract_tokens_vie_fallback(monkeypatch):
-    raw = _png_bytes(100, 50)
-
-    class FakeTesseractError(Exception):
-        pass
-
-    class FakeImageMod:
-        @staticmethod
-        def open(_bio):
-            return SimpleNamespace(size=(100, 50))
-
-    calls = []
-
-    def fake_image_to_data(_img, lang="vie+eng", output_type=None):
-        calls.append(lang)
-        if lang == "vie+eng":
-            raise FakeTesseractError("missing vie traineddata")
-        return {
-            "text": ["  ", "Cọc", "500k"],
-            "conf": ["-1", "80", "90"],
-            "left": [0, 10, 50],
-            "top": [0, 5, 5],
-            "width": [0, 30, 40],
-            "height": [0, 12, 12],
-        }
-
-    fake_pytesseract = SimpleNamespace(
-        TesseractError=FakeTesseractError,
-        Output=SimpleNamespace(DICT="dict"),
-        image_to_data=fake_image_to_data,
-    )
-    monkeypatch.setitem(sys.modules, "pytesseract", fake_pytesseract)
-    monkeypatch.setitem(sys.modules, "PIL", SimpleNamespace(Image=FakeImageMod))
-    monkeypatch.setitem(sys.modules, "PIL.Image", FakeImageMod)
-
-    out = im._tesseract_tokens(None, raw, (200, 100))
-    assert calls == ["vie+eng", "eng"]
-    assert out is not None
-    toks, med = out
-    assert [t.text for t in toks] == ["Cọc", "500k"]
-    assert toks[0].bbox == (20, 10, 60, 24)
-    assert med == pytest.approx(0.85)
-
-
-def test_requirements_local_and_railway_split():
-    backend_dir = Path(__file__).resolve().parent.parent
-    safeguard_dir = backend_dir.parent
-    local_req = (backend_dir / "requirements-local.txt").read_text(encoding="utf-8")
-    railway_req = (safeguard_dir / "requirements.txt").read_text(encoding="utf-8")
-
-    assert "rapidocr-onnxruntime" in local_req
-    assert "pytesseract" in local_req
-    assert "rapidocr" not in railway_req.lower()
-    assert "pytesseract" not in railway_req.lower()
 
 
 def test_format_client_error_diagnostics():

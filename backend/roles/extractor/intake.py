@@ -3,9 +3,6 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import statistics
-from concurrent.futures import ThreadPoolExecutor
-from io import BytesIO
 from typing import Optional
 
 from common.runtime import cache_get, cache_set
@@ -15,8 +12,6 @@ from common.textutils import fold_vi
 from roles.extractor.ocr_layout import chat_turns, reading_order, sender_hint
 from common.schema import ChatTurn, EmailArtifact, OcrBox, OcrResult, OcrToken, SourceType, UrlItem
 from common.vietqr import format_vietqr_line, parse_vietqr
-
-_RAPID_OCR = None
 
 _URL_RE = re.compile(
     r"""(?xi)(?<![a-z0-9.\-])((?:https?://|www\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,62})?\.){1,8}[a-z][a-z0-9]{1,24}(?:/[^\s<>"'\)\]}]{0,2048})?)""")
@@ -184,8 +179,7 @@ def ingest_image(
             ocr = OcrResult(text="", engine="datalab_fallback", theme=theme, warnings=ocr.warnings)
         else:
             raise RuntimeError(
-                "OCR needs Datalab (turn on Datalab OCR in Settings and set DATALAB_API_KEY) "
-                "or Local OCR (pip install -r backend/requirements-local.txt). "
+                "OCR needs Datalab (turn on Datalab OCR in Settings and set DATALAB_API_KEY). "
                 "Pasted text works without OCR."
             )
 
@@ -312,103 +306,6 @@ def _image_size(image, data: bytes) -> tuple[Optional[int], Optional[int]]:
         return None, None
 
 
-def _rapidocr_tokens(
-    raw: bytes, size: tuple[Optional[int], Optional[int]]
-) -> Optional[tuple[list[OcrToken], Optional[float]]]:
-    global _RAPID_OCR
-    try:
-        import cv2  # type: ignore
-        import numpy as np  # type: ignore
-        from rapidocr_onnxruntime import RapidOCR  # type: ignore
-
-        if _RAPID_OCR is None:
-            _RAPID_OCR = RapidOCR()
-        img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-        if img is None:
-            return None
-        result, _ = _RAPID_OCR(img)
-        if not result:
-            return None
-        ih, iw = img.shape[:2]
-        sx = size[0] / iw if size[0] and iw else 1.0
-        sy = size[1] / ih if size[1] and ih else 1.0
-        tokens: list[OcrToken] = []
-        confs: list[float] = []
-        for item in result:
-            if len(item) < 2:
-                continue
-            box, raw_text = item[0], item[1]
-            conf_raw = item[2] if len(item) > 2 else None
-            text = str(raw_text or "").strip()
-            if not text or not box:
-                continue
-            xs = [p[0] for p in box]
-            ys = [p[1] for p in box]
-            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
-            conf = float(conf_raw) if conf_raw is not None else None
-            if conf is not None:
-                confs.append(conf)
-            tokens.append(OcrToken(
-                text=text,
-                bbox=(int(x0 * sx), int(y0 * sy), int((x1 - x0) * sx), int((y1 - y0) * sy)),
-                conf=conf,
-            ))
-        if not tokens:
-            return None
-        med = statistics.median(confs) if confs else None
-        return tokens, med
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _tesseract_tokens(
-    image, raw: bytes, size: tuple[Optional[int], Optional[int]]
-) -> Optional[tuple[list[OcrToken], Optional[float]]]:
-    try:
-        import pytesseract  # type: ignore
-        from PIL import Image  # type: ignore
-
-        pil_img = Image.open(BytesIO(raw))
-        try:
-            data = pytesseract.image_to_data(pil_img, lang="vie+eng", output_type=pytesseract.Output.DICT)
-        except pytesseract.TesseractError:
-            data = pytesseract.image_to_data(pil_img, lang="eng", output_type=pytesseract.Output.DICT)
-        pw, ph = pil_img.size
-        sx = size[0] / pw if size[0] and pw and size[0] != pw else 1.0
-        sy = size[1] / ph if size[1] and ph and size[1] != ph else 1.0
-        texts = data.get("text") or []
-        confs_raw = data.get("conf") or []
-        lefts = data.get("left") or []
-        tops = data.get("top") or []
-        widths = data.get("width") or []
-        heights = data.get("height") or []
-        tokens: list[OcrToken] = []
-        confs: list[float] = []
-        for i, raw_text in enumerate(texts):
-            text = str(raw_text or "").strip()
-            if not text:
-                continue
-            try:
-                conf_num = float(confs_raw[i])
-            except (IndexError, TypeError, ValueError):
-                continue
-            if int(conf_num) < 0:
-                continue
-            conf = max(0.0, min(1.0, conf_num / 100.0))
-            confs.append(conf)
-            tokens.append(OcrToken(
-                text=text,
-                bbox=(int(lefts[i] * sx), int(tops[i] * sy), int(widths[i] * sx), int(heights[i] * sy)),
-                conf=conf,
-            ))
-        if not tokens:
-            return None
-        med = statistics.median(confs) if confs else None
-        return tokens, med
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _run_ocr(
     image,
     config: Config,
@@ -432,57 +329,20 @@ def _run_ocr(
                 theme=theme,
             )
 
-    size = _image_size(image, raw)
-    warnings: list[str] = []
-    res_ocr: Optional[OcrResult] = None
-
-    if not skip_cloud_ocr and config.cloud_ocr_allowed():
-        try:
-            tokens = _datalab_tokens(raw, size)
-            res_ocr = OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
-        except Exception:  # noqa: BLE001
-            warnings.append(
-                "Cloud OCR (Datalab) tạm lỗi/hết quota — hệ thống tự chuyển fallback để không gián đoạn phân tích VietQR/AI Vision/văn bản."
-            )
-
-    if res_ocr is None:
-        if (res := _rapidocr_tokens(raw, size)):
-            res_ocr = OcrResult(
-                tokens=res[0],
-                text=reading_order(res[0]),
-                mean_confidence=res[1],
-                engine="rapidocr",
-                theme=theme,
-                warnings=warnings,
-            )
-        elif (res := _tesseract_tokens(image, raw, size)):
-            res_ocr = OcrResult(
-                tokens=res[0],
-                text=reading_order(res[0]),
-                mean_confidence=res[1],
-                engine="tesseract",
-                theme=theme,
-                warnings=warnings,
-            )
-
-    if res_ocr is not None:
-        if res_ocr.engine in ("datalab", "rapidocr", "tesseract") and (res_ocr.tokens or res_ocr.text):
-            cache_key = sha256 or hashlib.sha256(raw).hexdigest()
-            cache_set(
-                config,
-                "ocr",
-                cache_key,
-                {
-                    "engine": res_ocr.engine,
-                    "text": res_ocr.text,
-                    "mean_confidence": res_ocr.mean_confidence,
-                    "tokens": [{"text": t.text, "bbox": list(t.bbox), "conf": t.conf} for t in res_ocr.tokens],
-                },
-                ttl_seconds=None,
-            )
-        return res_ocr
-
-    return OcrResult(theme=theme, warnings=warnings)
+    if skip_cloud_ocr or not config.cloud_ocr_allowed():
+        return OcrResult(theme=theme)
+    try:
+        tokens = _datalab_tokens(raw, _image_size(image, raw))
+    except Exception:  # noqa: BLE001
+        return OcrResult(theme=theme, warnings=[
+            "Datalab OCR tạm lỗi hoặc hết quota nên chưa đọc được chữ trong ảnh; mã QR và văn bản dán vào vẫn được phân tích."])
+    res_ocr = OcrResult(tokens=tokens, text=reading_order(tokens), engine="datalab", theme=theme)
+    if tokens:
+        cache_set(config, "ocr", sha256 or hashlib.sha256(raw).hexdigest(), {
+            "engine": res_ocr.engine, "text": res_ocr.text, "mean_confidence": res_ocr.mean_confidence,
+            "tokens": [{"text": t.text, "bbox": list(t.bbox), "conf": t.conf} for t in tokens],
+        }, ttl_seconds=None)
+    return res_ocr
 
 
 def _datalab_tokens(raw: bytes, size: tuple[Optional[int], Optional[int]]) -> list[OcrToken]:

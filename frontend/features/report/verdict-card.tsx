@@ -7,30 +7,13 @@ import { Art, Logo, StageArt, type LogoKey } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { EMAIL_ONLY, FACTS, TOOL, VERDICT, checkChip, checkText, cx, formatVnd } from '@/lib/format';
 import {
-	assess, confirmProduct, evidenceImageUrl, explore, staticReportUrl,
+	assess, confirmProduct, evidenceImageUrl, staticReportUrl,
 	type Assessment, type Attachment, type Check, type ToolRun, type TransferGate,
 } from '@/shared/api/client';
 import { marksByEvidence, segments } from './highlight';
 import { Screenshot } from './screenshot';
 import { Marked, Transcript } from './transcript';
 import s from './report.module.css';
-
-const probing = new Set<string>();
-
-function useDeepProbe(caseId: string, a: Assessment, onAssess: (a: Assessment) => void) {
-	const checks = a.checks ?? [];
-	const done = checks.some((c) => c.check === 'deep_probe');
-	const seedable = checks.some((c) => c.kind === 'domain' || c.kind === 'link');
-	useEffect(() => {
-		if (done || !seedable || probing.has(caseId)) return;
-		probing.add(caseId);
-		explore(caseId)
-			.then(() => assess(caseId))
-			.then(onAssess)
-			.catch(() => {})
-			.finally(() => probing.delete(caseId));
-	}, [caseId, done, seedable]);
-}
 
 const KIND = { phone: 'SĐT', email: 'Email', domain: 'Tên miền', link: 'Link', image: 'Ảnh', address: 'Địa chỉ', vietqr: 'VietQR', bank_account: 'STK', channel: 'Kênh bán', product: 'Sản phẩm' };
 
@@ -156,7 +139,6 @@ export function VerdictCard({ caseId, a: initial, attachments, onChange }: { cas
 		onChange?.(next);
 	};
 	useEffect(() => setLocal(initial), [initial]);
-	useDeepProbe(caseId, a, setA);
 	const [checking, setChecking] = useState('');
 	const toast = useToast();
 	const checkProduct = async (artifactId: string) => {

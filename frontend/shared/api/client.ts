@@ -17,20 +17,6 @@ type Reason = {
 export type Check = { target: string; kind: 'phone' | 'email' | 'domain' | 'link' | 'image' | 'address' | 'vietqr' | 'bank_account' | 'channel' | 'product'; check: 'blacklist' | 'domain_age' | 'safe_browsing' | 'urlhaus' | 'virustotal' | 'expand' | 'reverse_image' | 'web_search' | 'geocode' | 'same_area' | 'place_reviews' | 'vietqr' | 'bank_account_reputation' | 'channel_trust' | 'market_price' | 'product_vision' | 'deep_probe'; status: 'hit' | 'no_match' | 'not_checked' | 'tool_error' | 'miss' | 'ok'; detail?: string | null; reviews?: string[]; url?: string | null; evidence_ids?: string[] };
 export type ToolRun = { name: string; status: 'ok' | 'skipped' | 'degraded' | 'error'; detail?: string | null; found: string[] };
 type EvidenceSummary = { evidence_id: string; file: string | null; score: number | null; tools?: ToolRun[]; facts?: string[]; product_hint?: boolean };
-export type ProbeReview = { category: string; summary: string; red_flags: string[]; complaints: number; one_star: string[]; risk: 'low' | 'medium' | 'high' };
-export type Probe = {
-	kind: 'url' | 'image';
-	value: string;
-	depth: number;
-	root: string;
-	parent: string | null;
-	status: 'hit' | 'ok' | 'not_checked' | 'tool_error';
-	detail?: string;
-	score?: number;
-	signs?: string[];
-	review?: ProbeReview | null;
-	reverse?: { status: string; detail?: string | null; pages: string[] };
-};
 export type TransferGate = {
 	action: 'stop' | 'caution' | 'verify_and_cap';
 	title: string;
@@ -139,7 +125,6 @@ export const deleteCase = (caseId: string) => forget(caseId, request<unknown>(`/
 export const renameCase = (caseId: string, title: string) => forget(caseId, request<CaseSummary>(`/assistant/session/${id(caseId)}`, json('PATCH', { title })));
 export const deleteEvidence = (caseId: string, attachmentId: string) =>
 	forget(caseId, request<unknown>(`/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}`, { method: 'DELETE' }));
-export const explore = (caseId: string) => forget(caseId, request<{ nodes: Probe[] }>(`/cases/${id(caseId)}/explore`, { method: 'POST' }));
 export const confirmProduct = (caseId: string, artifactId: string) =>
 	forget(caseId, request<unknown>(`/cases/${id(caseId)}/evidence/${id(artifactId)}/product`, { method: 'POST' }));
 export const assess = (caseId: string, signal?: AbortSignal) => request<Assessment>(`/assess/${id(caseId)}`, undefined, signal);

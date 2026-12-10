@@ -180,8 +180,6 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
     monkeypatch.setattr(intake_main, "_preprocess", lambda data, c: (data, "light"))
     monkeypatch.setattr(intake_main, "_decode_qr", lambda data, c: [])
     monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (200, 100))
-    monkeypatch.setattr(intake_main, "_rapidocr_tokens", lambda raw, size: None)
-    monkeypatch.setattr(intake_main, "_tesseract_tokens", lambda image, raw, size: None)
 
     datalab_calls = 0
 

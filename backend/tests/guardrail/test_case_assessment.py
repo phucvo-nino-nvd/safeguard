@@ -467,3 +467,12 @@ def test_an_official_platform_link_with_no_signs_is_low_risk(tmp_path, monkeypat
     st.add_attachment(sid, "u2", "link", "url", text="https://agoda-sale.vn/hotel\nSwandor")
     import common.store.main as sm
     assert am.assess_case(st, sid, cfg).verdict == "verification_required"
+
+
+def test_reasons_from_a_crawled_page_name_that_page():
+    from common.schema import Category, Finding, Severity
+    f = Finding(id="X", analyzer="transaction", category=Category.CONTENT, severity=Severity.HIGH, title="t",
+                description="d", evidence={"facts": [{"source": "ev1~ab12cd34", "quote": "chuyển khoản trước"}]})
+    nodes = [{"id": "ev1~ab12cd34", "value": "https://pay.xyz"}]
+    [r] = am._reasons([f], [], am.RiskEngine(Config()), nodes)
+    assert [(w.evidence_id, w.file, w.quote) for w in r.where] == [("ev1~ab12cd34", "https://pay.xyz", "chuyển khoản trước")]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -8,14 +9,14 @@ from urllib.parse import urlsplit
 
 from common.runtime import cache_get, cache_set
 from common.config import Config
-from common.schema import Category, Finding, Severity
 from common.schema import SourceType
 
 
-PROBE_VERSION = 5
+PROBE_VERSION = 6
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
+MAX_NODE_TEXT = 3000
 RISKY_CATEGORIES = {"gambling", "phishing_login", "investment_scam", "adult"}
 CATEGORY_VI = {
     "shop": "trang bán hàng", "marketplace_listing": "tin rao trên sàn", "social_post": "bài mạng xã hội",
@@ -105,7 +106,7 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     res = analyze_artifact(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
     review = _review(url, page["text"], config)
     out = {"status": _status(res.score, review, config), "score": res.score, "signs": _signs(res),
-           "review": review, "chars": len(page["text"])}
+           "review": review, "chars": len(page["text"]), "text": page["text"][:MAX_NODE_TEXT]}
     if _official(url, config):
         return out, []
     return out, [("url", u) for u in page["links"]] + [("image", u) for u in page["images"]]
@@ -125,14 +126,15 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
     from detectors.web_live import WebLiveAnalyzer
     from detectors.live_intel import reverse_image
     from detectors.vision_inspect import inspect_product_image
-    from roles.extractor.main import ingest_image, looks_like_product
+    from roles.extractor.main import evidence_text, ingest_image, looks_like_product
 
     _, raw, err = WebLiveAnalyzer()._safe_fetch_bytes(url, config.web_live)
     if err or not raw:
         return {"status": "not_checked", "detail": err or "không tải được ảnh"}, []
     artifact = ingest_image(raw, SourceType.WEB, config)
     res = analyze_artifact(artifact, config)
-    out: dict[str, Any] = {"score": res.score, "signs": _signs(res)}
+    out: dict[str, Any] = {"score": res.score, "signs": _signs(res),
+                           "text": evidence_text(artifact)[:MAX_NODE_TEXT]}
     matched = False
     if looks_like_product(artifact):
         sha = artifact.image_sha256 or ""
@@ -166,7 +168,8 @@ def _seeds(store, session_id: str) -> list[dict]:
         for item in items[:1] if att.get("kind") == "url" else items:
             href = item.get("href") if isinstance(item, dict) else None
             if href:
-                seeds.append({"kind": "url", "value": href, "depth": 0, "root": att["artifact_id"], "parent": None})
+                seeds.append({"kind": "url", "value": href, "depth": 0, "root": att["artifact_id"], "parent": None,
+                              "in_evidence": att.get("kind") == "url"})
     return seeds
 
 
@@ -174,7 +177,19 @@ def based_on(store, session_id: str) -> str:
     return f"v{PROBE_VERSION}:" + ",".join(sorted(a["artifact_id"] for a in store.get_attachments(session_id)))
 
 
+def node_id(root: str, value: str) -> str:
+    return f"{root}~{hashlib.sha1(value.encode()).hexdigest()[:8]}"
+
+
+def fresh_nodes(store, session_id: str) -> Optional[list[dict]]:
+    explored = store.get_exploration(session_id)
+    return explored["nodes"] if explored and explored["based_on"] == based_on(store, session_id) else None
+
+
 def explore_case(store, session_id: str, config: Config) -> list[dict]:
+    if not config.assistant.allow_web_search:
+        store.set_exploration(session_id, based_on(store, session_id), [])
+        return []
     seen: set[tuple[str, str]] = set()
     frontier: list[dict] = []
     for seed in _seeds(store, session_id):
@@ -186,7 +201,7 @@ def explore_case(store, session_id: str, config: Config) -> list[dict]:
         while frontier and len(nodes) < MAX_PROBES:
             batch, frontier = frontier[: MAX_PROBES - len(nodes)], []
             for node, (result, children) in zip(batch, pool.map(lambda n: _probe(n, config), batch)):
-                node.update(result)
+                node.update(result, id=node_id(node["root"], node["value"]))
                 nodes.append(node)
                 if node["depth"] >= MAX_DEPTH:
                     continue
@@ -197,44 +212,3 @@ def explore_case(store, session_id: str, config: Config) -> list[dict]:
                                          "root": node["root"], "parent": node["value"]})
     store.set_exploration(session_id, based_on(store, session_id), nodes)
     return nodes
-
-
-def _label(node: dict) -> str:
-    review = node.get("review") or {}
-    parts = [CATEGORY_VI.get(review.get("category", ""), "")] if review else []
-    if review.get("complaints"):
-        parts.append(f"{review['complaints']} bình luận tố cáo")
-    reverse = node.get("reverse") or {}
-    if reverse.get("status") == "hit":
-        parts.append("ảnh đã có trên mạng")
-    parts += node.get("signs", [])[:2]
-    return "; ".join(p for p in parts if p) or node.get("detail") or ""
-
-
-def exploration_checks(nodes: list[dict]) -> list:
-    from common.schema import Check
-
-    return [Check(target=n["value"], kind="link" if n["kind"] == "url" else "image", check="deep_probe",
-                  status=n.get("status", "not_checked"), detail=_label(n) or None, url=n["value"],
-                  evidence_ids=[n["root"]] if n.get("root") else [])
-            for n in nodes]
-
-
-def exploration_finding(nodes: list[dict]) -> Optional[Finding]:
-    hits = [n for n in nodes if n.get("status") == "hit"]
-    if not hits:
-        return None
-    severe = any((n.get("review") or {}).get("category") in RISKY_CATEGORIES
-                 or (n.get("review") or {}).get("risk") == "high" for n in hits)
-    return Finding(
-        id="LINKED_CONTENT_RISK", analyzer="explore", category=Category.WEB,
-        severity=Severity.HIGH if severe else Severity.MEDIUM,
-        title=f"{len(hits)} trang hoặc ảnh liên kết có dấu hiệu rủi ro",
-        description="Hệ thống đã lần theo các link và ảnh người bán đưa (và link, ảnh bên trong chúng). "
-                    "Các mục sau có dấu hiệu đáng ngờ: "
-                    + " | ".join(f"{n['value'][:80]}: {_label(n)}" for n in hits[:5]),
-        evidence={"items": [{"value": n["value"], "depth": n["depth"], "label": _label(n)} for n in hits]},
-        confidence=0.7,
-        recommendation="Xem bước 'Điều tra sâu' trong workflow để biết từng trang và ảnh đã kiểm tra trước khi chuyển tiền.",
-        tags=["explore", "linked-content"],
-    )

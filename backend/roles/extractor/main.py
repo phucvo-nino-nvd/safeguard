@@ -10,6 +10,7 @@ from common import config as settings
 from common.textutils import fold_vi
 from roles.extractor.context import EXTRACT_PROMPT
 from roles.extractor.scam_judge import judge_scams
+from roles.extractor.explore import CATEGORY_VI, RISKY_CATEGORIES, explore_case, fresh_nodes
 from roles.extractor.parser import parse_bytes, parse_file
 from roles.extractor.intake import (evidence_text, ingest_image, ingest_text, ingest_url, looks_like_product,
                                     refresh_entities)
@@ -352,11 +353,23 @@ def _json_body(content: str) -> str:
     return content[start:end + 1] if start != -1 and end > start else content
 
 
+def _node_header(node: dict) -> str:
+    what = "Trang" if node["kind"] == "url" else "Ảnh"
+    via = f"mở từ {node['parent']}" if node.get("parent") else f"link trong bằng chứng {node['root']}"
+    return f"[{what} {node['value']} — {via}]"
+
+
 def session_evidence(store, session_id: str) -> dict[str, str]:
-    return {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}
+    evidence = {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}
+    for node in fresh_nodes(store, session_id) or []:
+        if node.get("text") and not node.get("in_evidence") and node.get("id"):
+            evidence[node["id"]] = f"{_node_header(node)}\n{node['text']}"
+    return evidence
 
 
 def extract_session(store, session_id: str, client, model: Optional[str], only: Optional[set[str]] = None) -> dict:
+    if fresh_nodes(store, session_id) is None:
+        explore_case(store, session_id, settings.effective())
     versions = store.get_facts(session_id)
     previous = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
     evidence = session_evidence(store, session_id)

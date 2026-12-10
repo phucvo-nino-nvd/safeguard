@@ -30,7 +30,7 @@ SafeGuard v2 giải quyết triệt để vấn đề **AI ảo giác (hallucina
 ```mermaid
 flowchart TD
     A["1. Đa phương thức đầu vào (Text, URL, Ảnh chat/Group FB, Ảnh sản phẩm, Ảnh VietQR, Audio/Mic)"] --> B["2. Intake & Tiền xử lý (OpenCV, VietQR EMVCo TLV, Audio STT <=15MB, PII Masker)"]
-    B --> C1["OCR: Datalab Cloud / RapidOCR / Tesseract"]
+    B --> C1["OCR: Datalab"]
     B --> C2["Detectors: VietQR ~45 BIN, Market Price DuckDuckGo, Vision Inspect VLM"]
     B --> C3["Lookups: Threat Intel 2 tầng SQLite + Web Search, Channel Profile FB"]
     C1 --> D["3. Grounded AI Extractor (6 chiến thuật Social Engineering + Lọc [right] + Grounding)"]
@@ -48,7 +48,7 @@ flowchart TD
 ### 7 Năng lực Cốt lõi (`backend/`)
 1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/roles/extractor/audio.py`).
 2. **VietQR EMVCo TLV Offline Decoder (`backend/common/vietqr.py`):** Giải mã chuẩn QR thanh toán Việt Nam mà **không cần mạng**, hỗ trợ **~45 BIN ngân hàng & ví điện tử** (Vietcombank, Techcombank, MB Bank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay...), tự động phát hiện **lệch số tiền nhúng trong QR so với lời rao/thỏa thuận**.
-3. **OpenCV + OCR đa tầng & AI Vision Inspect (`vision_inspect.py`):** Tiền xử lý ảnh OpenCV, đọc chữ qua Datalab Cloud OCR hoặc fallback Local (`rapidocr-onnxruntime`, `pytesseract`); soi ngoại trang sản phẩm và phát hiện thiếu góc chụp quan trọng (ví dụ tem đáy máy/serial).
+3. **OpenCV + OCR đa tầng & AI Vision Inspect (`vision_inspect.py`):** Tiền xử lý ảnh OpenCV, đọc chữ qua Datalab OCR; soi ngoại trang sản phẩm và phát hiện thiếu góc chụp quan trọng (ví dụ tem đáy máy/serial).
 4. **Định giá Thị trường Tự động (`market_price.py`):** Tra cứu giá tham chiếu qua DuckDuckGo có bộ lọc loại bỏ phụ kiện/linh kiện rác để phát hiện bẫy giá rẻ bất thường.
 5. **Threat Intel 2 tầng & Thẩm định Kênh (`threat_intel`, `channel_profile`):** Đối chiếu STK/SĐT/URL/domain trên SQLite local + Web Search; thẩm định độ tin cậy của Group/Profile Facebook qua ảnh chụp (ngày lập nhóm, lịch sử tương tác).
 6. **Phân tích 6 Chiến thuật Thao túng Tâm lý có Grounding:** Tự động bóc tách lời dụ dỗ có bằng chứng trích dẫn nguyên văn và tô sáng trực tiếp trên vùng OCR.
@@ -71,7 +71,7 @@ flowchart TD
 
 ### Lưu ý quan trọng về Dependencies
 - **File `requirements.txt` ở thư mục gốc** được giữ gọn nhẹ để build Cloud trên **Railway**.
-- **File `backend/requirements-local.txt`** bổ sung các thư viện Local OCR (`rapidocr-onnxruntime`, `pytesseract`, `pillow`) để đọc chữ trên máy khi không dùng Datalab.
+- Đọc chữ trong ảnh chỉ dùng **Datalab** (cần `DATALAB_API_KEY`).
 
 ### A. Chạy trên Windows (PowerShell)
 
@@ -80,9 +80,6 @@ flowchart TD
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# (Tùy chọn — OCR trên máy khi không dùng Datalab)
-pip install -r backend\requirements-local.txt
 
 # 2. Cấu hình biến môi trường: tạo backend\.env từ backend\.env.example (cần OPENROUTER_API_KEY hoặc OPENAI_API_KEY)
 cd backend
@@ -101,9 +98,6 @@ npm run dev
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-
-# (Tùy chọn — OCR trên máy khi không dùng Datalab)
-pip install -r backend/requirements-local.txt
 
 cd backend
 uvicorn api.router:app --reload --port 8765
@@ -141,7 +135,7 @@ npm run dev
 - **Kế thừa & Tham khảo:** Kế thừa kiến trúc nền tảng phân tích từ dự án mã nguồn mở **Scop3** và tham khảo bộ tri thức/nhận diện lừa đảo tiếng Việt từ **ScamSach** (**MIT License**).
 
 ### 2. Công nghệ & Thư viện Sử dụng
-- **Backend:** `FastAPI`, `uvicorn`, `pydantic`, `requests`, `pyyaml`, `python-multipart`, `python-dotenv`, `opencv-python-headless`, `dnspython`, `tldextract`, `datalab-python-sdk`, `sqlite3`; Optional Local OCR (`rapidocr-onnxruntime`, `pytesseract`, `pillow`).
+- **Backend:** `FastAPI`, `uvicorn`, `pydantic`, `requests`, `pyyaml`, `python-multipart`, `python-dotenv`, `opencv-python-headless`, `dnspython`, `tldextract`, `datalab-python-sdk`, `sqlite3`.
 - **Frontend:** `Next.js 14.2`, `React 18.3`, `TypeScript 5.6`, CSS Modules, self-hosted fonts (`public/fonts/`).
 
 ### 3. Public Threat Feeds (`backend/common/threat_feeds.py`)

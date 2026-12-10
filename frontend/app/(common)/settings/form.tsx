@@ -130,7 +130,7 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 						<section className={s.card}>
 							<h2>Quyền</h2>
 							{toggle('allow_web_search', 'Tìm kiếm web', 'Trợ lý được tìm và đọc trang web (DuckDuckGo/SearXNG), tra cứu link, số tài khoản, giá thị trường, địa điểm và tìm ảnh trùng. Giống nút 🌐 trong ô chat.')}
-							{toggle('allow_cloud_ocr', 'Đọc ảnh bằng Datalab', `Ảnh chụp được tải lên máy chủ Datalab để đọc chữ. Tắt thì dùng OCR trên máy nếu đã cài.${hasKey ? '' : ' Backend chưa có DATALAB_API_KEY.'}`)}
+							{toggle('allow_cloud_ocr', 'Đọc ảnh bằng Datalab', `Ảnh chụp được tải lên máy chủ Datalab để đọc chữ. Tắt thì ảnh không được đọc chữ, chỉ còn đọc mã QR.${hasKey ? '' : ' Backend chưa có DATALAB_API_KEY.'}`)}
 							{toggle('memory_enabled', 'Ghi nhớ hội thoại', 'Lưu tin nhắn của vụ trong SQLite trên máy.')}
 						</section>
 					)}

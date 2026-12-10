@@ -9,7 +9,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from common import config as settings
 from common.schema import CaseAssessment, EmailArtifact, TransactionFacts
 from common.store.main import get_result, open_session_store
-from roles.guardrail.explore import based_on, explore_case
 from roles.guardrail.main import _case_vietqrs, analyze_artifact, cached_case, case_json, case_steps
 from roles.guardrail.report import CSP, render_report
 
@@ -58,18 +57,6 @@ def assess_stream(session_id: str) -> StreamingResponse:
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
-@router.post("/cases/{session_id}/explore")
-def explore(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        if store.get_session(session_id) is None:
-            raise HTTPException(status_code=404, detail="unknown session")
-        nodes = explore_case(store, session_id, settings.effective())
-        return JSONResponse({"nodes": nodes})
-    finally:
-        store.close()
-
-
 @router.post("/cases/{session_id}/evidence/{artifact_id}/product")
 def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
     from detectors.live_intel import reverse_image
@@ -96,17 +83,6 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         result = analyze_artifact(artifact, cfg)
         store.set_result_json(session_id, artifact_id, result.model_dump_json())
         return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
-    finally:
-        store.close()
-
-
-@router.get("/cases/{session_id}/explore")
-def get_explore(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
-        explored = store.get_exploration(session_id)
-        fresh = bool(explored) and explored["based_on"] == based_on(store, session_id)
-        return JSONResponse({"nodes": explored["nodes"] if fresh else [], "fresh": fresh})
     finally:
         store.close()
 

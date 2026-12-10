@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 
-from roles.guardrail import explore as E
+from roles.extractor import explore as E
+from roles.guardrail.rules import exploration_checks, exploration_finding
 from common.config import Config
 
 
@@ -42,9 +43,9 @@ def test_explore_follows_links_and_images_two_levels_deep_without_repeats(monkey
         ("https://shop.vn/p", 0), ("https://pay.xyz", 1), ("https://shop.vn/a.jpg", 1), ("https://casino.bet", 2)]
     assert nodes[3]["parent"] == "https://pay.xyz" and nodes[3]["root"] == "ev1"
     assert store.saved[0] == f"v{E.PROBE_VERSION}:ev1"
-    finding = E.exploration_finding(nodes)
+    finding = exploration_finding(nodes)
     assert finding.severity == "high" and "casino.bet" in finding.description
-    checks = E.exploration_checks(nodes)
+    checks = exploration_checks(nodes)
     assert [c.status for c in checks] == ["ok", "ok", "ok", "hit"] and checks[3].evidence_ids == ["ev1"]
 
 
@@ -78,3 +79,70 @@ def test_a_pasted_link_seeds_only_itself_not_every_link_on_its_page():
     store = FakeStore(["https://www.agoda.com/hotel", "https://app.appsflyer.com/x", "https://fareharbor.com/"], kind="url")
     assert [s["value"] for s in E._seeds(store, "s")] == ["https://www.agoda.com/hotel"]
     assert len(E._seeds(FakeStore(store.urls), "s")) == 3
+
+
+def _case(tmp_path, kind="image", urls=("https://shop.vn/p",)):
+    from common.store.main import SessionStore
+    cfg = Config()
+    cfg.assistant.db_path = str(tmp_path / "s.sqlite")
+    store = SessionStore(cfg)
+    store.connect()
+    sid = store.create_session()["id"]
+    store.add_attachment(sid, "ev1", "chat.png", kind, text="Cọc trước 2tr nhé",
+                         artifact_json=json.dumps({"urls": [{"href": u} for u in urls]}))
+    return store, sid
+
+
+def _page_tree(tree):
+    def probe(node, config):
+        kids = tree.get(node["value"], [])
+        return {"status": "ok", "score": 0.0, "signs": [], "text": f"nội dung {node['value']}"}, kids
+    return probe
+
+
+def test_web_search_off_skips_the_crawl(tmp_path):
+    store, sid = _case(tmp_path)
+    cfg = Config()
+    cfg.assistant.allow_web_search = False
+    assert E.explore_case(store, sid, cfg) == [] and E.fresh_nodes(store, sid) == []
+
+
+def test_crawled_pages_become_evidence_blocks_with_their_origin(tmp_path, monkeypatch):
+    from roles.extractor.main import session_evidence
+    monkeypatch.setattr(E, "_probe", _page_tree({"https://shop.vn/p": [("url", "https://pay.xyz")]}))
+    store, sid = _case(tmp_path)
+    assert set(session_evidence(store, sid)) == {"ev1"}
+    E.explore_case(store, sid, Config())
+    ev = session_evidence(store, sid)
+    page, pay = E.node_id("ev1", "https://shop.vn/p"), E.node_id("ev1", "https://pay.xyz")
+    assert set(ev) == {"ev1", page, pay}
+    assert ev[page].startswith("[Trang https://shop.vn/p — link trong bằng chứng ev1]\nnội dung https://shop.vn/p")
+    assert ev[pay].startswith("[Trang https://pay.xyz — mở từ https://shop.vn/p]")
+    store.add_attachment(sid, "ev2", "note.txt", "text", text="thêm")
+    assert set(session_evidence(store, sid)) == {"ev1", "ev2"}
+
+
+def test_a_pasted_link_page_is_not_added_twice(tmp_path, monkeypatch):
+    from roles.extractor.main import session_evidence
+    monkeypatch.setattr(E, "_probe", _page_tree({"https://shop.vn/p": [("url", "https://pay.xyz")]}))
+    store, sid = _case(tmp_path, kind="url")
+    E.explore_case(store, sid, Config())
+    assert set(session_evidence(store, sid)) == {"ev1", E.node_id("ev1", "https://pay.xyz")}
+
+
+def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatch):
+    import roles.extractor.main as X
+    from common.schema import TransactionFacts
+    monkeypatch.setattr(E, "_probe", _page_tree({}))
+    seen = {}
+
+    def fake_extract(evidence, client, **kw):
+        seen.update(evidence)
+        return TransactionFacts(based_on=sorted(evidence))
+
+    monkeypatch.setattr(X, "extract", fake_extract)
+    monkeypatch.setattr(X, "judge_scams", lambda evidence, cfg: ([], None))
+    store, sid = _case(tmp_path)
+    X.extract_session(store, sid, client=None, model=None)
+    assert set(seen) == {"ev1", E.node_id("ev1", "https://shop.vn/p")}
+    assert store.get_exploration(sid) is not None
