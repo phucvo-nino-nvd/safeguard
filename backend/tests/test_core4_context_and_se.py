@@ -24,7 +24,6 @@ def _cfg(tmp_path) -> Config:
     cfg = Config()
     cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
     cfg.assistant.db_path = str(tmp_path / "sessions.sqlite")
-    cfg.assistant.allow_network = False
     cfg.assistant.allow_web_search = False
     return cfg
 

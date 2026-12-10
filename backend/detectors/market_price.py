@@ -174,7 +174,7 @@ def check_market_price(
         )
     )
 
-    if not (config.assistant.allow_network and config.assistant.allow_web_search):
+    if not config.assistant.allow_web_search:
         return (
             [],
             [
@@ -183,7 +183,7 @@ def check_market_price(
                     kind="product",
                     check="market_price",
                     status="not_checked",
-                    detail="tắt mạng hoặc tìm web đang tắt",
+                    detail="tìm web đang tắt",
                     evidence_ids=eids,
                 )
             ],

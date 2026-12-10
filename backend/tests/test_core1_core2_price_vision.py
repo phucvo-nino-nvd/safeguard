@@ -96,12 +96,11 @@ def test_market_price_thresholds_and_not_checked_bookkeeping(tmp_path, monkeypat
     )
 
     cfg, st, sid = _case(tmp_path, facts)
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     a_off = am.assess_case(st, sid, cfg)
     assert "market_price" in a_off.not_checked
     assert any(c.check == "market_price" and c.status == "not_checked" for c in a_off.checks)
 
-    cfg.assistant.allow_network = True
     cfg.assistant.allow_web_search = True
     monkeypatch.setattr(
         mp,
@@ -200,7 +199,7 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
 def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     st = SessionStore(cfg)
     st.connect()
     sid = st.create_session()["id"]
@@ -325,7 +324,7 @@ def test_visual_mismatch_rules_and_assessor_integration(tmp_path, monkeypatch):
     assert not any(f.id == "IMAGE_VISUAL_MISMATCH" for f in detect_transaction(facts_ok, product_visions=vis_ok))
 
     cfg, st, sid = _case(tmp_path, facts_mint, texts=("Bán iPhone 13 đẹp 99% không trầy xước",))
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     img_art = EmailArtifact(
         artifact_id="e2",
         source_format="image",

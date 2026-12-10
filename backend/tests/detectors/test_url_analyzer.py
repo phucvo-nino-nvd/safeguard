@@ -84,7 +84,7 @@ def test_benign_stays_quiet():
 
 def test_no_network_findings_when_network_is_off():
     cfg = Config()
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     findings = UrlAnalyzer().analyze(parse_file(FIXTURES / "spoofed_paypal.eml"), cfg)
     network_ids = {"URL_REDIRECT_LANDING", "URL_REDIRECT_ERROR",
                    "URL_REDIRECT_EXCESSIVE"}
@@ -98,7 +98,6 @@ def test_redirect_resolution_gated_and_never_dials_without_both_flags(monkeypatc
 
     monkeypatch.setattr("requests.head", _boom, raising=False)
     cfg = Config()
-    cfg.url.allow_network = True
     cfg.url.resolve_redirects = False
     artifact = parse_file(FIXTURES / "spoofed_paypal.eml")
     findings = UrlAnalyzer().analyze(artifact, cfg)

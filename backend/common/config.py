@@ -52,7 +52,6 @@ class ScoringConfig(BaseModel):
 
 
 class UrlAnalyzerConfig(BaseModel):
-    allow_network: bool = True
     resolve_redirects: bool = True
     request_timeout: float = 5.0
     max_redirects: int = 5
@@ -77,7 +76,6 @@ class OcrConfig(BaseModel):
 
 class WebLiveConfig(BaseModel):
 
-    allow_network: bool = False
     enable_dns: bool = True
     enable_rdap: bool = True
     enable_crtsh: bool = True
@@ -113,20 +111,14 @@ class AssistantConfig(BaseModel):
     enable_assistant: bool = True
     backend: str = "openrouter"
     model: str = "openai/gpt-oss-120b"
-    vision_model: str = "qwen3.5:4b"
     cloud_vision_model: str = "google/gemini-3.5-flash-lite"
     extract_model: str = ""
     scam_model: str = "typesafe/jev-1.13"
-    local_model: str = "qwen3.5:4b"
-    base_url: str = "http://localhost:11434"
     temperature: float = 0.1
     timeout: float = 120.0
-    num_ctx: int = 8192
     max_iterations: int = 6
     memory_enabled: bool = True
-    allow_network: bool = True
     allow_web_search: bool = True
-    allow_web_fetch: bool = True
     allow_cloud_ocr: bool = True
     allowed_tools: list[str] = Field(default_factory=lambda: [
         "analyze_content", "fetch_page", "web_search", "check_url_reputation", "expand_short_link",
@@ -164,7 +156,7 @@ class Config(BaseModel):
 
     def cloud_ocr_allowed(self) -> bool:
         a = self.assistant
-        return bool(a.allow_network and a.allow_cloud_ocr and os.environ.get("DATALAB_API_KEY"))
+        return bool(a.allow_cloud_ocr and os.environ.get("DATALAB_API_KEY"))
 
 
 _ENV_MODELS = {
@@ -172,9 +164,7 @@ _ENV_MODELS = {
     "INVESTIGATOR_MODEL": "model",
     "EXTRACTOR_MODEL": "extract_model",
     "SCAM_JUDGE_MODEL": "scam_model",
-    "VISION_MODEL": "vision_model",
     "CLOUD_VISION_MODEL": "cloud_vision_model",
-    "LOCAL_MODEL": "local_model",
 }
 
 
@@ -195,10 +185,9 @@ def load_config() -> Config:
 
 
 EDITABLE_KEYS: frozenset[str] = frozenset({
-    "enable_assistant", "backend", "model", "vision_model", "cloud_vision_model", "extract_model", "local_model",
-    "base_url", "temperature", "timeout",
-    "num_ctx", "max_iterations", "memory_enabled", "allow_network", "allow_web_search",
-    "allow_web_fetch", "allow_cloud_ocr", "allowed_tools", "searxng_url", "web_search_provider",
+    "enable_assistant", "backend", "model", "cloud_vision_model", "extract_model", "temperature", "timeout",
+    "max_iterations", "memory_enabled", "allow_web_search", "allow_cloud_ocr", "allowed_tools", "searxng_url",
+    "web_search_provider",
     "max_search_results", "max_upload_bytes",
 })
 _VALID_LANGS = ("vi", "en")
@@ -263,32 +252,14 @@ def save_overrides(config: Config, patch: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def local_when_offline(config: Config) -> Config:
-    from common.llm.internet import PROVIDERS
-    a = config.assistant
-    if a.allow_network or a.backend not in PROVIDERS:
-        return config
-    out = config.model_copy(deep=True)
-    out.assistant.backend = "ollama"
-    out.assistant.model = a.local_model or a.model
-    out.assistant.extract_model = ""
-    return out
-
-
 CONFIG: Config = load_config()
-_saved: Config = apply_overrides(CONFIG)
-_effective: Config = local_when_offline(_saved)
+_effective: Config = apply_overrides(CONFIG)
 
 
 def effective() -> Config:
     return _effective
 
 
-def saved() -> Config:
-    return _saved
-
-
 def reload() -> None:
-    global _saved, _effective
-    _saved = apply_overrides(CONFIG)
-    _effective = local_when_offline(_saved)
+    global _effective
+    _effective = apply_overrides(CONFIG)

@@ -17,7 +17,6 @@ class MockLlmClient:
         self.last_max_tokens: Optional[int] = None
         self.history: list[tuple[Optional[list[str]], list[dict]]] = []
         self.model_history: list[tuple[Optional[str], Optional[int]]] = []
-        self.streams_tools = True
 
     def available(self) -> bool:
         return True

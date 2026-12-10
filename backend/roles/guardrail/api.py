@@ -76,8 +76,8 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
     from detectors.vision_inspect import inspect_product_image
 
     cfg = settings.effective()
-    if not cfg.assistant.allow_network:
-        raise HTTPException(status_code=409, detail="Cần bật kết nối mạng để tìm ảnh trùng và soi tình trạng máy.")
+    if not cfg.assistant.allow_web_search:
+        raise HTTPException(status_code=409, detail="Cần bật Tìm kiếm web để tìm ảnh trùng và soi tình trạng máy.")
     store = open_session_store()
     try:
         att = next((a for a in store.get_attachments(session_id)

@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import os
 import re
 import statistics
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from typing import Any, Optional
+from typing import Optional
 
-from common.runtime import cache_get, cache_set, http_post
+from common.runtime import cache_get, cache_set
 from common.config import Config
 from common.domains import registered_domain
 from common.textutils import fold_vi
@@ -185,8 +184,8 @@ def ingest_image(
             ocr = OcrResult(text="", engine="datalab_fallback", theme=theme, warnings=ocr.warnings)
         else:
             raise RuntimeError(
-                "OCR needs Datalab (turn on network access and Datalab OCR in Settings and set DATALAB_API_KEY) "
-                "or Local OCR (pip install -r backend/requirements-local.txt / Ollama Vision). "
+                "OCR needs Datalab (turn on Datalab OCR in Settings and set DATALAB_API_KEY) "
+                "or Local OCR (pip install -r backend/requirements-local.txt). "
                 "Pasted text works without OCR."
             )
 
@@ -410,48 +409,6 @@ def _tesseract_tokens(
         return None
 
 
-def _ollama_vision_ocr(raw: bytes, config: Config) -> Optional[str]:
-    if not (
-        config.assistant.backend == "ollama"
-        and config.assistant.vision_model
-        and config.assistant.base_url
-    ):
-        return None
-    try:
-        try:
-            from common.runtime import prepare_vision_image
-            img_bytes, _ = prepare_vision_image(raw, max_dim=1280, quality=85)
-        except ImportError:
-            img_bytes = raw
-        url = f"{config.assistant.base_url.rstrip('/')}/api/chat"
-        payload: dict[str, Any] = {
-            "model": config.assistant.vision_model,
-            "stream": False,
-            "messages": [{
-                "role": "user",
-                "content": (
-                    "Đọc và trích xuất nguyên văn toàn bộ chữ trong ảnh chụp này, "
-                    "giữ nguyên số điện thoại, số tài khoản, giá tiền và đường link. "
-                    "Chỉ trả về văn bản đọc được."
-                ),
-                "images": [base64.b64encode(img_bytes).decode("ascii")],
-            }],
-        }
-        if config.assistant.vision_model.lower().startswith(("qwen3", "deepseek-r1", "qwq")):
-            payload["think"] = False
-        resp = http_post(
-            url,
-            json=payload,
-            timeout=(3.0, 45.0),
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        txt = ((data.get("message") or {}).get("content") or "").strip()
-        return txt or None
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _run_ocr(
     image,
     config: Config,
@@ -507,18 +464,9 @@ def _run_ocr(
                 theme=theme,
                 warnings=warnings,
             )
-        elif (txt := _ollama_vision_ocr(raw, config)):
-            res_ocr = OcrResult(
-                tokens=[],
-                text=txt,
-                mean_confidence=None,
-                engine="ollama_vision",
-                theme=theme,
-                warnings=warnings,
-            )
 
     if res_ocr is not None:
-        if res_ocr.engine in ("datalab", "rapidocr", "tesseract", "ollama_vision") and (res_ocr.tokens or res_ocr.text):
+        if res_ocr.engine in ("datalab", "rapidocr", "tesseract") and (res_ocr.tokens or res_ocr.text):
             cache_key = sha256 or hashlib.sha256(raw).hexdigest()
             cache_set(
                 config,

@@ -3,13 +3,12 @@ from __future__ import annotations
 import json
 import os
 
-import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from common import config as settings
 from common.llm.internet import PROVIDERS
-from common.runtime import http_get, is_demo_settings_locked
+from common.runtime import is_demo_settings_locked
 from common.store.main import SessionStore, get_result, open_session_store
 from roles.investigator.chat import Assistant
 from roles.investigator.tools import enabled_tools
@@ -27,10 +26,9 @@ def assistant_status() -> JSONResponse:
         available = False
     return JSONResponse({
         "enabled": ac.enable_assistant, "available": available,
-        "backend": ac.backend, "backends": ["ollama", *PROVIDERS], "model": ac.model, "vision_model": ac.vision_model,
-        "permissions": {"allow_network": ac.allow_network, "allow_web_search": ac.allow_web_search,
-                        "allow_web_fetch": ac.allow_web_fetch,
-                        "allow_cloud_ocr": ac.allow_cloud_ocr, "memory_enabled": ac.memory_enabled},
+        "backend": ac.backend, "backends": list(PROVIDERS), "model": ac.model,
+        "permissions": {"allow_web_search": ac.allow_web_search, "allow_cloud_ocr": ac.allow_cloud_ocr,
+                        "memory_enabled": ac.memory_enabled},
         "datalab_key": bool(os.environ.get("DATALAB_API_KEY")),
         "settings_locked": is_demo_settings_locked(),
         "allowed_tools": ac.allowed_tools,
@@ -77,7 +75,7 @@ async def assistant_chat(request: Request):
 
 @router.get("/settings")
 def get_settings() -> JSONResponse:
-    cfg = settings.saved()
+    cfg = settings.effective()
     return JSONResponse({"assistant": settings.effective_assistant(cfg), "language": cfg.language})
 
 
@@ -102,76 +100,4 @@ async def patch_settings(request: Request) -> JSONResponse:
         raise HTTPException(status_code=422, detail=f"invalid settings: {exc}") from exc
     settings.reload()
     return JSONResponse({"assistant": effective, "language": settings.effective().language})
-
-
-_OLLAMA_CHAT_PREFS = ("qwen3.5", "llama3.1", "qwen3", "qwen2.5", "llama3", "gemma", "mistral")
-_OLLAMA_VISION_PREFS = ("vision", "-vl", "llava", "minicpm-v", "qwen3.5", "qwen2.5vl", "qwen2.5-vl", "gemma3", "moondream")
-
-
-def _pick_ollama_recommendations(models: list[str]) -> tuple[str | None, str | None]:
-    if not models:
-        return None, None
-    non_embed = [m for m in models if "embed" not in m.lower()]
-    rec_model: str | None = None
-    for sub in _OLLAMA_CHAT_PREFS:
-        match = next((m for m in non_embed if sub in m.lower()), None)
-        if match:
-            rec_model = match
-            break
-    if rec_model is None:
-        rec_model = non_embed[0] if non_embed else models[0]
-
-    rec_vision: str | None = None
-    for sub in _OLLAMA_VISION_PREFS:
-        match = next((m for m in non_embed if sub in m.lower()), None)
-        if match:
-            rec_vision = match
-            break
-    if rec_vision is None:
-        rec_vision = rec_model
-    return rec_model, rec_vision
-
-
-@router.get("/settings/ollama-models")
-def get_ollama_models() -> JSONResponse:
-    cfg = settings.effective()
-    base_url = (
-        cfg.assistant.base_url
-        if cfg.assistant.backend == "ollama" and cfg.assistant.base_url
-        else "http://localhost:11434"
-    ).rstrip("/")
-    try:
-        resp = http_get(f"{base_url}/api/tags", timeout=2.0)
-        if resp.status_code != 200:
-            return JSONResponse({
-                "reachable": False,
-                "base_url": base_url,
-                "models": [],
-                "recommended_model": None,
-                "recommended_vision_model": None,
-            })
-        data = resp.json()
-        if not isinstance(data, dict):
-            raise ValueError("unexpected /api/tags payload")
-        models = [
-            m["name"]
-            for m in data.get("models", [])
-            if isinstance(m, dict) and m.get("name")
-        ]
-    except (requests.RequestException, ValueError):
-        return JSONResponse({
-            "reachable": False,
-            "base_url": base_url,
-            "models": [],
-            "recommended_model": None,
-            "recommended_vision_model": None,
-        })
-    rec_model, rec_vision = _pick_ollama_recommendations(models)
-    return JSONResponse({
-        "reachable": True,
-        "base_url": base_url,
-        "models": models,
-        "recommended_model": rec_model,
-        "recommended_vision_model": rec_vision,
-    })
 

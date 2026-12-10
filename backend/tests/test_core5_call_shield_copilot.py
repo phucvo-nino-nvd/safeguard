@@ -24,12 +24,11 @@ def F(value, quote=None, source="e1"):  # noqa: N802
     return Fact(value=value, source=source, quote=quote or value)
 
 
-def _cfg(tmp_path, *, allow_network: bool = False) -> Config:
+def _cfg(tmp_path, *, allow_web_search: bool = False) -> Config:
     cfg = Config()
     cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
     cfg.assistant.db_path = str(tmp_path / "sessions.sqlite")
-    cfg.assistant.allow_network = allow_network
-    cfg.assistant.allow_web_search = False
+    cfg.assistant.allow_web_search = allow_web_search
     return cfg
 
 
@@ -49,7 +48,7 @@ class _FakeResp:
 
 
 def test_audio_validation_errors(tmp_path):
-    cfg = _cfg(tmp_path, allow_network=True)
+    cfg = _cfg(tmp_path, allow_web_search=True)
 
     with pytest.raises(ValueError, match="rỗng"):
         transcribe_audio(b"", "call.mp3", cfg)
@@ -60,16 +59,12 @@ def test_audio_validation_errors(tmp_path):
     with pytest.raises(ValueError, match="Định dạng âm thanh"):
         transcribe_audio(b"not-an-audio-header", "notes.txt", cfg, content_type="text/plain")
 
-    offline_cfg = _cfg(tmp_path, allow_network=False)
-    with pytest.raises(RuntimeError, match="kết nối mạng"):
-        transcribe_audio(b"ID3dummy", "call.mp3", offline_cfg)
-
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
         transcribe_audio(b"ID3dummy", "call.mp3", cfg)
 
 
 def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
-    cfg = _cfg(tmp_path, allow_network=True)
+    cfg = _cfg(tmp_path, allow_web_search=True)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-or-key")
 
     transcript = (

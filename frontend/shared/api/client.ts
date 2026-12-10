@@ -65,13 +65,6 @@ export type CaseDetail = { session: CaseSummary; messages: Message[]; attachment
 
 export type AssistantStatus = { available: boolean; backend?: string; backends?: string[]; model?: string; datalab_key?: boolean; settings_locked?: boolean; permissions?: Record<string, boolean> };
 export type AssistantSettings = Record<string, string | boolean | null>;
-export type OllamaModelsInfo = {
-	reachable: boolean;
-	base_url: string;
-	models: string[];
-	recommended_model: string | null;
-	recommended_vision_model: string | null;
-};
 
 export type ChatEvent =
 	| { type: 'case'; assessment: Assessment }
@@ -155,7 +148,6 @@ export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}
 export const extract = (caseId: string, signal?: AbortSignal) => forget(caseId, request<unknown>('/extract', json('POST', { session_id: caseId }), signal));
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
-export const getOllamaModels = () => request<OllamaModelsInfo>('/settings/ollama-models');
 
 export function createCase(title: string, id?: string, signal?: AbortSignal) {
 	const form = new FormData();

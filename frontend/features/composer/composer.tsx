@@ -69,7 +69,7 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 	const streamRef = useRef<MediaStream | null>(null);
 	const chunksRef = useRef<Blob[]>([]);
 	const timerRef = useRef<ReturnType<typeof setInterval>>();
-	const net = !!status?.permissions?.allow_network;
+	const search = !!status?.permissions?.allow_web_search;
 	const empty = !text.trim() && !evid.trim() && !files.length;
 
 	useEffect(() => grow(area.current, 240), [text]);
@@ -103,7 +103,7 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 		if (busy) return onStop?.();
 		if (empty || disabled) return;
 		if (status && !status.available && text.trim() && !URLISH.test(text.trim()))
-			return toast(net ? 'Trợ lý đang tắt nên chưa trả lời câu hỏi được. Bật trợ lý trong Cài đặt rồi gửi lại.' : 'Trợ lý cần kết nối mạng để trả lời câu hỏi. Bật nút 🌐 bên dưới rồi gửi lại.');
+			return toast('Trợ lý đang tắt hoặc thiếu API key nên chưa trả lời câu hỏi được. Kiểm tra Cài đặt rồi gửi lại.');
 		prod.forEach((f) => productPhotos.add(f));
 		onSend(text.trim(), evid.trim(), files);
 		setText('');
@@ -125,10 +125,10 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 		const processed = await Promise.all(accepted.map(compressImageIfNeeded));
 		setFiles((prev) => [...prev, ...processed]);
 	};
-	const setNet = async (on: boolean) => {
+	const setSearch = async (on: boolean) => {
 		setSaving(true);
 		try {
-			await saveSettings({ allow_network: on });
+			await saveSettings({ allow_web_search: on });
 			reloadStatus();
 		} catch (e) {
 			toast(errorText(e));
@@ -293,14 +293,14 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 						onKeyDown={enter}
 					/>
 					<div className={s.row}>
-						{net && (
+						{search && (
 							<span className={s.tags}>
-								<button className={s.tag} type="button" title="Tắt kết nối mạng" aria-label="Tắt kết nối mạng" disabled={saving} onClick={() => setNet(false)}>
+								<button className={s.tag} type="button" title="Tắt tìm kiếm web" aria-label="Tắt tìm kiếm web" disabled={saving} onClick={() => setSearch(false)}>
 									<span className={s.tagI}>
 										<Icon name="globe" />
 										<Icon name="x" />
 									</span>
-									Mạng
+									Tìm web
 								</button>
 							</span>
 						)}
@@ -314,11 +314,11 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 				<button
 					className={cx(s.tool, s.round)}
 					type="button"
-					aria-pressed={net}
-					aria-label="Kết nối mạng"
-					title="Kết nối mạng: dùng AI trên mạng, đọc chữ qua Datalab và tra cứu bên ngoài. Tắt thì mọi thứ chạy trên máy bằng Ollama."
+					aria-pressed={search}
+					aria-label="Tìm kiếm web"
+					title="Tìm kiếm web: trợ lý được tìm và đọc trang web, tra danh sách cảnh báo, giá thị trường, địa điểm và tìm ảnh trùng. Tắt thì chỉ dùng bằng chứng bạn gửi và dữ liệu có sẵn."
 					disabled={saving || !status}
-					onClick={() => setNet(!net)}
+					onClick={() => setSearch(!search)}
 				>
 					<GlassIcon name="globe" />
 				</button>

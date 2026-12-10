@@ -55,7 +55,7 @@ class UrlAnalyzer(BaseAnalyzer):
             if url.source == "expanded" or reg not in shorteners:
                 continue
             link = url.href.split("://", 1)[-1]
-            if not config.assistant.allow_network:
+            if not config.assistant.allow_web_search:
                 status, landing = "not_checked", None
             else:
                 status, landing = expand_shortlink(url.href, config)
@@ -75,7 +75,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 out.append(self.finding(
                     id="URL_EXPAND_FAILED", severity=Severity.INFO,
                     title=f"Không mở được link rút gọn {link}",
-                    description=landing or "Đang tắt mạng.",
+                    description=landing or "Tìm kiếm web đang tắt.",
                     evidence={"link": link, "status": status, "error": landing}, confidence=1.0,
                     tags=["url", "shortener", "degraded"],
                 ))
@@ -185,7 +185,7 @@ class UrlAnalyzer(BaseAnalyzer):
                 evidence={**base_ev, "host": host, "shortener": reg},
                 confidence=0.5,
                 recommendation=(
-                    "Bật tính năng mở link rút gọn an toàn (url.allow_network + url.resolve_redirects) để xem địa chỉ đích."
+                    "Bật tính năng mở link rút gọn an toàn (bật Tìm kiếm web) để xem địa chỉ đích."
                 ),
                 tags=["url", "shortener", "wrapper"],
             ))
@@ -354,7 +354,7 @@ class UrlAnalyzer(BaseAnalyzer):
 
     def _resolve_redirects(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         ucfg = config.url
-        if not (ucfg.allow_network and ucfg.resolve_redirects and config.assistant.allow_network):
+        if not (ucfg.resolve_redirects and config.assistant.allow_web_search):
             return []
 
         allowlist = {h.lower() for h in ucfg.host_allowlist}

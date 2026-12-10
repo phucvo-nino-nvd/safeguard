@@ -28,7 +28,7 @@ def _temp_settings(tmp_path, name: str = "app", **assistant_overrides):
     orig_vals = {
         "db_path": a.db_path,
         "settings_path": a.settings_path,
-        "allow_network": a.allow_network,
+        "allow_web_search": a.allow_web_search,
         "allow_cloud_ocr": a.allow_cloud_ocr,
         "max_upload_bytes": a.max_upload_bytes,
     }
@@ -52,7 +52,7 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "cache.sqlite")
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     cfg.assistant.allow_cloud_ocr = True
     cfg.ocr.preprocess = False
     cfg.ocr.enable_qr = False
@@ -95,7 +95,7 @@ def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     wav = b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 32
 
     t1 = intake_audio.transcribe_audio(wav, "call.wav", cfg)
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     t2 = intake_audio.transcribe_audio(wav, "call.wav", cfg)
 
     assert post_calls == 1
@@ -169,7 +169,7 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
 
     cfg = load_config()
     cfg.assistant.db_path = str(tmp_path / "ocr_fallback.sqlite")
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     cfg.assistant.allow_cloud_ocr = True
     cfg.ocr.preprocess = False
     cfg.ocr.enable_qr = False
@@ -182,7 +182,6 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
     monkeypatch.setattr(intake_main, "_image_size", lambda image, data: (200, 100))
     monkeypatch.setattr(intake_main, "_rapidocr_tokens", lambda raw, size: None)
     monkeypatch.setattr(intake_main, "_tesseract_tokens", lambda image, raw, size: None)
-    monkeypatch.setattr(intake_main, "_ollama_vision_ocr", lambda raw, c: None)
 
     datalab_calls = 0
 
@@ -203,7 +202,7 @@ def test_datalab_failure_falls_back_gracefully_and_skip_cloud_ocr(tmp_path, monk
     assert art_skip.ocr_engine == "skipped_product"
     assert datalab_calls == 1
 
-    with _temp_settings(tmp_path, "ev_fallback", allow_network=True, allow_cloud_ocr=True):
+    with _temp_settings(tmp_path, "ev_fallback", allow_cloud_ocr=True):
         client = TestClient(app)
         sid = client.post("/assistant/sessions").json()["id"]
         resp = client.post(
@@ -341,7 +340,7 @@ def test_demo_settings_lock_blocks_patch_and_feeds_update(tmp_path, monkeypatch)
         assert st.status_code == 200
         assert st.json()["settings_locked"] is True
 
-        r_patch = client.patch("/settings", json={"allow_network": True})
+        r_patch = client.patch("/settings", json={"allow_web_search": True})
         assert r_patch.status_code == 403
 
         r_feeds = client.post("/feeds/update")

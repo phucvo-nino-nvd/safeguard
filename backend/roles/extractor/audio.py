@@ -119,9 +119,6 @@ def transcribe_audio(data: bytes, filename: str, config: Config, *, content_type
         return cached
 
     fmt = _detect_audio_format(data, filename, content_type)
-    if not config.assistant.allow_network:
-        raise RuntimeError("Bóc băng ghi âm cần bật kết nối mạng (nút 🌐 Mạng trong Cài đặt).")
-
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         raise RuntimeError("Thiếu OPENROUTER_API_KEY để bóc băng ghi âm cuộc gọi.")

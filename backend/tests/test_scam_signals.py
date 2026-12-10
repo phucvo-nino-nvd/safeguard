@@ -23,15 +23,12 @@ class _Client:
         return SimpleNamespace(nouls={f: SimpleNamespace(noul=p.get(f, 0.01)) for f in questions})
 
 
-def test_judge_asks_one_question_per_script_and_needs_key_and_network(monkeypatch):
+def test_judge_asks_one_question_per_script_and_needs_key(monkeypatch):
     monkeypatch.setattr(sj, "TypeSafeClient", _Client)
     cfg = Config()
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     assert sj.judge_scams({"e1": "x"}, cfg) == ([], None)
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    cfg.assistant.allow_network = False
-    assert sj.judge_scams({"e1": "x"}, cfg) == ([], None)
-    cfg.assistant.allow_network = True
     signals, model = sj.judge_scams({"e1": "Cọc 5tr mình gửi chìa khoá"}, cfg)
     kw, state, asked = _Client.calls[-1]
     assert model == "typesafe/jev-1.13" == kw["model"] and state["evidence"] == {"e1": "Cọc 5tr mình gửi chìa khoá"}
@@ -65,7 +62,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
     cfg.threat_intel.db_path = str(tmp_path / "i.sqlite")
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     st = SessionStore(cfg)
     st.connect()
     sid = st.create_session()["id"]

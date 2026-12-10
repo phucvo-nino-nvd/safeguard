@@ -229,7 +229,7 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     live_skipped = hit is not None and hit.analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     page_links = att.get("kind") == "url" and bool(raw) and len(json.loads(raw).get("urls") or []) > 1
-    if hit is not None and not (live_skipped and config.assistant.allow_network) and not page_links:
+    if hit is not None and not (live_skipped and config.assistant.allow_web_search) and not page_links:
         return hit
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
@@ -267,7 +267,7 @@ def _read_page(
 
 
 def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) -> bool:
-    if not (config.assistant.allow_network or config.web_live.allow_network):
+    if not config.assistant.allow_web_search:
         return False
     hydrated = False
     for att in store.get_attachments(session_id):
@@ -634,7 +634,7 @@ def bank_account_reputation(
             ))
             continue
 
-        if config.assistant.allow_network and config.assistant.allow_web_search:
+        if config.assistant.allow_web_search:
             queries = [f"{digits} lừa đảo", f"{digits} checkscam OR bóc phốt"]
             with ThreadPoolExecutor(max_workers=2) as pool:
                 batches = list(pool.map(lambda q: web_search(q, config), queries))

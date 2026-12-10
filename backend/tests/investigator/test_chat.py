@@ -112,7 +112,7 @@ def test_openai_stream_assembles_tool_calls(monkeypatch):
     monkeypatch.setattr(requests, "post", lambda *a, **k: Resp())
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
     cfg = load_config()
-    cfg.assistant.backend, cfg.assistant.allow_network = "openrouter", True
+    cfg.assistant.backend = "openrouter"
     out = list(LlmClient(cfg).stream([{"role": "user", "content": "x"}], tools=[{"name": "web_search"}]))
     assert [p for k, p in out if k == "token"] == ["Để mình ", "tra."]
     assert out[-1][1].tool_calls == [{"name": "web_search", "arguments": {"domain": "x.vn"}, "id": "c1"}]
@@ -138,18 +138,6 @@ def test_first_turn_titles_the_case_once_and_respects_a_manual_name(tmp):
         store.close()
 
 
-def test_ollama_payload_wraps_tools():
-    from common.llm.local import LocalClient
-
-    cfg = load_config()
-    cfg.assistant.backend = "ollama"
-    tools = [{"name": "analyze_content", "description": "d",
-              "parameters": {"type": "object", "properties": {}, "required": []}}]
-    payload = LocalClient(cfg).payload([{"role": "user", "content": "x"}], None, tools, stream=False)
-    assert payload["tools"][0]["type"] == "function"
-    assert payload["tools"][0]["function"]["name"] == "analyze_content"
-
-
 def test_no_tools_path_streams(tmp):
     cfg = _cfg(tmp, allowed_tools=[])
     client = MockLlmClient(cfg, [ChatResult(content="xin chào")])
@@ -164,16 +152,15 @@ def test_permission_denied_then_enabled(tmp):
     assert not _permitted(REGISTRY["web_search"], cfg)
     assert "web_search" not in [t["name"] for t in enabled_tools(cfg)]
     assert "denied" in call_tool("web_search", {"query": "x"}, cfg)["error"]
-    cfg.assistant.allow_network = True
     cfg.assistant.allow_web_search = True
     assert _permitted(REGISTRY["web_search"], cfg)
     assert "web_search" in [t["name"] for t in enabled_tools(cfg)]
 
 
-def test_network_tools_require_master_gate(tmp):
-    cfg = _cfg(tmp, allowed_tools=["fetch_page"], allow_web_fetch=True, allow_network=False)
+def test_fetch_page_rides_on_web_search(tmp):
+    cfg = _cfg(tmp, allowed_tools=["fetch_page"], allow_web_search=False)
     assert not _permitted(REGISTRY["fetch_page"], cfg)
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     assert _permitted(REGISTRY["fetch_page"], cfg)
 
 
@@ -318,18 +305,20 @@ def test_settings_rejects_bad_type(tmp):
         save_overrides(cfg, {"max_iterations": "not-an-int"})
 
 
-def test_api_status_settings_and_sse(tmp):
+def test_api_status_settings_and_sse(tmp, monkeypatch):
+    import requests
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setattr(requests, "post", lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("offline")))
     pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
 
     from api.router import app
     from common import config as S
     orig = (S.CONFIG.assistant.db_path, S.CONFIG.assistant.settings_path,
-            S.CONFIG.assistant.enable_assistant)
+            S.CONFIG.assistant.enable_assistant, S.CONFIG.assistant.backend)
     S.CONFIG.assistant.db_path = os.path.join(tmp, "api.sqlite")
     S.CONFIG.assistant.settings_path = os.path.join(tmp, "api_settings.json")
     S.CONFIG.assistant.enable_assistant = False
-    S.CONFIG.assistant.backend = "ollama"
     S.reload()
     try:
         c = TestClient(app)
@@ -339,15 +328,14 @@ def test_api_status_settings_and_sse(tmp):
         assert c.patch("/settings", content=b"not json").status_code == 400
         assert c.patch("/settings", json=[1, 2, 3]).status_code == 400
         assert c.post("/assistant/chat", content=b"").status_code == 400
-        c.patch("/settings", json={"assistant": {"enable_assistant": True, "backend": "mock"}})
+        c.patch("/settings", json={"assistant": {"enable_assistant": True, "backend": "openrouter"}})
         assert c.get("/assistant/status").json()["available"] is True
         chat = c.post("/assistant/chat", json={"session_id": sid, "message": "hi"})
         assert chat.status_code == 200
         assert "data:" in chat.text and "[DONE]" in chat.text
     finally:
         (S.CONFIG.assistant.db_path, S.CONFIG.assistant.settings_path,
-         S.CONFIG.assistant.enable_assistant) = orig
-        S.CONFIG.assistant.backend = "ollama"
+         S.CONFIG.assistant.enable_assistant, S.CONFIG.assistant.backend) = orig
         S.reload()
 
 
@@ -422,7 +410,7 @@ def test_case_evidence_upload_works_without_the_assistant(tmp):
         S.reload()
 
 
-def test_openrouter_needs_network_and_key_and_sends_openai_wire_format(monkeypatch):
+def test_openrouter_needs_key_and_sends_openai_wire_format(monkeypatch):
     import requests
     from common.config import load_config
     from common.llm.main import LlmClient
@@ -443,9 +431,6 @@ def test_openrouter_needs_network_and_key_and_sends_openai_wire_format(monkeypat
         {"role": "tool", "content": "{}"},
     ]
 
-    cfg.assistant.allow_network = False
-    assert LlmClient(cfg).chat(history).error and sent == []
-    cfg.assistant.allow_network = True
     monkeypatch.delenv("OPENROUTER_API_KEY")
     assert LlmClient(cfg).chat(history).error and sent == []
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
@@ -488,7 +473,7 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
     orig = (a.db_path, a.settings_path)
     a.db_path, a.settings_path = os.path.join(tmp, "img.sqlite"), os.path.join(tmp, "img.json")
     S.reload()
-    S.CONFIG.assistant.allow_network = S.CONFIG.assistant.allow_cloud_ocr = True
+    S.CONFIG.assistant.allow_web_search = S.CONFIG.assistant.allow_cloud_ocr = True
     try:
         api = TestClient(app)
         sid = api.post("/assistant/sessions").json()["id"]
@@ -532,7 +517,7 @@ def test_only_photos_marked_as_product_go_to_reverse_image_search(tmp, monkeypat
     orig = (a.db_path, a.settings_path)
     a.db_path, a.settings_path = os.path.join(tmp, "rv.sqlite"), os.path.join(tmp, "rv.json")
     S.reload()
-    S.CONFIG.assistant.allow_network = S.CONFIG.assistant.allow_cloud_ocr = True
+    S.CONFIG.assistant.allow_web_search = S.CONFIG.assistant.allow_cloud_ocr = True
     try:
         api = TestClient(app)
         sid = api.post("/assistant/sessions").json()["id"]
@@ -582,19 +567,6 @@ def test_result_version_5_invalidates_v4_cache(tmp):
     store.set_result_json(sid, "aid1", '{"score": 1}')
     assert store.get_result_json(sid, "aid1") == '{"score": 1}'
     store.close()
-
-
-def test_network_off_switches_remote_backend_to_local_ollama():
-    from common.config import Config
-    from common.config import local_when_offline
-
-    cfg = Config()
-    cfg.assistant.backend, cfg.assistant.extract_model, cfg.assistant.local_model = "openrouter", "google/gemini-2.5-flash", "qwen3:4b"
-    assert local_when_offline(cfg) is cfg
-    cfg.assistant.allow_network = False
-    local = local_when_offline(cfg).assistant
-    assert (local.backend, local.model, local.extract_model) == ("ollama", "qwen3:4b", "")
-    assert cfg.assistant.backend == "openrouter"
 
 
 def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, monkeypatch):

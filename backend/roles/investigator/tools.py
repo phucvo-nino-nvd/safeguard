@@ -173,7 +173,7 @@ def _t_check_bank_account(args: dict, config: Config, resolver: Resolver) -> dic
         "account": c.target,
         "holder_name": args.get("holder_name"),
         "url": c.url,
-        "web_searched": bool(ac.allow_network and ac.allow_web_search),
+        "web_searched": ac.allow_web_search,
         "reports": [f.evidence.get("results") or f.evidence.get("sources") for f in findings],
     }
 
@@ -251,7 +251,7 @@ REGISTRY: dict[str, Tool] = {t.name: t for t in [
                                "description": "id of an attached artifact; when set, its stored "
                                               "analysis is returned regardless of kind"}}, ["kind"]),
          _t_analyze_content),
-    Tool("fetch_page", "allow_web_fetch",
+    Tool("fetch_page", "allow_web_search",
          "Safely fetch a page's structure (no JS, no forms, SSRF-guarded). Requires fetch permission.",
          _obj({"url": {"type": "string"}}, ["url"]),
          _t_fetch_page),
@@ -265,7 +265,7 @@ REGISTRY: dict[str, Tool] = {t.name: t for t in [
          "'not_checked' when the API keys are missing.",
          _obj({"url": {"type": "string", "description": "full URL including scheme"}}, ["url"]),
          _t_check_url_reputation),
-    Tool("expand_short_link", "allow_web_fetch",
+    Tool("expand_short_link", "allow_web_search",
          "Follow a short link (bit.ly, tinyurl, s.id...) to its real destination without opening the page. "
          "Use before checking a shortened URL. Returns final_url (status 'ok').",
          _obj({"url": {"type": "string"}}, ["url"]),
@@ -316,7 +316,7 @@ TOOL_NAMES: tuple[str, ...] = tuple(REGISTRY)
 
 def _permitted(tool: Tool, config: Config) -> bool:
     ac = config.assistant
-    return tool.permission is None or bool(ac.allow_network and getattr(ac, tool.permission))
+    return tool.permission is None or bool(getattr(ac, tool.permission))
 
 
 def enabled_tools(config: Config) -> list[dict]:

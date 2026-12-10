@@ -140,7 +140,7 @@ def test_feeds_report_endpoint(tmp_path, monkeypatch):
 
 def test_check_phones_blacklist_and_prefixes_without_false_positives(tmp_path):
     cfg = _cfg(tmp_path)
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     az = ThreatIntelAnalyzer()
 
     art = ingest_text(
@@ -275,7 +275,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
         based_on=["e1"],
     )
     cfg, st, sid = _case(tmp_path / "t1", facts_hit, texts=("STK 0000 1111 2222 VCB",))
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     a1 = am.assess_case(st, sid, cfg)
     st.close()
     assert any(f.id == "INTEL_MALICIOUS_BANK_ACCOUNT" and f.severity == Severity.HIGH for f in a1.findings)
@@ -299,7 +299,6 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
         lambda q, c: [{"title": "Cảnh báo lừa đảo STK 445566778899", "url": "https://checkscam.vn/1", "snippet": "bóc phốt"}],
     )
     cfg2, st2, sid2 = _case(tmp_path / "t2", facts_web, texts=("STK 445566778899 ACB",))
-    cfg2.assistant.allow_network = True
     cfg2.assistant.allow_web_search = True
     a2 = am.assess_case(st2, sid2, cfg2)
     st2.close()
@@ -318,7 +317,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
         based_on=["e1"],
     )
     cfg3, st3, sid3 = _case(tmp_path / "t3", facts_clean, texts=("Bán iPhone 14 gặp trực tiếp",))
-    cfg3.assistant.allow_network = False
+    cfg3.assistant.allow_web_search = False
     a3 = am.assess_case(st3, sid3, cfg3)
     st3.close()
     assert a3.score == 0.0
@@ -326,7 +325,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     assert any(c.kind == "bank_account" and c.status == "no_match" for c in a3.checks)
 
     cfg4, st4, sid4 = _case(tmp_path / "t4", None, texts=("Bán iPhone 14",))
-    cfg4.assistant.allow_network = False
+    cfg4.assistant.allow_web_search = False
     a4 = am.assess_case(st4, sid4, cfg4)
     st4.close()
     assert "bank_account_reputation" in a4.not_checked

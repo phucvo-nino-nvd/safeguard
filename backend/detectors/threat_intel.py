@@ -128,7 +128,7 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         targets += [("email", v) for v in dict.fromkeys(artifact.emails)]
         if not targets:
             return []
-        if not (ac.allow_network and ac.allow_web_search):
+        if not ac.allow_web_search:
             return [self._web_report(kind, value, "not_checked", "tìm web đang tắt", []) for kind, value in targets[:_WEB_MAX]]
 
         def run(target):
@@ -148,8 +148,8 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
     def _address_reports(self, artifact, config) -> list[Finding]:
         if not artifact.addresses:
             return []
-        if not config.assistant.allow_network:
-            return [self._address(p, "geocode", "not_checked", "tắt mạng") for p in artifact.addresses]
+        if not config.assistant.allow_web_search:
+            return [self._address(p, "geocode", "not_checked", "tìm web đang tắt") for p in artifact.addresses]
         out: list[Finding] = []
         for p in artifact.addresses:
             status, detail, area, code = live_intel.geocode(p)
@@ -256,8 +256,8 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         def run(task):
             href, src = task
             host = (urlsplit(href).hostname or "").lower()
-            if not config.assistant.allow_network:
-                return "not_checked", "tắt mạng"
+            if not config.assistant.allow_web_search:
+                return "not_checked", "tìm web đang tắt"
             if src == "safe_browsing":
                 return live_intel.safe_browsing(href)
             if src == "urlhaus":

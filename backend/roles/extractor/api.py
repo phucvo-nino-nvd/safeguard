@@ -149,7 +149,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                     if product:
                         artifact.product_photo = True
                         sha = artifact.image_sha256 or ""
-                        if cfg.assistant.allow_network:
+                        if cfg.assistant.allow_web_search:
                             with ThreadPoolExecutor(max_workers=2) as pool:
                                 f_web = pool.submit(reverse_image, raw, sha)
                                 f_vis = pool.submit(inspect_product_image, raw, sha, cfg)
@@ -163,8 +163,8 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                                 except Exception as exc:  # noqa: BLE001
                                     artifact.product_vision = {"status": "tool_error", "detail": type(exc).__name__}
                         else:
-                            artifact.image_web = {"status": "not_checked", "detail": "tắt mạng", "pages": []}
-                            artifact.product_vision = {"status": "not_checked", "detail": "tắt mạng"}
+                            artifact.image_web = {"status": "not_checked", "detail": "tìm web đang tắt", "pages": []}
+                            artifact.product_vision = {"status": "not_checked", "detail": "tìm web đang tắt"}
                     store_main.MEDIA_DIR.mkdir(parents=True, exist_ok=True)
                     ref = store_main.MEDIA_DIR / f"{artifact.artifact_id}.img"
                     ref.write_bytes(raw)

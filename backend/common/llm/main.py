@@ -6,13 +6,12 @@ from typing import Any, Iterator, Optional
 import requests
 
 from common.config import Config
-from common.llm.internet import PROVIDERS, InternetClient
-from common.llm.local import LocalClient
+from common.llm.internet import InternetClient
 from common.masking import Masker
 from common.schema import ChatResult
 
 
-_REMOTE_BLOCKED = "remote model off: enable network access in Settings and set its API key"
+_NO_KEY = "LLM API key missing: set OPENROUTER_API_KEY or OPENAI_API_KEY"
 
 
 def make_client(config: Config):
@@ -22,9 +21,7 @@ def make_client(config: Config):
 class LlmClient:
     def __init__(self, config: Config):
         self.ac = config.assistant
-        self.remote = self.ac.backend in PROVIDERS
-        self.provider = InternetClient(config) if self.remote else LocalClient(config)
-        self.streams_tools = self.remote
+        self.provider = InternetClient(config)
 
     def available(self) -> bool:
         return self.provider.available()
@@ -32,8 +29,8 @@ class LlmClient:
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
              tools: Optional[list[dict]] = None, json_schema: Optional[dict] = None,
              model: Optional[str] = None, max_tokens: Optional[int] = None) -> ChatResult:
-        if self.remote and not self.available():
-            return ChatResult(error=_REMOTE_BLOCKED)
+        if not self.available():
+            return ChatResult(error=_NO_KEY)
         m = Masker()
         messages = m.mask_messages(messages)
         try:
@@ -47,8 +44,8 @@ class LlmClient:
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
                tools: Optional[list[dict]] = None, model: Optional[str] = None,
                max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
-        if self.remote and not self.available():
-            yield ("error", _REMOTE_BLOCKED)
+        if not self.available():
+            yield ("error", _NO_KEY)
             return
         m = Masker()
         messages = m.mask_messages(messages)
@@ -60,7 +57,7 @@ class LlmClient:
 
     def _error(self, exc: Exception, model: Optional[str], images) -> str:
         return _format_client_error(exc, backend=self.ac.backend, model=model or self.provider.model_for(images),
-                                    base_url=self.ac.base_url, timeout=self.ac.timeout)
+                                    timeout=self.ac.timeout)
 
 
 def _extra(model: Optional[str], max_tokens: Optional[int]) -> dict[str, Any]:
@@ -72,7 +69,7 @@ def _extra(model: Optional[str], max_tokens: Optional[int]) -> dict[str, Any]:
     return extra
 
 
-def _format_client_error(exc: Exception, *, backend: str, model: str, base_url: str, timeout: float) -> str:
+def _format_client_error(exc: Exception, *, backend: str, model: str, timeout: float) -> str:
     if isinstance(exc, requests.HTTPError) and exc.response is not None:
         resp = exc.response
         status = resp.status_code
@@ -91,25 +88,12 @@ def _format_client_error(exc: Exception, *, backend: str, model: str, base_url: 
             detail = ""
         if not detail:
             detail = (getattr(resp, "text", "") or "").strip()[:240]
-        if backend == "ollama" and status == 404 and ("not found" in detail.lower() or "model" in detail.lower()):
-            return (
-                f"Ollama HTTP 404 (HTTPError): Không tìm thấy model '{model}'. "
-                f"Hãy chạy 'ollama pull {model}' hoặc chọn model đang có (ví dụ qwen3.5:4b) trong Cài đặt."
-            )
         base = f"HTTP {status} ({type(exc).__name__}, {backend}/{model})"
         return f"{base}: {detail}" if detail else base
     if isinstance(exc, requests.ConnectionError):
-        if backend == "ollama":
-            return (
-                f"Không kết nối được Ollama tại {base_url or 'http://localhost:11434'} (ConnectionError). "
-                "Hãy bật Ollama ('ollama serve') hoặc kiểm tra Base URL trong Cài đặt."
-            )
-        return f"Không kết nối được API LLM tại {base_url or backend} (ConnectionError)."
+        return f"Không kết nối được API LLM ({backend}) (ConnectionError)."
     if isinstance(exc, requests.Timeout):
-        return (
-            f"LLM ({backend}/{model}) quá thời gian chờ {timeout:g}s (Timeout). "
-            "Nếu dùng model local lớn, hãy thử lại sau khi model đã nạp xong."
-        )
+        return f"LLM ({backend}/{model}) quá thời gian chờ {timeout:g}s (Timeout)."
     msg = str(exc).strip()
     return f"{type(exc).__name__}: {msg[:180]}" if msg else type(exc).__name__
 

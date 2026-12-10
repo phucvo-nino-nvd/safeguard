@@ -63,7 +63,7 @@ def _case(tmp_path, texts=(SCAM,)):
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
     cfg.assistant.agent_memory_path = str(tmp_path / "mem.sqlite")
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     st = SessionStore(cfg)
     st.connect()
     sid = st.create_session()["id"]

@@ -55,7 +55,7 @@ def test_redirect_resolution_follows_the_network_switch():
     art = EmailArtifact(artifact_id="t",
                         urls=[UrlItem(href="http://bit.ly/x", source="html", scheme="http", host="bit.ly")])
     off = CFG.model_copy(deep=True)
-    off.assistant.allow_network = False
+    off.assistant.allow_web_search = False
     assert not any(f.id.startswith("URL_REDIRECT") for f in AZ.analyze(art, off))
     on = {f.id: f.severity for f in AZ.analyze(art, CFG) if f.id.startswith("URL_REDIRECT")}
     assert on == {"URL_REDIRECT_ERROR": "info"}

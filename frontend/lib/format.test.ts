@@ -217,10 +217,10 @@ test('checkChip and checkText format product_vision checks in hit, ok, and not_c
 		kind: 'image' as const,
 		check: 'product_vision' as const,
 		status: 'not_checked' as const,
-		detail: 'đã tắt mạng',
+		detail: 'tìm web đang tắt',
 	};
 	assert.deepEqual(checkChip(notCheckedCheck), { name: 'Soi ảnh AI Vision', state: 'chưa tra' });
-	assert.equal(checkText(notCheckedCheck), 'đã tắt mạng');
+	assert.equal(checkText(notCheckedCheck), 'tìm web đang tắt');
 
 	const notCheckedNoDetail = {
 		target: 'sp.jpg',

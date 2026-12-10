@@ -14,9 +14,7 @@ def _cfg(tmp_path, **over) -> Config:
     cfg = Config()
     cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
     cfg.assistant.allowed_tools = list(TOOL_NAMES)
-    cfg.assistant.allow_network = True
     cfg.assistant.allow_web_search = True
-    cfg.assistant.allow_web_fetch = True
     for k, v in over.items():
         setattr(cfg.assistant, k, v)
     return cfg
@@ -37,10 +35,10 @@ def test_tool_names_and_make_tools(tmp_path):
 def test_make_tools_omits_disallowed_or_unpermitted(tmp_path):
     names = [t.name for t in make_tools(_cfg(tmp_path, allowed_tools=["parse_vietqr", "find_place"]))]
     assert names == ["parse_vietqr", "find_place"]
-    offline = [t.name for t in make_tools(_cfg(tmp_path, allow_network=False))]
+    offline = [t.name for t in make_tools(_cfg(tmp_path, allow_web_search=False))]
     assert offline == ["analyze_content", "check_official_domain", "lookup_threat_intel",
                        "check_bank_account", "parse_vietqr"]
-    assert "denied" in call_tool("check_url_reputation", {"url": "http://x.vn"}, _cfg(tmp_path, allow_network=False))["error"]
+    assert "denied" in call_tool("check_url_reputation", {"url": "http://x.vn"}, _cfg(tmp_path, allow_web_search=False))["error"]
 
 
 def test_url_reputation_aggregates_hit(tmp_path, monkeypatch):
@@ -83,7 +81,7 @@ def test_parse_vietqr_decodes_and_flags_tampering(tmp_path):
 
 
 def test_official_domain_and_threat_intel_offline(tmp_path):
-    cfg = _cfg(tmp_path, allow_network=False)
+    cfg = _cfg(tmp_path, allow_web_search=False)
     assert _tool(cfg, "check_official_domain").invoke({"domain_or_url": "https://www.paypal.com/x"})["status"] == "ok"
     assert _tool(cfg, "check_official_domain").invoke({"domain_or_url": "paypa1.com"})["status"] == "hit"
     out = _tool(cfg, "lookup_threat_intel").invoke({"value": "000011112222", "kind": "bank_account"})
@@ -93,7 +91,7 @@ def test_official_domain_and_threat_intel_offline(tmp_path):
 def test_bank_account_offline_then_web(tmp_path, monkeypatch):
     import roles.guardrail.main as am
 
-    off = _tool(_cfg(tmp_path, allow_network=False), "check_bank_account")
+    off = _tool(_cfg(tmp_path, allow_web_search=False), "check_bank_account")
     assert off.invoke({"account_number": "000011112222", "bank_name": "Vietcombank"})["status"] == "hit"
     clean = off.invoke({"account_number": "777766665555"})
     assert clean["status"] == "no_match" and clean["web_searched"] is False

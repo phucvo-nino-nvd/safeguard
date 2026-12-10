@@ -125,7 +125,7 @@ def test_ingest_image_fills_turns(monkeypatch):
     cfg = load_config()
     cfg.ocr.preprocess = False
     cfg.ocr.enable_qr = False
-    cfg.assistant.allow_network = cfg.assistant.allow_cloud_ocr = True
+    cfg.assistant.allow_web_search = cfg.assistant.allow_cloud_ocr = True
     monkeypatch.setenv("DATALAB_API_KEY", "k")
     monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: toks)
     monkeypatch.setattr(ocr_ingest, "_image_size", lambda image, data: (W, 800))
@@ -135,16 +135,15 @@ def test_ingest_image_fills_turns(monkeypatch):
     assert "cọc trước 2tr" in art.body_text
 
 
-def test_datalab_only_runs_with_network_permission_and_key(monkeypatch):
+def test_datalab_only_runs_with_its_toggle_and_key(monkeypatch):
     sent = []
     monkeypatch.setattr(ocr_ingest, "_datalab_tokens", lambda raw, size: sent.append(raw) or [_tok("hi", 0, 0)])
     cfg = load_config()
     monkeypatch.setenv("DATALAB_API_KEY", "k")
-    for net, cloud in ((False, False), (True, False), (False, True)):
-        cfg.assistant.allow_network, cfg.assistant.allow_cloud_ocr = net, cloud
-        assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
+    cfg.assistant.allow_cloud_ocr = False
+    assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
     monkeypatch.delenv("DATALAB_API_KEY")
-    cfg.assistant.allow_network = cfg.assistant.allow_cloud_ocr = True
+    cfg.assistant.allow_cloud_ocr = True
     assert ocr_ingest._run_ocr(b"img", cfg, "light", b"img").engine is None
     assert sent == []
     monkeypatch.setenv("DATALAB_API_KEY", "k")
@@ -224,9 +223,9 @@ def test_a_pasted_link_brings_its_page_text_into_the_analysis(monkeypatch):
             "<script>var x=1</script></head><body><div>Liên hệ 0902673608</div><p>Hồ sơ xấu   đưa trước 4tr3</p></body></html>")
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
     cfg = Config()
-    cfg.web_live.allow_network = cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     assert W.page_text("https://x.vn/a", cfg) is None
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     assert W.page_text("https://x.vn/a", cfg) == "Bán iPhone 13 & phụ kiện\nGiá 9.900.000đ\nLiên hệ 0902673608\nHồ sơ xấu đưa trước 4tr3"
 
 
@@ -239,7 +238,7 @@ def test_chotot_profile_is_read_rendered_and_never_trusts_placeholder_zero_count
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
     rendered = "Title: Shop Táo\n\nMarkdown Content:\nNgười theo dõi: 353\n\nTất cả tin đăng (54)\n"
     monkeypatch.setattr(W, "_jina_raw", lambda h, c: rendered if "chotot" in h else None)
-    cfg = Config(); cfg.assistant.allow_network = True
+    cfg = Config(); cfg.assistant.allow_web_search = True
     assert W.page_text("https://www.chotot.com/user/ShopTao", cfg) == "Shop Táo\nNgười theo dõi: 353\nTất cả tin đăng (54)"
     monkeypatch.setattr(W, "_jina_raw", lambda h, c: None)
     text = W.page_text("https://www.chotot.com/user/ShopTao", cfg) or ""
@@ -255,7 +254,7 @@ def test_a_script_only_page_is_read_through_the_reader(monkeypatch):
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, "<div id='spa'></div>", None))
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_resolve", lambda self, h: ["1.1.1.1"])
     monkeypatch.setattr(W.requests, "get", lambda *a, **k: type("R", (), {"status_code": 200, "text": md})())
-    cfg = Config(); cfg.assistant.allow_network = True
+    cfg = Config(); cfg.assistant.allow_web_search = True
     assert W.page_text("https://agoda.com/x", cfg) == "Swandor Cam Ranh\nChỗ ở\nLô D13, Đại lộ Nguyễn Tất Thành, Nha Trang"
 
 
@@ -269,7 +268,7 @@ def test_page_text_keeps_outbound_links_but_not_own_or_common_sites(monkeypatch)
             "<form action='http://45.9.1.2/collect'></form>"
             "<a href='https://sub.pay-vietcombank.xyz/b'>B</a>")
     monkeypatch.setattr(W.WebLiveAnalyzer, "_safe_fetch", lambda self, h, c: (h, html, None))
-    cfg = Config(); cfg.assistant.allow_network = True
+    cfg = Config(); cfg.assistant.allow_web_search = True
     text = W.page_text("https://shop.vn/p", cfg)
     assert text.endswith("Liên kết ra ngoài trong trang:\nhttps://pay-vietcombank.xyz/login?x=1\nhttp://45.9.1.2/collect")
     assert len(W.page_links("https://a.vn", [f"https://s{i}.com" for i in range(9)])) == 5

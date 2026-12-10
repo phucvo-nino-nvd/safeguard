@@ -79,7 +79,7 @@ QUESTIONS = {
 def judge_scams(evidence: dict[str, str], config: Config) -> tuple[list[ScamSignal], Optional[str]]:
     model = config.assistant.scam_model
     key = os.environ.get("OPENROUTER_API_KEY")
-    if not (evidence and model and key and config.assistant.allow_network):
+    if not (evidence and model and key):
         return [], None
     try:
         res = TypeSafeClient(api_key=key, base_url="https://openrouter.ai/api", model=model).system_one(

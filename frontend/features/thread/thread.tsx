@@ -16,7 +16,7 @@ import {
 	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
-import { Reply, Status } from './markdown';
+import { Reply } from './markdown';
 import s from './thread.module.css';
 
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
@@ -30,7 +30,7 @@ const STAGE: Record<string, string> = {
 	score: 'Đang chấm điểm…',
 };
 const EXTRACTED = 'giá, cọc, cách trả, người bán';
-const OFFLINE = 'Bật kết nối mạng để gửi lại';
+const OFFLINE = 'Trợ lý đang tắt hoặc thiếu API key';
 const MAX_UPLOAD_CONCURRENCY = 3;
 
 type Evidence = { name: string; kind: InputKind; id?: string };
@@ -637,9 +637,6 @@ export function Thread({ caseId }: { caseId: string }) {
 							return (
 								<div key={it.id} className={s.check}>
 									<Pipeline run={it.run} title={caseTitle} running={it.running} seconds={it.seconds} startFolded={it.folded} onSettled={() => reveal(it.id)} open={flowOpen && it.id === lastCheck} onOpen={setFlowOpen} />
-									{it.running && it.run.extract.phase === 'run' && status?.backend === 'ollama' && (
-										<Status text="Đang chạy mô hình cục bộ (Ollama) để trích dữ kiện — có thể mất 15–45 giây…" />
-									)}
 									{it.stopped && <div className={s.status}>Đã dừng.</div>}
 									{it.shown && it.run.a && (
 										<div className={s.reveal}>

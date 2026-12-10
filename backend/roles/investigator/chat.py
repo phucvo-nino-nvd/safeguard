@@ -162,13 +162,9 @@ class Assistant:
             yield from self._stream_answer(session_id, messages)
             return
 
-        streamed = getattr(self.client, "streams_tools", False)
         for _ in range(max(1, ac.max_iterations)):
             yield {"type": "status", "stage": "thinking"}
-            if streamed:
-                result = yield from self._stream_round(messages, tools)
-            else:
-                result = self.client.chat(messages, tools=tools)
+            result = yield from self._stream_round(messages, tools)
             if result.error:
                 yield {"type": "error", "error": result.error}
                 return
@@ -176,9 +172,6 @@ class Assistant:
             store.add_message(session_id, "assistant", content, tool_calls=result.tool_calls or None)
 
             if not result.tool_calls:
-                if not streamed:
-                    yield {"type": "status", "stage": "answering"}
-                    yield from self._emit_text(content)
                 yield {"type": "done", "content": content}
                 return
 

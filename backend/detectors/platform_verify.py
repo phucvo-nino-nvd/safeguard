@@ -321,7 +321,7 @@ class PlatformVerifyAnalyzer(BaseAnalyzer):
         return None
 
     def _live_check(self, domain: str, config: Config) -> Optional[str]:
-        if not (config.platform_verify.enable_live_check and config.assistant.allow_network):
+        if not (config.platform_verify.enable_live_check and config.assistant.allow_web_search):
             return None
         try:
             import dns.resolver  # type: ignore

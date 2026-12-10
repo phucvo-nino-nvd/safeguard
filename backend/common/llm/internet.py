@@ -20,10 +20,11 @@ class InternetClient:
         self.ac = config.assistant
 
     def key(self) -> Optional[str]:
-        return os.environ.get(PROVIDERS[self.ac.backend][1])
+        p = PROVIDERS.get(self.ac.backend)
+        return os.environ.get(p[1]) if p else None
 
     def available(self) -> bool:
-        return bool(self.ac.allow_network and self.key())
+        return bool(self.key())
 
     def model_for(self, images, model_override: Optional[str] = None) -> str:
         if images:

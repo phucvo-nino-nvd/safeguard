@@ -9,11 +9,9 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
 import roles.guardrail.main as am
 import roles.extractor.intake as im
-from api.router import app
 from common.config import Config
 from common.schema import Fact, TransactionFacts
 from common.schema import OcrToken
@@ -27,7 +25,7 @@ def _fact(value: str, quote: str | None = None, source: str = "e1") -> Fact:
 def _setup_case(tmp_path, facts: TransactionFacts | None = None):
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "sess.sqlite")
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     store = SessionStore(cfg)
     store.connect()
     sid = store.create_session("test")["id"]
@@ -157,7 +155,7 @@ def _png_bytes(width: int = 200, height: int = 100) -> bytes:
     return buf.tobytes()
 
 
-def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
+def test_run_ocr_fallback_order_rapidocr_tesseract_none(monkeypatch):
     raw = _png_bytes(200, 100)
     cfg = Config()
     cfg.assistant.allow_cloud_ocr = False
@@ -169,7 +167,6 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
         lambda r, size: ([OcrToken("Cọc", (10, 10, 40, 20), 0.9), OcrToken("500k", (60, 10, 50, 20), 0.8)], 0.85),
     )
     monkeypatch.setattr(im, "_tesseract_tokens", lambda img, r, size: pytest.fail("should not fall back to tesseract"))
-    monkeypatch.setattr(im, "_ollama_vision_ocr", lambda r, c: pytest.fail("should not fall back to ollama"))
 
     res1 = im._run_ocr(None, cfg, "light", raw)
     assert res1.engine == "rapidocr"
@@ -188,20 +185,7 @@ def test_run_ocr_fallback_order_rapidocr_tesseract_ollama_none(monkeypatch):
     assert res2.text == "STK"
 
     monkeypatch.setattr(im, "_tesseract_tokens", lambda img, r, size: None)
-    monkeypatch.setattr(im, "_ollama_vision_ocr", lambda r, c: "Chuyển khoản 1tr" if c.assistant.backend == "ollama" else None)
-
-    res_non_ollama = im._run_ocr(None, cfg, "light", raw)
-    assert res_non_ollama.engine is None
-
-    cfg.assistant.backend = "ollama"
-    res3 = im._run_ocr(None, cfg, "light", raw)
-    assert res3.engine == "ollama_vision"
-    assert res3.text == "Chuyển khoản 1tr"
-    assert res3.mean_confidence is None
-
-    monkeypatch.setattr(im, "_ollama_vision_ocr", lambda r, c: None)
-    res4 = im._run_ocr(None, cfg, "light", raw)
-    assert res4.engine is None
+    assert im._run_ocr(None, cfg, "light", raw).engine is None
 
 
 def test_rapidocr_tokens_and_bboxes_rescale(monkeypatch):
@@ -226,7 +210,7 @@ def test_rapidocr_tokens_and_bboxes_rescale(monkeypatch):
     assert med == pytest.approx(0.85)
 
 
-def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
+def test_tesseract_tokens_vie_fallback(monkeypatch):
     raw = _png_bytes(100, 50)
 
     class FakeTesseractError(Exception):
@@ -269,31 +253,6 @@ def test_tesseract_tokens_vie_fallback_and_ollama_gate(monkeypatch):
     assert toks[0].bbox == (20, 10, 60, 24)
     assert med == pytest.approx(0.85)
 
-    cfg = Config()
-    cfg.assistant.backend = "openrouter"
-    assert im._ollama_vision_ocr(raw, cfg) is None
-
-    import requests
-    posted = []
-
-    def fake_post(url, json=None, timeout=None):
-        posted.append((url, json, timeout))
-        return SimpleNamespace(
-            raise_for_status=lambda: None,
-            json=lambda: {"message": {"content": "  STK 190000008888  "}},
-        )
-
-    monkeypatch.setattr(requests, "post", fake_post)
-    cfg.assistant.backend = "ollama"
-    cfg.assistant.vision_model = "llama3.2-vision"
-    assert im._ollama_vision_ocr(raw, cfg) == "STK 190000008888"
-    assert posted[0][0].endswith("/api/chat")
-    assert "think" not in posted[0][1]
-
-    cfg.assistant.vision_model = "qwen3.5:4b"
-    assert im._ollama_vision_ocr(raw, cfg) == "STK 190000008888"
-    assert posted[-1][1]["think"] is False
-
 
 def test_requirements_local_and_railway_split():
     backend_dir = Path(__file__).resolve().parent.parent
@@ -313,95 +272,15 @@ def test_format_client_error_diagnostics():
 
     resp_404 = SimpleNamespace(
         status_code=404,
-        text='{"error":"model \'llama3.1\' not found"}',
-        json=lambda: {"error": "model 'llama3.1' not found"},
+        text='{"error":{"message":"model not found"}}',
+        json=lambda: {"error": {"message": "model not found"}},
     )
-    err_404 = _format_client_error(
-        requests.HTTPError("404 Client Error", response=resp_404),
-        backend="ollama",
-        model="llama3.1",
-        base_url="http://localhost:11434",
-        timeout=60.0,
-    )
-    assert "404" in err_404
-    assert "HTTPError" in err_404
-    assert "ollama pull llama3.1" in err_404
+    err_404 = _format_client_error(requests.HTTPError("404", response=resp_404),
+                                   backend="openrouter", model="m", timeout=60.0)
+    assert err_404 == "HTTP 404 (HTTPError, openrouter/m): model not found"
 
-    err_conn = _format_client_error(
-        requests.ConnectionError("refused"),
-        backend="ollama",
-        model="qwen3.5:4b",
-        base_url="http://localhost:11434",
-        timeout=60.0,
-    )
-    assert "ConnectionError" in err_conn
-    assert "ollama serve" in err_conn
-    assert "http://localhost:11434" in err_conn
+    err_conn = _format_client_error(requests.ConnectionError("refused"), backend="openrouter", model="m", timeout=60.0)
+    assert "ConnectionError" in err_conn and "openrouter" in err_conn
 
-    err_timeout = _format_client_error(
-        requests.Timeout("timed out"),
-        backend="ollama",
-        model="qwen3.5:4b",
-        base_url="http://localhost:11434",
-        timeout=45.0,
-    )
-    assert "Timeout" in err_timeout
-    assert "45s" in err_timeout
-    assert "ollama/qwen3.5:4b" in err_timeout
-
-
-def test_ollama_payload_disables_thinking_for_thinking_models():
-    from common.llm.local import LocalClient
-
-    cfg = Config()
-    cfg.assistant.backend = "ollama"
-    cfg.assistant.model = "qwen3.5:4b"
-    payload_qwen3 = LocalClient(cfg).payload([{"role": "user", "content": "hi"}], None, None, stream=False)
-    assert payload_qwen3["think"] is False
-
-    cfg.assistant.model = "llama3.1"
-    payload_llama = LocalClient(cfg).payload([{"role": "user", "content": "hi"}], None, None, stream=False)
-    assert "think" not in payload_llama
-
-
-def test_settings_ollama_models_endpoint(monkeypatch):
-    import requests
-
-    cfg = Config()
-    cfg.assistant.backend = "ollama"
-    cfg.assistant.base_url = "http://localhost:11434"
-    monkeypatch.setattr("common.config.effective", lambda: cfg)
-
-    monkeypatch.setattr(
-        requests,
-        "get",
-        lambda url, timeout=2.0: SimpleNamespace(
-            status_code=200,
-            json=lambda: {
-                "models": [
-                    {"name": "nomic-embed-text:latest"},
-                    {"name": "qwen3.5:4b"},
-                ]
-            },
-        ),
-    )
-    client = TestClient(app)
-    r_ok = client.get("/settings/ollama-models")
-    assert r_ok.status_code == 200
-    body_ok = r_ok.json()
-    assert body_ok["reachable"] is True
-    assert body_ok["models"] == ["nomic-embed-text:latest", "qwen3.5:4b"]
-    assert body_ok["recommended_model"] == "qwen3.5:4b"
-    assert body_ok["recommended_vision_model"] == "qwen3.5:4b"
-
-    def _raise_conn(*_a, **_kw):
-        raise requests.ConnectionError("offline")
-
-    monkeypatch.setattr(requests, "get", _raise_conn)
-    r_off = client.get("/settings/ollama-models")
-    assert r_off.status_code == 200
-    body_off = r_off.json()
-    assert body_off["reachable"] is False
-    assert body_off["models"] == []
-    assert body_off["recommended_model"] is None
-    assert body_off["recommended_vision_model"] is None
+    err_timeout = _format_client_error(requests.Timeout("timed out"), backend="openrouter", model="m", timeout=45.0)
+    assert "45s" in err_timeout and "openrouter/m" in err_timeout

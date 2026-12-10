@@ -14,7 +14,6 @@ from roles.extractor import main as extractor_main
 from roles.extractor import audio as intake_audio
 from roles.investigator import chat as explainer_main
 from common.llm.internet import InternetClient, wire_messages
-from common.llm.local import LocalClient
 from tests.mock_llm import MockLlmClient
 from roles.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
@@ -39,7 +38,6 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
         backend="openrouter",
         model="openai/gpt-oss-120b",
         cloud_vision_model="google/gemini-2.5-flash",
-        vision_model="llama3.2-vision",
         extract_model="google/gemini-2.5-flash",
     )
     client = InternetClient(cfg)
@@ -51,7 +49,6 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
     assert client.payload(msgs, None, None, False, max_tokens=1400)["max_tokens"] == 1400
     assert client.payload(msgs, None, None, False, json_schema={"type": "object"})["reasoning"] == {"effort": "low"}
     assert "reasoning" not in client.payload(msgs, None, None, False)
-    assert LocalClient(cfg).payload(msgs, None, None, False, max_tokens=1400)["options"]["num_predict"] == 1400
 
     mock_client = MockLlmClient(cfg, [ChatResult(content='{"deal_type": "electronics"}')])
     facts = extractor_main.extract(
@@ -100,10 +97,8 @@ def test_hydrate_unread_urls_prevents_double_extract_in_same_turn(tmp_path, monk
     cfg = _base_cfg(
         tmp_path,
         backend="mock",
-        allow_network=True,
-        allow_web_search=False,
+        allow_web_search=True,
     )
-    cfg.web_live.allow_network = False
 
     monkeypatch.setattr(
         "detectors.web_live.page_text",
@@ -211,7 +206,7 @@ def test_audio_vision_max_tokens(monkeypatch):
     monkeypatch.setattr(intake_audio, "cache_get", lambda *a, **kw: None)
     monkeypatch.setattr(intake_audio, "cache_set", lambda *a, **kw: None)
 
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     transcript = intake_audio.transcribe_audio(b"RIFF\x00\x00\x00\x00WAVEfmt ", "call.wav", cfg)
     assert "laptop" in transcript
     assert audio_payloads[-1]["max_tokens"] == 1000

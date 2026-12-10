@@ -182,7 +182,7 @@ JEE = ("Jee's Portfolio: https://jeeagency.vn/\njee.talent@gmail.com\n0707 011 9
 
 def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
     cfg, st, sid = _case(tmp_path, texts=(JEE,))
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     off = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
     assert off == {("0707 011 995", "blacklist"): "no_match", ("jeeagency.vn", "blacklist"): "no_match",
                    ("jee.talent@gmail.com", "blacklist"): "not_checked",
@@ -190,7 +190,7 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
                    ("jeeagency.vn", "domain_age"): "not_checked", ("jeeagency.vn", "safe_browsing"): "not_checked",
                    ("jeeagency.vn", "urlhaus"): "not_checked", ("jeeagency.vn", "virustotal"): "not_checked"}
 
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     on = {(c.target, c.check): c.status for c in am.assess_case(st, sid, cfg).checks}
     assert on[("jeeagency.vn", "domain_age")] == "tool_error"
     assert on[("0707 011 995", "web_search")] == "tool_error"
@@ -208,7 +208,7 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
     cfg = am.load_config() if hasattr(am, "load_config") else None
     from common.config import load_config
     cfg = load_config()
-    cfg.assistant.allow_network = cfg.assistant.allow_web_search = True
+    cfg.assistant.allow_web_search = True
     art = am.ingest_text if False else None
     from roles.extractor.intake import ingest_text
     art = ingest_text("Liên hệ 0707 011 995 hoặc jee.talent@gmail.com", am.SourceType.CHAT)
@@ -225,7 +225,7 @@ def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
     from roles.extractor.intake import _url_item, ingest_text
 
     cfg, st, sid = _case(tmp_path, texts=())
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     old = ingest_text(JEE, am.SourceType.CHAT)
     old.urls.append(_url_item("jee.talent", "ocr"))
     old.phones.append("373 6 1 44")
@@ -311,7 +311,7 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
     other = dict(shop, id="p2", formattedAddress="53 Đặng Văn Bi, Thủ Đức")
     monkeypatch.setattr(live_intel, "place_search", lambda q: ("ok", [other, shop] if q.startswith("171") else [other]))
     cfg = Config()
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     art = ingest_text("Shop: 171 Đường Đặng Văn Bi, Thủ Đức, Tphcm\n📍 99 Lê Lợi, Q1, HCM\n[right] em ở 5 Lê Duẩn, Q1, HCM", SourceType.CHAT)
     assert art.addresses == ["99 Lê Lợi, Q1, HCM", "171 Đường Đặng Văn Bi, Thủ Đức, Tphcm"]
     got = {(f.evidence["target"], f.evidence["check"]): f.evidence for f in ThreatIntelAnalyzer()._address_reports(art, cfg)}
@@ -321,7 +321,7 @@ def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch
     scored = [f for f in ThreatIntelAnalyzer()._address_reports(art, cfg) if f.severity != "info"]
     assert [f.evidence["check"] for f in scored] == ["place_reviews"] and am.RiskEngine(cfg).score(scored).score < 10
     assert got[("99 Lê Lợi, Q1, HCM", "place_reviews")]["status"] == "miss"
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     assert {f.evidence["status"] for f in ThreatIntelAnalyzer()._address_reports(art, cfg)} == {"not_checked"}
 
 
@@ -343,7 +343,7 @@ def test_geocode_retries_without_the_house_number(monkeypatch):
 def test_evidence_analysis_is_reused_from_the_db_after_a_restart(tmp_path, monkeypatch):
     import common.store.main as sm
     cfg, st, sid = _case(tmp_path, texts=("Cọc trước 2tr nhé",))
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     calls = []
     real = am.analyze_artifact
     monkeypatch.setattr(am, "analyze_artifact", lambda art, c: calls.append(1) or real(art, c))
@@ -397,7 +397,7 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
     import common.store.main as sm
     from detectors import web_live as W
     cfg, st, sid = _case(tmp_path, texts=())
-    cfg.assistant.allow_network = True
+    cfg.assistant.allow_web_search = True
     st.add_attachment(sid, "u1", "https://shop.vn/a", "url", text="https://shop.vn/a")
     st.add_facts(sid, ["u1"], "{}", "m")
     reads, extracts = [], []
@@ -436,7 +436,7 @@ def test_saved_verdict_is_reused_until_the_inputs_change(tmp_path, monkeypatch):
     assert am.case_json(st, sid, cfg) == first and len(runs) == 1
     st.add_attachment(sid, "e2", "f2.txt", "text", text="Chuyển cọc trước 50% nhé")
     am.case_json(st, sid, cfg)
-    cfg.assistant.allow_network = not cfg.assistant.allow_network
+    cfg.assistant.allow_web_search = not cfg.assistant.allow_web_search
     am.case_json(st, sid, cfg)
     assert len(runs) == 3
 

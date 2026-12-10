@@ -83,7 +83,7 @@ def test_intel_db_is_queried_once_and_iocs_reuse_its_lookups(monkeypatch):
         cfg = load_config()
         cfg.threat_intel.db_path = str(Path(d) / "t.sqlite")
         cfg.threat_intel.snapshot_path = str(snap)
-        cfg.assistant.allow_network = False
+        cfg.assistant.allow_web_search = False
         opened = []
         real = ThreatIntelStore.__init__
         monkeypatch.setattr(ThreatIntelStore, "__init__", lambda self, c: (opened.append(1), real(self, c))[1])

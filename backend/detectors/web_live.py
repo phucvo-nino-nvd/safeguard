@@ -155,14 +155,14 @@ class WebLiveAnalyzer(BaseAnalyzer):
 
     def analyze(self, artifact: EmailArtifact, config: Config) -> list[Finding]:
         cfg = config.web_live
-        if not (cfg.allow_network or config.assistant.allow_network):
+        if not config.assistant.allow_web_search:
             return [self._skip(
                 id="WEB_LIVE_SKIPPED",
-                title="Bỏ qua kiểm tra trực tuyến (đang tắt mạng)",
+                title="Bỏ qua kiểm tra trực tuyến (đang tắt tìm web)",
                 description=(
-                    "Mọi kết nối của bước kiểm tra trực tuyến đang tắt. Bật web_live.allow_network để kiểm tra DNS, tuổi tên miền (RDAP, crt.sh), chứng chỉ TLS và nội dung trang."
+                    "Mọi kết nối của bước kiểm tra trực tuyến đang tắt. Bật Tìm kiếm web để kiểm tra DNS, tuổi tên miền (RDAP, crt.sh), chứng chỉ TLS và nội dung trang."
                 ),
-                evidence={"enable": "web_live.allow_network=true"},
+                evidence={"enable": "assistant.allow_web_search=true"},
             )]
 
         out: list[Finding] = []
@@ -735,7 +735,7 @@ def _html_parts(html: str) -> tuple[str, list[str], list[str]]:
 
 
 def read_page(href: str, config: Config) -> Optional[dict]:
-    if not (config.web_live.allow_network or config.assistant.allow_network):
+    if not config.assistant.allow_web_search:
         return None
     final, html, err = WebLiveAnalyzer()._safe_fetch(href, config.web_live)
     text, links, images = _html_parts(html) if html and not err else ("", [], [])

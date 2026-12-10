@@ -21,9 +21,9 @@ def _smishing_artifact():
     return ingest_text(text, SourceType.CHAT)
 
 
-def _offline() -> Config:
+def _search_off() -> Config:
     cfg = Config()
-    cfg.assistant.allow_network = False
+    cfg.assistant.allow_web_search = False
     return cfg
 
 
@@ -38,8 +38,8 @@ def test_network_toggle_runs_every_probe(monkeypatch):
 
 def test_skips_with_exactly_one_finding_when_network_off():
     art = _smishing_artifact()
-    cfg = _offline()
-    assert cfg.web_live.allow_network is False
+    cfg = _search_off()
+    assert cfg.assistant.allow_web_search is False
 
     findings = WebLiveAnalyzer().analyze(art, cfg)
 
@@ -49,26 +49,26 @@ def test_skips_with_exactly_one_finding_when_network_off():
     assert f.severity == Severity.INFO
     assert f.category == Category.WEB
     assert f.analyzer == "web_live"
-    assert "allow_network" in f.description
+    assert "Tìm kiếm web" in f.description
 
 
 def test_skip_mentions_all_gated_capabilities():
     art = _smishing_artifact()
-    f = WebLiveAnalyzer().analyze(art, _offline())[0]
+    f = WebLiveAnalyzer().analyze(art, _search_off())[0]
     for word in ("DNS", "RDAP", "crt.sh", "TLS", "trang"):
         assert word in f.description
 
 
 def test_skips_even_with_no_urls():
     art = ingest_text("Chào bạn, tin này không có link.", SourceType.CHAT)
-    findings = WebLiveAnalyzer().analyze(art, _offline())
+    findings = WebLiveAnalyzer().analyze(art, _search_off())
     assert [f.id for f in findings] == ["WEB_LIVE_SKIPPED"]
 
 
 def test_analyze_never_raises_and_is_readonly():
     art = ingest_url("https://viettelpost.vn-giaolai.com/thanh-toan")
     before = art.model_dump_json()
-    findings = WebLiveAnalyzer().analyze(art, _offline())
+    findings = WebLiveAnalyzer().analyze(art, _search_off())
     assert findings
     assert art.model_dump_json() == before
 
