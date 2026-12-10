@@ -27,6 +27,14 @@ _INITIALIZED_CACHE_DBS: set[str] = set()
 _DISK_CACHE_MAX_ROWS = 2000
 
 
+def drain_steps(steps):
+    try:
+        while True:
+            next(steps)
+    except StopIteration as stop:
+        return stop.value
+
+
 def http_session() -> requests.Session:
     global _SHARED_SESSION
     if _SHARED_SESSION is not None:

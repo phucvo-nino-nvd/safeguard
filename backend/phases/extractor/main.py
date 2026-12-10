@@ -7,7 +7,7 @@ from typing import Optional
 from pydantic import ValidationError
 
 from common import config as settings
-from common.textutils import fold_vi
+from common.textutils import fold_vi, norm_quote
 from phases.extractor.context import EXTRACT_PROMPT
 from phases.extractor.scam_judge import judge_scams
 from phases.extractor.explore import CATEGORY_VI, RISKY_CATEGORIES, explore_case, fresh_nodes
@@ -25,10 +25,6 @@ from common.llm.main import make_client
 
 
 _FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
-
-
-def norm_quote(s: str) -> str:
-    return " ".join(fold_vi(s)[0].lower().split())
 
 
 def is_grounded(fact, evidence: dict[str, str]) -> bool:

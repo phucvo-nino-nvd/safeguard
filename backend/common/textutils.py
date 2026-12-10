@@ -79,6 +79,14 @@ def fold_vi(text: str) -> tuple[str, str]:
     return folded, nfc
 
 
+def norm_quote(text: str) -> str:
+    return " ".join(fold_vi(text)[0].lower().split())
+
+
+def compile_patterns(*patterns: str) -> list[re.Pattern[str]]:
+    return [re.compile(p, re.IGNORECASE) for p in patterns]
+
+
 def match_phrases(text: str, patterns) -> list[str]:
     folded, nfc = fold_vi(text)
     seen: list[str] = []

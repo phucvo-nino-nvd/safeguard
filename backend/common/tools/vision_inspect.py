@@ -36,10 +36,6 @@ class ProductVisionReport(BaseModel):
     condition_summary: str = ""
 
 
-def _prepare_image_bytes(data: bytes) -> tuple[bytes, str]:
-    return prepare_vision_image(data, max_dim=1280, quality=85)
-
-
 def _parse_json_reply(content: str) -> ProductVisionReport:
     text = (content or "").strip()
     if text.startswith("```"):
@@ -62,7 +58,7 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
         if hit is not None:
             return hit
 
-    img_bytes, mime = _prepare_image_bytes(data)
+    img_bytes, mime = prepare_vision_image(data)
     data_url = f"data:{mime};base64,{base64.b64encode(img_bytes).decode('ascii')}"
     model = config.assistant.cloud_vision_model
     payload = {

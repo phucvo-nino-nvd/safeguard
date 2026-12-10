@@ -6,13 +6,13 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Optional
 
 
 from common.config import ROOT, Config
+from common.store.sqlite import SQLiteStore, utc_timestamp
 from common import config as settings
 from common.store.schema import SESSIONS_DDL
 
@@ -22,48 +22,14 @@ if TYPE_CHECKING:
 MEDIA_DIR = ROOT / "store" / "data" / "sessions_media"
 CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
 RESULT_VERSION = 9
-_DB_INIT_LOCK = threading.Lock()
-_INITIALIZED_SESSION_DBS: set[str] = set()
 
 
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+class SessionStore(SQLiteStore):
+    _init_lock = threading.Lock()
+    _initialized: set[str] = set()
 
-
-
-class SessionStore:
     def __init__(self, config: Config):
-        self.db_path = ROOT / config.assistant.db_path
-        self._conn: Optional[sqlite3.Connection] = None
-
-    def connect(self) -> sqlite3.Connection:
-        if self._conn is None:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            resolved_key = str(self.db_path.resolve())
-            with _DB_INIT_LOCK:
-                needs_init = (
-                    resolved_key not in _INITIALIZED_SESSION_DBS
-                    or not self.db_path.is_file()
-                    or self.db_path.stat().st_size == 0
-                )
-                conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
-                try:
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    conn.execute("PRAGMA synchronous=NORMAL")
-                    conn.execute("PRAGMA busy_timeout=5000")
-                    if needs_init:
-                        self._ensure_schema(conn)
-                        _INITIALIZED_SESSION_DBS.add(resolved_key)
-                except Exception:
-                    conn.close()
-                    raise
-                self._conn = conn
-        return self._conn
-
-    def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+        super().__init__(ROOT / config.assistant.db_path)
 
     @staticmethod
     def _ensure_schema(conn: sqlite3.Connection) -> None:
@@ -86,7 +52,7 @@ class SessionStore:
         conn.commit()
 
     def create_session(self, title: Optional[str] = None, *, titled: bool = False, sid: Optional[str] = None) -> dict:
-        sid, now = sid or uuid.uuid4().hex[:16], _now()
+        sid, now = sid or uuid.uuid4().hex[:16], utc_timestamp()
         title = title or "New session"
         conn = self.connect()
         user = CURRENT_USER.get()
@@ -167,14 +133,14 @@ class SessionStore:
                     p.unlink(missing_ok=True)
 
     def _touch(self, sid: str) -> None:
-        self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (_now(), sid))
+        self.connect().execute("UPDATE sessions SET updated=? WHERE id=?", (utc_timestamp(), sid))
 
     def rename_session(self, sid: str, title: str) -> bool:
         title = " ".join((title or "").split())[:80]
         if not title:
             return False
         conn = self.connect()
-        cur = conn.execute("UPDATE sessions SET title=?, titled=1, updated=? WHERE id=?", (title, _now(), sid))
+        cur = conn.execute("UPDATE sessions SET title=?, titled=1, updated=? WHERE id=?", (title, utc_timestamp(), sid))
         conn.commit()
         return cur.rowcount > 0
 
@@ -198,7 +164,7 @@ class SessionStore:
         conn = self.connect()
         conn.execute(
             "INSERT INTO messages(session_id,role,content,tool_calls,tool_name,created) VALUES(?,?,?,?,?,?)",
-            (sid, role, content, json.dumps(tool_calls) if tool_calls else None, tool_name, _now()))
+            (sid, role, content, json.dumps(tool_calls) if tool_calls else None, tool_name, utc_timestamp()))
         self._maybe_autotitle(conn, sid, role, content)
         self._touch(sid)
         conn.commit()
@@ -226,7 +192,7 @@ class SessionStore:
         conn.execute(
             "INSERT INTO attachments(id,session_id,artifact_id,filename,kind,bytes_ref,created,text,artifact,result,result_v) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (aid, sid, artifact_id, filename, kind, bytes_ref, _now(), text, artifact_json, result_json, RESULT_VERSION))
+            (aid, sid, artifact_id, filename, kind, bytes_ref, utc_timestamp(), text, artifact_json, result_json, RESULT_VERSION))
         self._touch(sid)
         conn.commit()
         return {"id": aid, "artifact_id": artifact_id, "filename": filename, "kind": kind}
@@ -266,7 +232,7 @@ class SessionStore:
 
     def add_facts(self, sid: str, facts_json: str) -> dict:
         conn = self.connect()
-        now = _now()
+        now = utc_timestamp()
         conn.execute("INSERT INTO facts(session_id,facts,created) VALUES(?,?,?)", (sid, facts_json, now))
         self._touch(sid)
         conn.commit()
@@ -281,7 +247,7 @@ class SessionStore:
     def set_exploration(self, sid: str, based_on: str, nodes: list[dict]) -> None:
         conn = self.connect()
         conn.execute("INSERT OR REPLACE INTO explorations(session_id,based_on,data,created) VALUES(?,?,?,?)",
-                     (sid, based_on, json.dumps(nodes, ensure_ascii=False), _now()))
+                     (sid, based_on, json.dumps(nodes, ensure_ascii=False), utc_timestamp()))
         conn.commit()
 
     def get_exploration(self, sid: str) -> Optional[dict]:

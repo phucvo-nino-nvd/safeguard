@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from common import config as settings
 from common.llm.internet import PROVIDERS
 from common.runtime import is_demo_settings_locked
+from common.store.api import session_event_stream
 from common.store.main import SessionStore, get_result, open_session_store
 from phases.investigator.chat import Assistant
 from phases.investigator.tools.main import enabled_tools
@@ -60,17 +61,11 @@ async def assistant_chat(request: Request):
     if type(edit_turn) is int and edit_turn >= 0:
         store.truncate_turn(session_id, edit_turn)
 
-    def gen():
-        try:
-            for event in assistant.run(session_id, message):
-                yield f"data: {json.dumps(event)}\n\n"
-        except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
-            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
-        finally:
-            yield "data: [DONE]\n\n"
-            store.close()
+    def events():
+        for event in assistant.run(session_id, message):
+            yield json.dumps(event)
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return session_event_stream(store, events())
 
 
 @router.get("/settings")

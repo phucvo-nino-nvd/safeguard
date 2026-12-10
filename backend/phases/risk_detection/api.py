@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 
 from common import config as settings
 from common.schema import CaseAssessment, EmailArtifact, TransactionFacts
+from common.store.api import session_event_stream
 from common.store.main import get_result, open_session_store
 from phases.risk_detection.main import _case_vietqrs, analyze_artifact
 from phases.investigator.main import cached_case, case_json, case_steps
@@ -44,19 +45,14 @@ def assess_stream(session_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail="unknown session")
     steps = case_steps(store, session_id, settings.effective())
 
-    def gen():
+    def events():
         try:
             while True:
-                yield f"data: {json.dumps(next(steps), ensure_ascii=False, default=str)}\n\n"
+                yield json.dumps(next(steps), ensure_ascii=False, default=str)
         except StopIteration as stop:
-            yield f'data: {{"type": "case", "assessment": {stop.value}}}\n\n'
-        except Exception as exc:  # noqa: BLE001 — a mid-stream failure must not hang the client
-            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
-        finally:
-            yield "data: [DONE]\n\n"
-            store.close()
+            yield f'{{"type": "case", "assessment": {stop.value}}}'
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return session_event_stream(store, events())
 
 
 @router.post("/cases/{session_id}/evidence/{artifact_id}/product")

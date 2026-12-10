@@ -9,11 +9,12 @@ from typing import Optional, Sequence, Union
 
 from common.threat_feeds import ThreatIntelStore
 from common.config import Config
+from common.runtime import drain_steps
 from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
                              TransferGate)
 from common.schema import Finding, Severity
 from common import config as settings
-from common.textutils import defang, fold_vi
+from common.textutils import defang, norm_quote
 from phases.risk_detection.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
 from common.tools.market_price import check_market_price
 from common.schema import TransactionFacts
@@ -283,12 +284,8 @@ def _tools(res: Optional[AnalysisResult]) -> list[ToolRun]:
     return out
 
 
-def _norm(s: str) -> str:
-    return " ".join(fold_vi(s or "")[0].lower().split())
-
-
 def _area_key(area: str) -> str:
-    return re.sub(r"^(thanh pho|tinh|tp\.?)\s+", "", _norm(area))
+    return re.sub(r"^(thanh pho|tinh|tp\.?)\s+", "", norm_quote(area))
 
 
 def _strength(f: Finding) -> tuple[int, float]:
@@ -298,8 +295,8 @@ def _strength(f: Finding) -> tuple[int, float]:
 def _drop_overlaps(tagged: list[tuple[Finding, Optional[str]]]) -> list[Finding]:
     def spots(f: Finding, ev: Optional[str]) -> list[tuple[str, str]]:
         if ev is None:
-            return [(c["source"], _norm(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
-        return [(ev, _norm(q)) for q in _quotes(f) if _norm(q)]
+            return [(c["source"], norm_quote(c["quote"])) for c in (f.evidence or {}).get("facts", [])]
+        return [(ev, norm_quote(q)) for q in _quotes(f) if norm_quote(q)]
 
     order = sorted(tagged, key=lambda t: (t[1] is not None, t[0].id.startswith("TXN_SE_"),
                                           tuple(-x for x in _strength(t[0]))))
@@ -666,16 +663,8 @@ def _timeout_bank_checks(facts: Optional[TransactionFacts], vietqrs: list[dict])
     ]
 
 
-def _drain(steps):
-    try:
-        while True:
-            next(steps)
-    except StopIteration as stop:
-        return stop.value
-
-
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
-    return _drain(assess_steps(store, session_id, config))
+    return drain_steps(assess_steps(store, session_id, config))
 
 
 def _keyword_guesses(tagged: list, read_by_llm: set) -> list:

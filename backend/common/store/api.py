@@ -1,18 +1,34 @@
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from common.store import main as store_main
-from common.store.main import open_session_store
+from common.store.main import SessionStore, open_session_store
 
 _IMAGE_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8", "image/jpeg"), (b"GIF8", "image/gif"), (b"BM", "image/bmp"))
 
 
 router = APIRouter(tags=["store"])
+
+
+def session_event_stream(store: SessionStore, json_events: Iterable[str]) -> StreamingResponse:
+    def frames():
+        try:
+            for event in json_events:
+                yield f"data: {event}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'error': type(exc).__name__})}\n\n"
+        finally:
+            store.close()
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
 
 
 @router.get("/assistant/sessions")

@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from typing import Optional, Sequence
 
 from common.config import Config
+from common.textutils import compile_patterns as _rx
 from common.textutils import fold_vi, match_phrases
 from common.tools.base import BaseAnalyzer
 from common.tools.platform_verify import PlatformVerifyAnalyzer
@@ -17,10 +18,6 @@ from common.schema import Fact, TransactionFacts
 from common.schema import EmailArtifact
 from common.vietqr import format_vietqr_line, format_vnd
 from phases.extractor.main import CATEGORY_VI, RISKY_CATEGORIES
-
-
-def _rx(*patterns: str) -> list[re.Pattern[str]]:
-    return [re.compile(p, re.IGNORECASE) for p in patterns]
 
 
 _SECRET = r"(?:\botp\b|\bma\s+(?:xac\s+thuc|xac\s+nhan|bao\s+mat|kich\s+hoat|pin)\b|\bmat\s+khau\b|\bone[-\s]?time\s+(?:code|password)\b)"

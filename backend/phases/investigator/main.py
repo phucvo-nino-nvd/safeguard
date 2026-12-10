@@ -18,6 +18,7 @@ from phases.investigator.context import (DEVELOP_PROMPT, JUDGE_PROMPT, PLAN_PROM
                                          VERDICT_CLASSES, VERDICT_PROMPT)
 from phases.investigator.schema import AgentJudgment, AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
+from common.runtime import drain_steps
 from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact
 from common.store.main import SessionStore
@@ -303,12 +304,7 @@ def investigate(store: SessionStore, session_id: str, config: Config, *, tools=N
 
 
 def judge_case(store: SessionStore, session_id: str, config: Config, *, tools=None, llm=None) -> dict:
-    events = investigate(store, session_id, config, tools=tools, llm=llm)
-    while True:
-        try:
-            next(events)
-        except StopIteration as stop:
-            return stop.value
+    return drain_steps(investigate(store, session_id, config, tools=tools, llm=llm))
 
 
 _SUMMARY = {
@@ -360,12 +356,7 @@ def case_steps(store: SessionStore, session_id: str, config: Config, *, tools=No
 
 
 def case_json(store: SessionStore, session_id: str, config: Config) -> str:
-    steps = case_steps(store, session_id, config)
-    while True:
-        try:
-            next(steps)
-        except StopIteration as stop:
-            return stop.value
+    return drain_steps(case_steps(store, session_id, config))
 
 
 def cached_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:

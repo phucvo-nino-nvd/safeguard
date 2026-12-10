@@ -7,7 +7,6 @@ import re
 import sqlite3
 import threading
 import zipfile
-from datetime import datetime, timezone
 from typing import Iterable, Optional
 from urllib.parse import urlsplit
 
@@ -15,6 +14,7 @@ import requests
 
 from common.runtime import http_get
 from common.config import ROOT, Config
+from common.store.sqlite import SQLiteStore, utc_timestamp
 from common.domains import is_private_ip, registered_domain
 from common.textutils import fold_vi
 
@@ -112,51 +112,18 @@ _FEED_URLS = {
     "tranco": "https://tranco-list.eu/top-1m.csv.zip",
 }
 _TRANCO_LIMIT = 100_000
-_INTEL_INIT_LOCK = threading.Lock()
-_INITIALIZED_INTEL_DBS: set[str] = set()
 
 
-class ThreatIntelStore:
+class ThreatIntelStore(SQLiteStore):
+    _init_lock = threading.Lock()
+    _initialized: set[str] = set()
 
     def __init__(self, config: Config):
         self.tcfg = config.threat_intel
-        self.db_path = ROOT / self.tcfg.db_path
+        super().__init__(ROOT / self.tcfg.db_path)
         self.snapshot_path = ROOT / self.tcfg.snapshot_path
-        self._conn: Optional[sqlite3.Connection] = None
 
-    def connect(self) -> sqlite3.Connection:
-        if self._conn is None:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            resolved_key = str(self.db_path.resolve())
-            with _INTEL_INIT_LOCK:
-                needs_init = (
-                    resolved_key not in _INITIALIZED_INTEL_DBS
-                    or not self.db_path.is_file()
-                    or self.db_path.stat().st_size == 0
-                )
-                conn = sqlite3.connect(str(self.db_path), timeout=5.0, check_same_thread=False)
-                try:
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    conn.execute("PRAGMA synchronous=NORMAL")
-                    conn.execute("PRAGMA busy_timeout=5000")
-                    if needs_init:
-                        self._ensure_schema(conn)
-                        if self._is_empty(conn) or self._needs_snapshot_upgrade(conn):
-                            self._load_snapshot(conn)
-                        _INITIALIZED_INTEL_DBS.add(resolved_key)
-                except Exception:
-                    conn.close()
-                    raise
-                self._conn = conn
-        return self._conn
-
-    def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
-
-    @staticmethod
-    def _ensure_schema(conn: sqlite3.Connection) -> None:
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS indicators (
@@ -173,6 +140,8 @@ class ThreatIntelStore:
             """
         )
         conn.commit()
+        if self._is_empty(conn) or self._needs_snapshot_upgrade(conn):
+            self._load_snapshot(conn)
 
     @staticmethod
     def _is_empty(conn: sqlite3.Connection) -> bool:
@@ -187,7 +156,7 @@ class ThreatIntelStore:
         if not self.snapshot_path.is_file():
             return
         rows = []
-        now = _now()
+        now = utc_timestamp()
         for line in self.snapshot_path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
@@ -308,7 +277,7 @@ class ThreatIntelStore:
             if not norm:
                 raise ValueError("empty indicator value")
         conn = self.connect()
-        now = _now()
+        now = utc_timestamp()
         conn.execute(
             "INSERT OR REPLACE INTO indicators(value,kind,verdict,source,added) VALUES (?,?,?,?,?)",
             (norm, kind, verdict, source, now),
@@ -358,12 +327,12 @@ class ThreatIntelStore:
                 results[name] = f"error: {type(exc).__name__}"
         conn.execute("DELETE FROM indicators WHERE kind='domain' AND verdict='malicious' AND value IN "
                      "(SELECT value FROM indicators WHERE kind='domain' AND verdict='allow')")
-        conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_sync',?)", (_now(),))
+        conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_sync',?)", (utc_timestamp(),))
         conn.commit()
         return results
 
     def _parse_feed(self, name: str, resp) -> Iterable[tuple]:
-        now = _now()
+        now = utc_timestamp()
         text = resp.text if name != "tranco" else ""
         if name in ("openphish", "phishunt", "phishing_database", "chongluadao"):
             for line in text.splitlines():
@@ -408,10 +377,6 @@ class ThreatIntelStore:
 
 def _host(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _rep(reputation: str, sources: Optional[list] = None, detail: Optional[str] = None) -> dict:

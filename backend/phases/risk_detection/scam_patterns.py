@@ -12,11 +12,8 @@ from common.domains import (
 )
 from common.schema import Finding, Severity
 from common.schema import EmailArtifact, SourceType
+from common.textutils import compile_patterns as _rx
 from common.textutils import defang, fold_vi, match_phrases
-
-
-def _rx(*patterns: str) -> list[re.Pattern[str]]:
-    return [re.compile(p, re.IGNORECASE) for p in patterns]
 
 
 _PARCEL_BRANDS = {
