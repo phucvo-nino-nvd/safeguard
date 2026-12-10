@@ -98,7 +98,7 @@ def _status(res, review: Optional[dict], extra_hit: bool = False) -> str:
 
 
 def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
-    from roles.guardrail.main import analyze_artifact
+    from phases.risk_detection.main import analyze_artifact
     from detectors.web_live import read_page
     from phases.extractor.main import ingest_text
 
@@ -129,7 +129,7 @@ def _official(url: str, config: Config) -> bool:
 
 
 def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
-    from roles.guardrail.main import analyze_artifact
+    from phases.risk_detection.main import analyze_artifact
     from detectors.web_live import WebLiveAnalyzer
     from detectors.live_intel import reverse_image
     from detectors.vision_inspect import inspect_product_image

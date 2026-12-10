@@ -29,7 +29,7 @@ def test_sender_hint_prefers_header_handle_then_phone():
 
 
 def test_pipeline_damps_low_ocr_and_flags():
-    from roles.guardrail.rules import _apply_ocr_confidence
+    from phases.risk_detection.rules import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x", image_sha256="abc", ocr_confidence=0.2, source_type=SourceType.CHAT)
     findings = [Finding(id="F", analyzer="t", severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
@@ -39,7 +39,7 @@ def test_pipeline_damps_low_ocr_and_flags():
 
 
 def test_pipeline_leaves_non_ocr_untouched():
-    from roles.guardrail.rules import _apply_ocr_confidence
+    from phases.risk_detection.rules import _apply_ocr_confidence
     art = EmailArtifact(artifact_id="x")
     findings = [Finding(id="F", analyzer="t", severity=Severity.HIGH,
                         title="t", description="d", confidence=1.0)]
@@ -55,7 +55,7 @@ def test_qr_urls_merged_as_source_qr():
 
 
 def test_scam_qr_finding_fires():
-    from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+    from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
     art = EmailArtifact(artifact_id="x", source_type=SourceType.CHAT, body_text="escanea",
                         urls=[UrlItem(href="https://q.evil.co/pay", source="qr", host="q.evil.co", scheme="https")])
     ids = {f.id for f in ScamPatternsAnalyzer().analyze(art, load_config())}

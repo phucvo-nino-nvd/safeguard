@@ -14,7 +14,7 @@ from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, E
 from common.schema import Finding, Severity
 from common import config as settings
 from common.textutils import defang, fold_vi
-from roles.guardrail.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
+from phases.risk_detection.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
 from detectors.market_price import check_market_price
 from common.schema import TransactionFacts
 from phases.extractor.main import fresh_nodes, parse_bytes, parse_file
@@ -58,7 +58,7 @@ def analyze_bytes(raw: bytes, config: Optional[Config] = None) -> tuple[EmailArt
 
 
 def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
-    from roles.guardrail.iocs import extract_iocs
+    from phases.risk_detection.iocs import extract_iocs
 
     seen = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
     return extract_iocs(artifact, seen)

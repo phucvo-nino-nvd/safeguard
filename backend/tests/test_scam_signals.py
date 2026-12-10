@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 import phases.extractor.scam_judge as sj
 import phases.extractor.main as em
 from common.config import Config
-from roles.guardrail.rules import detect_transaction
+from phases.risk_detection.rules import detect_transaction
 from common.schema import Finding, Severity
 from common.schema import ScamSignal, TransactionFacts
 

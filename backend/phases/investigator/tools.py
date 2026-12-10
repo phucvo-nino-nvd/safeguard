@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from langchain_core.tools import BaseTool, StructuredTool
 
 from common.config import Config
-from roles.investigator.schema import Resolver, Tool
+from phases.investigator.schema import Resolver, Tool
 
 
 _SEV_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
@@ -41,7 +41,7 @@ def _excerpt(html: str, limit: int = 600) -> str:
 def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.schema import SourceType
     from phases.extractor.main import ingest_text, ingest_url
-    from roles.guardrail.main import analyze_artifact, analyze_bytes
+    from phases.risk_detection.main import analyze_artifact, analyze_bytes
 
     kind = (args.get("kind") or "text").lower()
     value = (args.get("value") or "").strip()
@@ -155,7 +155,7 @@ def _t_lookup_threat_intel(args: dict, config: Config, resolver: Resolver) -> di
 
 
 def _t_check_bank_account(args: dict, config: Config, resolver: Resolver) -> dict:
-    from roles.guardrail.main import bank_account_reputation
+    from phases.risk_detection.main import bank_account_reputation
 
     findings, checks = bank_account_reputation(
         None, [{"account_number": str(args.get("account_number") or ""), "bank_name": args.get("bank_name")}], config)

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from roles.guardrail.rules import detect_transaction
+from phases.risk_detection.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
 

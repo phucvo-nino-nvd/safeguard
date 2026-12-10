@@ -10,9 +10,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingRes
 from common import config as settings
 from common.schema import CaseAssessment, EmailArtifact, TransactionFacts
 from common.store.main import get_result, open_session_store
-from roles.guardrail.main import _case_vietqrs, analyze_artifact
-from roles.investigator.main import cached_case, case_json, case_steps
-from roles.guardrail.report import CSP, render_report
+from phases.risk_detection.main import _case_vietqrs, analyze_artifact
+from phases.investigator.main import cached_case, case_json, case_steps
+from phases.risk_detection.report import CSP, render_report
 
 router = APIRouter(tags=["guardrail"])
 

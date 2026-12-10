@@ -3,11 +3,11 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 import pytest
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 from api.router import app
 from common.schema import CaseVerdict
 from common.config import Config, load_config
-from roles.guardrail.rules import detect_transaction
+from phases.risk_detection.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
 from phases.extractor.preprocess import intake as intake_main
@@ -293,7 +293,7 @@ def test_report_includes_dossier_15min_and_escapes_xss(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
+    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
     resp = TestClient(app).get(f"/assess/{sid}/report")
     assert resp.status_code == 200
     csp = resp.headers["content-security-policy"]

@@ -4,18 +4,18 @@ import inspect
 import json
 from typing import Any, Callable, Iterator, Optional
 
-from roles.guardrail.main import hydrate_unread_urls
+from phases.risk_detection.main import hydrate_unread_urls
 from common.schema import CaseAssessment
 
 from common.config import Config
-from roles.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
+from phases.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
 from common.schema import ChatResult
 from common.llm.internet import PROVIDERS
 from common.llm.main import make_client
 from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
-from roles.investigator.main import case_steps
-from roles.investigator.tools import call_tool, enabled_tools
+from phases.investigator.main import case_steps
+from phases.investigator.tools import call_tool, enabled_tools
 
 
 def build_memory(store: SessionStore, sid: str) -> list[dict]:

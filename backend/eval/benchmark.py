@@ -99,7 +99,7 @@ def safeguard_client(model: str):
 
 def run_safeguard(client, case: dict) -> dict:
     from common import config as settings
-    from roles.investigator.main import judge_case
+    from phases.investigator.main import judge_case
     from common.store.main import open_session_store
     t0 = time.time()
     sid = client.post("/assistant/sessions").json()["id"]

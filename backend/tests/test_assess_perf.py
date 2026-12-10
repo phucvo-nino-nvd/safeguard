@@ -5,7 +5,7 @@ import time
 from types import SimpleNamespace
 
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 from common.config import Config
 from common.schema import Fact, TransactionFacts
 from common.store.main import SessionStore

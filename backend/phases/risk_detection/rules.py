@@ -8,7 +8,7 @@ from common.config import Config
 from common.textutils import fold_vi, match_phrases
 from detectors.base import BaseAnalyzer
 from detectors.platform_verify import PlatformVerifyAnalyzer
-from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
 from detectors.threat_intel import ThreatIntelAnalyzer
 from detectors.url_analyzer import UrlAnalyzer
 from detectors.web_live import WebLiveAnalyzer

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from common.config import load_config
 from common.schema import AnalysisResult
-from roles.guardrail.main import analyze_file
+from phases.risk_detection.main import analyze_file
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 

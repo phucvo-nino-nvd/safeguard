@@ -6,7 +6,7 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 import phases.extractor.main as ex
 from api.router import app
 from common.threat_feeds import (
@@ -19,7 +19,7 @@ from common import config as settings
 from common.config import Config
 from detectors import live_intel
 from detectors.threat_intel import ThreatIntelAnalyzer
-from roles.guardrail.rules import _detect_channel_trust, detect_transaction
+from phases.risk_detection.rules import _detect_channel_trust, detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
 from phases.extractor.preprocess.intake import ingest_text

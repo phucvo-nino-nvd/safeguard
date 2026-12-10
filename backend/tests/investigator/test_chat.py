@@ -8,11 +8,11 @@ from unittest.mock import ANY
 
 from common.config import load_config
 from common.config import apply_overrides, save_overrides
-from roles.investigator.chat import Assistant, build_memory
+from phases.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
 from tests.mock_llm import MockLlmClient
 from common.store.main import SessionStore
-from roles.investigator.tools import REGISTRY, _permitted, call_tool, enabled_tools
+from phases.investigator.tools import REGISTRY, _permitted, call_tool, enabled_tools
 
 
 @pytest.fixture
@@ -172,7 +172,7 @@ def test_local_tools_always_permitted(tmp):
 
 def _analyzed_fixture():
     from pathlib import Path
-    from roles.guardrail.main import analyze_file
+    from phases.risk_detection.main import analyze_file
     return analyze_file(Path(__file__).parents[1] / "fixtures" / "spoofed_paypal.eml", load_config())
 
 
@@ -554,7 +554,7 @@ def test_truncate_turn_drops_that_question_and_everything_after(tmp):
 
 
 def test_system_prompt_supports_extracted_link_content():
-    from roles.investigator.context import EXPLAIN_PROMPT as SYSTEM_PROMPT
+    from phases.investigator.context import EXPLAIN_PROMPT as SYSTEM_PROMPT
 
     assert "Bạn không mở được trang web" not in SYSTEM_PROMPT
     assert "Jina Reader" in SYSTEM_PROMPT
@@ -578,8 +578,8 @@ def test_result_version_5_invalidates_v4_cache(tmp):
 
 def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, monkeypatch):
     import json as _json
-    import roles.investigator.chat as em
-    import roles.investigator.main as ig
+    import phases.investigator.chat as em
+    import phases.investigator.main as ig
 
     def fake_investigate(store, sid, config, **kw):
         yield {"type": "tool_call", "name": "check_bank_account", "arguments": {"account_number": "123"}}

@@ -8,7 +8,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 
-import roles.investigator.main as ig
+import phases.investigator.main as ig
 from common.config import Config
 from common.schema import TransactionFacts
 from common.store.main import SessionStore

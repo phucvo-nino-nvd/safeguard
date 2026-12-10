@@ -5,12 +5,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 import phases.extractor.main as ex
 import phases.extractor.preprocess.intake as im
 from api.router import app
 from common.config import Config
-from roles.guardrail.rules import detect_transaction
+from phases.risk_detection.rules import detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import Fact, TransactionFacts
 from phases.extractor.preprocess.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio

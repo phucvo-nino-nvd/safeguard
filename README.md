@@ -14,7 +14,7 @@ SafeGuard v2 giải quyết triệt để vấn đề **AI ảo giác (hallucina
 
 1. **Agent điều tra là nguồn kết luận duy nhất, luật deterministic giữ khuôn:**
    - SafeGuard là harness lấy **agent investigator (LangGraph)** làm lõi: agent đọc toàn bộ bằng chứng, tự chọn tool để tra tiếp (link, số tài khoản, địa chỉ, giá thị trường…) rồi đưa ra một trong bốn mức kết luận kèm lý do có trích dẫn, không chấm điểm số.
-   - Luật trong `roles/guardrail` **không tự chấm điểm**: chúng tạo finding có trích dẫn (đòi cọc trước, lệch tiền VietQR, link độc hại…) làm tín hiệu cho agent, và bước `verify` giữ mức sàn — có finding *critical* thì không thấp hơn `HIGH_RISK`, tool tra cứu báo trúng thì không thấp hơn `SUSPICIOUS`, lý do nào không trích được nguyên văn thì bị loại.
+   - Luật trong `phases/risk_detection` **không tự chấm điểm**: chúng tạo finding có trích dẫn (đòi cọc trước, lệch tiền VietQR, link độc hại…) làm tín hiệu cho agent, và bước `verify` giữ mức sàn — có finding *critical* thì không thấp hơn `HIGH_RISK`, tool tra cứu báo trúng thì không thấp hơn `SUSPICIOUS`, lý do nào không trích được nguyên văn thì bị loại.
    - Mọi `ManipulationCue` thuộc **6 chiến thuật thao túng tâm lý** (`artificial_scarcity`, `time_pressure`, `channel_isolation`, `authority_spoof`, `unverified_upfront`, `cross_evidence_contradiction`) do AI trích xuất đều phải vượt qua bộ kiểm chứng nguyên văn (**grounding verification**) trên văn bản gốc và tự động loại bỏ lời nói của chính người mua (`[right]`).
    - Agent kết luận 1 trong 4 mức:
      - `HIGH_RISK` (Rủi ro cao — Banner `STOP — DỪNG CHUYỂN TIỀN`)
@@ -39,7 +39,7 @@ flowchart TD
     X --> D["4. Grounded AI Extractor (6 chiến thuật Social Engineering + Lọc [right] + Grounding)"]
     C2 --> D
     C3 --> D
-    D --> G["5. Guardrail rules: finding có trích dẫn, tra STK & giá thị trường (không chấm điểm)"]
+    D --> G["5. Risk detection: finding có trích dẫn, tra STK & giá thị trường (không chấm điểm)"]
     G --> E["6. Agent investigator (LangGraph + tools) -> HIGH_RISK / SUSPICIOUS / VERIFICATION_REQUIRED / LOW_RISK + lý do"]
     E --> V["7. Guardrail verify: mức sàn từ finding critical & tool hit, bỏ lý do không trích dẫn được"]
     V --> F1["Pre-Transfer Gate: STOP / CAUTION / VERIFY_AND_CAP"]

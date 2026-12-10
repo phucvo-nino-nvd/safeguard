@@ -10,11 +10,11 @@ from fastapi import FastAPI, Request
 from clerk_backend_api import AuthenticateRequestOptions, authenticate_request
 from fastapi.responses import JSONResponse
 
-from roles.guardrail.api import router as guardrail_router
+from phases.risk_detection.api import router as risk_detection_router
 from api.feeds import router as feeds_router
 from common.runtime import SlidingWindowRateLimiter, client_ip
 from phases.extractor.api import router as extractor_router
-from roles.investigator.api import router as investigator_router
+from phases.investigator.api import router as investigator_router
 from common.store import main as store
 from common.store.api import router as store_router
 
@@ -32,7 +32,7 @@ app = FastAPI(title="SafeGuard", version="0.1.0",
               description="AI-powered transaction verification assistant (built on Scop3).",
               lifespan=_lifespan)
 
-for r in (extractor_router, guardrail_router, feeds_router, store_router, investigator_router):
+for r in (extractor_router, risk_detection_router, feeds_router, store_router, investigator_router):
     app.include_router(r)
 
 _rate_limiter = SlidingWindowRateLimiter()

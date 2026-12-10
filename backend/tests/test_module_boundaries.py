@@ -3,16 +3,16 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 LAYERS = {"common": {"common"}, "detectors": {"common", "detectors"}}
-ROLES = {"roles.investigator", "phases.extractor", "roles.guardrail"}
-OWN = {"api", "common", "detectors", *ROLES}
+PHASES = {"phases.investigator", "phases.extractor", "phases.risk_detection"}
+OWN = {"api", "common", "detectors", *PHASES}
 
 
 def _module(rel: Path) -> str:
-    return ".".join(rel.parts[:2]) if rel.parts[0] in {"roles", "phases"} else rel.parts[0]
+    return ".".join(rel.parts[:2]) if rel.parts[0] == "phases" else rel.parts[0]
 
 
 def _target(name: str) -> str:
-    return ".".join(name.split(".")[:2]) if name.startswith(("roles.", "phases.")) else name.split(".")[0]
+    return ".".join(name.split(".")[:2]) if name.startswith("phases.") else name.split(".")[0]
 
 
 def _violations() -> list[str]:
@@ -30,7 +30,7 @@ def _violations() -> list[str]:
                 if tgt not in OWN or tgt == me:
                     continue
                 allowed = LAYERS.get(me) or {"common", "detectors"}
-                if tgt in allowed or (me in ROLES and tgt in ROLES and name == f"{tgt}.main"):
+                if tgt in allowed or (me in PHASES and tgt in PHASES and name == f"{tgt}.main"):
                     continue
                 bad.append(f"{rel}: {name}")
     return bad

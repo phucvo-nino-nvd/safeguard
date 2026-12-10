@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 import phases.extractor.main as ex
 from common.schema import AnalysisResult, CaseVerdict, Check
 from common.config import Config
-from roles.guardrail.rules import detect_transaction
+from phases.risk_detection.rules import detect_transaction
 from common.schema import Finding, Severity
 from common.schema import Fact, ManipulationCue, TransactionFacts
 from tests.mock_llm import MockLlmClient

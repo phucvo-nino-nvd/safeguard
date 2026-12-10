@@ -4,7 +4,7 @@ from langchain_core.tools import BaseTool
 
 from common.config import Config
 from common.vietqr import build_vietqr
-from roles.investigator.tools import REGISTRY, TOOL_NAMES, call_tool, make_tools
+from phases.investigator.tools import REGISTRY, TOOL_NAMES, call_tool, make_tools
 
 NEW = ("check_url_reputation", "expand_short_link", "check_official_domain", "lookup_threat_intel",
        "check_bank_account", "check_market_price", "parse_vietqr", "find_place")
@@ -89,7 +89,7 @@ def test_official_domain_and_threat_intel_offline(tmp_path):
 
 
 def test_bank_account_offline_then_web(tmp_path, monkeypatch):
-    import roles.guardrail.main as am
+    import phases.risk_detection.main as am
 
     off = _tool(_cfg(tmp_path, allow_web_search=False), "check_bank_account")
     assert off.invoke({"account_number": "000011112222", "bank_name": "Vietcombank"})["status"] == "hit"
@@ -117,7 +117,7 @@ def test_market_price_and_short_link(tmp_path, monkeypatch):
 def test_url_reputation_skips_host_lookups_for_shorteners(monkeypatch):
     from common.config import Config
     from detectors import live_intel
-    from roles.investigator.tools import call_tool
+    from phases.investigator.tools import call_tool
 
     seen = {}
     monkeypatch.setattr(live_intel, "safe_browsing", lambda url: ("no_match", None))

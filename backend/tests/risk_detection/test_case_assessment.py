@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-import roles.guardrail.main as am
+import phases.risk_detection.main as am
 from api.router import app
 from common.config import Config
 from common.schema import Fact, TransactionFacts
@@ -73,7 +73,7 @@ def test_endpoint(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
+    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
     api = TestClient(app)
     assert api.get("/assess/nope").status_code == 404
     body = api.get(f"/assess/{sid}").json()
@@ -91,7 +91,7 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
+    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
     api = TestClient(app)
     events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
     first = events()
@@ -123,7 +123,7 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
         s.connect()
         return s
 
-    monkeypatch.setattr("roles.guardrail.api.open_session_store", _store)
+    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
     r = TestClient(app).get(f"/assess/{sid}/report")
     assert r.status_code == 200 and "script-src" not in r.headers["content-security-policy"]
     assert "default-src 'none'" in r.headers["content-security-policy"]
@@ -397,7 +397,7 @@ def test_an_old_link_gets_its_page_read_once_and_facts_re_extracted(tmp_path, mo
 
 
 def _agent(monkeypatch, result):
-    import roles.investigator.main as ig
+    import phases.investigator.main as ig
     runs = []
 
     def fake(store, sid, config, **kw):

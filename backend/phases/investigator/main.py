@@ -10,11 +10,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from pydantic import BaseModel, ValidationError
 
-from roles.guardrail.main import assess_case, rule_steps, transfer_gate
+from phases.risk_detection.main import assess_case, rule_steps, transfer_gate
 from common.config import ROOT, Config
 from common.llm.internet import PROVIDERS
-from roles.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
-from roles.investigator.schema import AgentVerdict, CaseContext, CaseState
+from phases.investigator.context import FINAL_PROMPT, JUDGE_PROMPT
+from phases.investigator.schema import AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
 from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact
@@ -122,7 +122,7 @@ def _findings_block(findings: list[dict]) -> str:
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
     if tools is None:
-        from roles.investigator.tools import make_tools
+        from phases.investigator.tools import make_tools
         tools = make_tools(config)
     llm = llm or make_llm(config)
     by_name = {t.name: t for t in tools}

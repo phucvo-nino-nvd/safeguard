@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
 from common.config import Config
 from common.schema import EmailArtifact, SourceType
 from common.schema import Severity
@@ -127,7 +127,7 @@ def test_benign_plain_chat_quiet():
 
 
 def test_brand_needs_whole_word_macbook_is_not_acb():
-    from roles.guardrail.scam_patterns import _BANK_BRANDS, ScamPatternsAnalyzer
+    from phases.risk_detection.scam_patterns import _BANK_BRANDS, ScamPatternsAnalyzer
 
     a = ScamPatternsAnalyzer()
     assert a._brands_present("Bán MacBook Air M1, giá 12tr", _BANK_BRANDS) == []
@@ -180,7 +180,7 @@ def _page(text):
 
 def test_page_reviews_with_many_complaints_are_flagged():
     from common.config import load_config
-    from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+    from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
     page = ("Bán iPhone 15 giá rẻ\nĐánh giá\n"
             "Chuyển cọc xong shop chặn zalo luôn\n"
             "Không nhận được hàng, lừa đảo\n"
@@ -193,7 +193,7 @@ def test_page_reviews_with_many_complaints_are_flagged():
 
 def test_scam_awareness_page_is_not_a_complaint_page():
     from common.config import load_config
-    from roles.guardrail.scam_patterns import ScamPatternsAnalyzer
+    from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
     page = ("Vietcombank cảnh báo lừa đảo\nPhòng chống lừa đảo trực tuyến\n"
             "Nhận diện thủ đoạn lừa đảo mới\nCách tránh bị lừa khi mua hàng online\n")
     ids = {f.id for f in ScamPatternsAnalyzer().analyze(_page(page), load_config())}

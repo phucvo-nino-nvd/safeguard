@@ -6,16 +6,16 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-import roles.guardrail.main as assessor_main
+import phases.risk_detection.main as assessor_main
 from common import config as S
 from common.config import load_config
 from detectors import vision_inspect
 from phases.extractor import main as extractor_main
 from phases.extractor.preprocess import audio as intake_audio
-from roles.investigator import chat as explainer_main
+from phases.investigator import chat as explainer_main
 from common.llm.internet import InternetClient, wire_messages
 from tests.mock_llm import MockLlmClient
-from roles.investigator.chat import Assistant, build_memory
+from phases.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
 from common.store.main import SessionStore
 
