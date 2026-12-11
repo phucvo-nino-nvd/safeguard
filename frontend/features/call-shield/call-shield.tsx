@@ -8,7 +8,7 @@ import { cx } from '@/lib/format';
 import s from './call-shield.module.css';
 
 const VERIFY_QUESTIONS = [
-	'Cho xin địa chỉ cửa hàng / khách sạn chính xác để mình tự tra trên Google Maps.',
+	'Cho xin địa chỉ cửa hàng / khách sạn chính xác để mình có thể tự xác định trên Google Maps.',
 	'Mình chỉ cọc hoặc trả tiền sau khi bạn gọi video trực tiếp quay rõ món hàng/phòng kèm tên mình.',
 	'Cho xin họ tên đầy đủ và mã đơn/mã đặt phòng, mình gọi tổng đài chính thức xác nhận xong mới chuyển.',
 ];
@@ -100,7 +100,7 @@ export function CallShieldDrawer({ open, onClose, onRecordCta }: Props) {
 						<StageArt id="shield" />
 					</span>
 					<div className={s.bannerText}>
-						<b id="call-shield-title">Lá chắn cuộc gọi khẩn cấp · Không cần mạng</b>
+						<b id="call-shield-title">Lá chắn cuộc gọi khẩn cấp</b>
 						<p>Hít thở sâu 3 giây — tuyệt đối KHÔNG mở app ngân hàng hay chuyển cọc khi đang nghe máy!</p>
 					</div>
 					<button ref={closeRef} className={s.closeBtn} type="button" aria-label="Đóng lá chắn" onClick={onClose}>

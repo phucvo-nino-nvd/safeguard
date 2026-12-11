@@ -6,7 +6,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
 	title: 'SafeGuard',
-	description: 'Kiểm tra giao dịch đồ cũ trước khi chuyển tiền',
+	description: 'Kiểm tra giao dịch trước khi chuyển tiền',
 	icons: { icon: '/favicon.svg' },
 };
 

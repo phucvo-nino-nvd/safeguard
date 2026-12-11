@@ -60,7 +60,7 @@ export function AuthShell({ mode }: { mode: 'in' | 'up' }) {
 						<br />
 						chuyển tiền sau.
 					</h1>
-					<p>Gửi tin nhắn, ảnh chụp hay link mà người bán đưa cho bạn. SafeGuard tra thêm thông tin bên ngoài rồi cho bạn biết khả năng bị lừa cao đến đâu.</p>
+					<p>Gửi tin nhắn, ảnh chụp hay link mà người bán đưa cho bạn để SafeGuard giúp bạn biết khả năng bạn bị lừa cao đến đâu.</p>
 					<div className={s.cta}>
 						<button type="button" className={s.primary} onClick={() => setOpen(true)}>
 							Đăng nhập
