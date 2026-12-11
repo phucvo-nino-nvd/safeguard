@@ -58,10 +58,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const reloadStatus = useCallback(() => {
 		getStatus().then(setStatus, () => setStatus({ available: false }));
 	}, []);
-	const toggleNav = useCallback(() => {
-		if (matchMedia('(max-width: 820px)').matches) setNav((n) => !n);
-		else setCollapsed((c) => !c);
-	}, []);
+	const toggleNav = useCallback(() => setNav((n) => !n), []);
 	const openCallShield = useCallback(() => setShieldOpen(true), []);
 	const closeMenu = () => setMenu(null);
 	const handleRecordCta = useCallback(() => {
@@ -87,8 +84,9 @@ export function Shell({ children }: { children: ReactNode }) {
 		const key = (e: KeyboardEvent) => {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
 				e.preventDefault();
-				setNav(true);
-				findRef.current?.focus();
+				if (matchMedia('(max-width: 820px)').matches) setNav(true);
+				else setCollapsed(false);
+				requestAnimationFrame(() => findRef.current?.focus());
 			} else if (e.key === 'Escape') closeMenu();
 		};
 		const click = (e: MouseEvent) => {
@@ -126,17 +124,23 @@ export function Shell({ children }: { children: ReactNode }) {
 
 	const q = find.trim().toLowerCase();
 	const shown = cases?.filter((c) => !q || (c.title || '').toLowerCase().includes(q));
+	const paneLabel = collapsed ? 'Mở thanh bên' : 'Thu gọn thanh bên';
 
 	return (
 		<ShellContext.Provider value={{ cases, reloadCases, upsertCase, status, reloadStatus, toggleNav, openCallShield }}>
 			<div className={cx(s.app, nav && s.nav, collapsed && s.collapsed)}>
-				<aside className={s.side} aria-label="Điều hướng">
+				<aside id="sidebar" className={s.side} aria-label="Điều hướng">
 					<div className={s.sideTop}>
 						<Link className={s.brand} href="/" aria-label="SafeGuard, vụ mới">
 							<img src="/favicon.svg" alt="" />
 							SafeGuard
 						</Link>
-						<button className={s.ib} type="button" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên" onClick={toggleNav}>
+						<button className={cx(s.ib, s.paneToggle)} type="button" aria-label={paneLabel} title={paneLabel}
+							aria-expanded={!collapsed} aria-controls="sidebar" onClick={() => setCollapsed((c) => !c)}>
+							<img src="/favicon.svg" alt="" />
+							<Icon name="sidebar-simple" />
+						</button>
+						<button className={cx(s.ib, s.menu)} type="button" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên" onClick={toggleNav}>
 							<Icon name="sidebar-simple" />
 						</button>
 					</div>
@@ -283,7 +287,7 @@ export function Header() {
 	const { toggleNav, openCallShield } = useShell();
 	return (
 		<header className={s.head}>
-			<button className={cx(s.ib, s.menu)} type="button" aria-label="Mở thanh bên" onClick={toggleNav}>
+			<button className={cx(s.ib, s.menu)} type="button" aria-label="Mở thanh bên" aria-controls="sidebar" onClick={toggleNav}>
 				<Icon name="list" />
 			</button>
 			<span className={s.gap} />
