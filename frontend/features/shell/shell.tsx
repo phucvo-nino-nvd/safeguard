@@ -46,7 +46,6 @@ export function Shell({ children }: { children: ReactNode }) {
 	const [menu, setMenu] = useState<string | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [editingTitle, setEditingTitle] = useState('');
-	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [mac, setMac] = useState(false);
 	const findRef = useRef<HTMLInputElement>(null);
 
@@ -64,10 +63,7 @@ export function Shell({ children }: { children: ReactNode }) {
 		else setCollapsed((c) => !c);
 	}, []);
 	const openCallShield = useCallback(() => setShieldOpen(true), []);
-	const closeMenu = () => {
-		setMenu(null);
-		setConfirmDeleteId(null);
-	};
+	const closeMenu = () => setMenu(null);
 	const handleRecordCta = useCallback(() => {
 		setShieldOpen(false);
 		const focusEvidence = () => {
@@ -117,7 +113,7 @@ export function Shell({ children }: { children: ReactNode }) {
 			toast(errorText(e));
 		}
 	};
-	const confirmRemove = async (c: CaseSummary) => {
+	const removeCase = async (c: CaseSummary) => {
 		closeMenu();
 		try {
 			await deleteCase(c.id);
@@ -221,46 +217,28 @@ export function Shell({ children }: { children: ReactNode }) {
 														aria-label={`Tuỳ chọn cho ${c.title}`}
 														aria-haspopup="menu"
 														aria-expanded={menu === c.id}
-														onClick={() => {
-															setMenu(menu === c.id ? null : c.id);
-															setConfirmDeleteId(null);
-														}}
+														onClick={() => setMenu(menu === c.id ? null : c.id)}
 													>
 														<Icon name="dots-three" />
 													</button>
 													{menu === c.id && (
 														<div className={s.pop} role="menu">
-															{confirmDeleteId === c.id ? (
-																<>
-																	<button type="button" role="menuitem" className={s.danger} onClick={() => void confirmRemove(c)}>
-																		<Icon name="trash" />
-																		Xác nhận xoá
-																	</button>
-																	<button type="button" role="menuitem" onClick={() => setConfirmDeleteId(null)}>
-																		<Icon name="x" />
-																		Huỷ
-																	</button>
-																</>
-															) : (
-																<>
-																	<button
-																		type="button"
-																		role="menuitem"
-																		onClick={() => {
-																			closeMenu();
-																			setEditingId(c.id);
-																			setEditingTitle(c.title);
-																		}}
-																	>
-																		<Icon name="pencil-simple" />
-																		Đổi tên
-																	</button>
-																	<button type="button" role="menuitem" className={s.danger} onClick={() => setConfirmDeleteId(c.id)}>
-																		<Icon name="trash" />
-																		Xoá
-																	</button>
-																</>
-															)}
+															<button
+																type="button"
+																role="menuitem"
+																onClick={() => {
+																	closeMenu();
+																	setEditingId(c.id);
+																	setEditingTitle(c.title);
+																}}
+															>
+																<Icon name="pencil-simple" />
+																Đổi tên
+															</button>
+															<button type="button" role="menuitem" className={s.danger} onClick={() => void removeCase(c)}>
+																<Icon name="trash" />
+																Xoá
+															</button>
 														</div>
 													)}
 												</>
