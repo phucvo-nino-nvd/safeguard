@@ -186,14 +186,15 @@ class SessionStore(SQLiteStore):
                          (" ".join(content.split())[:48] or "New session", sid))
 
     def add_message(self, sid: str, role: str, content: Optional[str] = None,
-                    tool_calls: Optional[list] = None, tool_name: Optional[str] = None) -> None:
+                    tool_calls: Optional[list] = None, tool_name: Optional[str] = None) -> int:
         conn = self.connect()
-        conn.execute(
+        inserted = conn.execute(
             "INSERT INTO messages(session_id,role,content,tool_calls,tool_name,created) VALUES(?,?,?,?,?,?)",
             (sid, role, content, json.dumps(tool_calls) if tool_calls else None, tool_name, utc_timestamp()))
         self._maybe_autotitle(conn, sid, role, content)
         self._touch(sid)
         conn.commit()
+        return inserted.lastrowid
 
     def truncate_turn(self, sid: str, turn: int) -> None:
         conn = self.connect()
@@ -205,10 +206,10 @@ class SessionStore(SQLiteStore):
 
     def get_messages(self, sid: str) -> list[dict]:
         rows = self.connect().execute(
-            "SELECT role,content,tool_calls,tool_name,created FROM messages WHERE session_id=? ORDER BY id",
+            "SELECT role,content,tool_calls,tool_name,created,id FROM messages WHERE session_id=? ORDER BY id",
             (sid,)).fetchall()
         return [{"role": r[0], "content": r[1], "tool_calls": json.loads(r[2]) if r[2] else None,
-                 "tool_name": r[3], "created": r[4]} for r in rows]
+                 "tool_name": r[3], "created": r[4], "id": r[5]} for r in rows]
 
     def add_attachment(self, sid: str, artifact_id: str, filename: str, kind: str, bytes_ref: Optional[str] = None,
                        text: Optional[str] = None, artifact_json: Optional[str] = None,

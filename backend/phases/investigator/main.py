@@ -368,12 +368,14 @@ def investigate(store: SessionStore, session_id: str, config: Config, *, tools=N
                                     "recursion_limit": 6 * config.assistant.max_iterations + 20},
                                    context=CaseContext(store, assessment), stream_mode="updates"):
             for node, delta in update.items():
+                if node in {"load_case", "rule_signals", "plan", "summarize", "develop", "judge", "verify"}:
+                    yield {"type": "status", "stage": "investigation_step", "name": node}
                 for m in (delta or {}).get("messages") or []:
                     if isinstance(m, AIMessage):
                         for c in m.tool_calls:
-                            yield {"type": "tool_call", "name": c["name"], "arguments": c["args"]}
+                            yield {"type": "tool_call", "name": c["name"], "arguments": c["args"], "call_id": c["id"]}
                     elif isinstance(m, ToolMessage):
-                        yield {"type": "tool_result", "name": m.name, "result": _loads(m.content)}
+                        yield {"type": "tool_result", "name": m.name, "result": _loads(m.content), "call_id": m.tool_call_id}
                 if node == "verify":
                     result = delta["result"]
     return result

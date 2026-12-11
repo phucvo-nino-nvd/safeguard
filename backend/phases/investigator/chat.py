@@ -93,7 +93,8 @@ class Assistant:
     def _run(self, session_id: str, user_msg: str, config: Config) -> Iterator[dict]:
         ac = config.assistant
         store = self.store
-        store.add_message(session_id, "user", user_msg)
+        message_id = store.add_message(session_id, "user", user_msg)
+        yield {"type": "turn", "message_id": message_id}
 
         assessment = yield from self._refresh_case(session_id, config)
         if assessment is not None:
@@ -128,9 +129,9 @@ class Assistant:
             for call in result.tool_calls:
                 name, arguments = call.get("name"), call.get("arguments", {})
                 yield {"type": "status", "stage": "tool", "name": name}
-                yield {"type": "tool_call", "name": name, "arguments": arguments}
+                yield {"type": "tool_call", "name": name, "arguments": arguments, "call_id": call.get("id")}
                 tool_result = call_tool(name, arguments, config, self._resolver)
-                yield {"type": "tool_result", "name": name, "result": tool_result}
+                yield {"type": "tool_result", "name": name, "result": tool_result, "call_id": call.get("id")}
                 content_str = json.dumps(tool_result)[:4000]
                 store.add_message(session_id, "tool", content_str, tool_name=name)
                 messages.append({"role": "tool", "content": content_str, "tool_call_id": call.get("id")})

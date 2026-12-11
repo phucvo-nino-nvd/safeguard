@@ -59,9 +59,13 @@ def test_tool_then_answer(tmp):
                                 "id": "c1"}]),
         ChatResult(content="likely phishing"),
     ])
-    _sid, events, _ = _run(cfg, client, "check this")
+    sid, events, store = _run(cfg, client, "check this")
     tcs = [e for e in events if e["type"] == "tool_call"]
     trs = [e for e in events if e["type"] == "tool_result"]
+    turn = next(e for e in events if e["type"] == "turn")
+    with store:
+        assert turn["message_id"] == next(m["id"] for m in store.get_messages(sid) if m["role"] == "user")
+    assert tcs[0]["call_id"] == trs[0]["call_id"] == "c1"
     assert tcs and tcs[0]["name"] == "analyze_content"
     assert trs and any(f["severity"] == "high" for f in trs[0]["result"]["top_findings"])
     assert events[-1]["type"] == "done"

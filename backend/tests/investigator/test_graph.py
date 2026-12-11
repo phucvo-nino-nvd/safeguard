@@ -360,3 +360,15 @@ def test_planner_failure_respects_retry_limit_and_leaves_case_unjudged(tmp_path,
     assert len(requests) == attempts
     assert result["verdict"] is None and result["summary"] == ig.NO_VERDICT
     assert st.get_assessment(sid) is None
+
+
+def test_activity_stream_reports_completed_nodes_without_model_content(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    try:
+        events = list(ig.investigate(st, sid, cfg, tools=TOOLS, llm=FakeLLM()))
+        steps = [e for e in events if e.get("stage") == "investigation_step"]
+        assert [e["name"] for e in steps] == ["load_case", "rule_signals", "plan", "judge", "verify"]
+        assert all(set(e) == {"type", "stage", "name"} for e in steps)
+    finally:
+        st.close()
