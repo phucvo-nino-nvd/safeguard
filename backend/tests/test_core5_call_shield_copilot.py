@@ -17,7 +17,7 @@ from phases.extractor.preprocess.audio import MAX_AUDIO_BYTES, ingest_audio, tra
 from common.schema import SourceType
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
-from common.store.main import SessionStore
+from common.store.main import SessionStore, open_session_store
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802
@@ -106,12 +106,6 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
     sid = st.create_session("Call shield test")["id"]
     st.close()
 
-    def _open_store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.extractor.api.open_session_store", _open_store)
     monkeypatch.setattr("common.config.effective", lambda: cfg)
 
     client = TestClient(app)
@@ -123,7 +117,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
     body = resp.json()
     assert body["kind"] == "audio"
 
-    st2 = _open_store()
+    st2 = open_session_store()
     try:
         atts = st2.get_attachments(sid)
         assert len(atts) == 1

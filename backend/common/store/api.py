@@ -33,11 +33,8 @@ def session_event_stream(store: SessionStore, json_events: Iterable[str]) -> Str
 
 @router.get("/assistant/sessions")
 def assistant_sessions() -> JSONResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         return JSONResponse({"sessions": store.list_sessions()})
-    finally:
-        store.close()
 
 
 @router.post("/assistant/sessions")
@@ -53,44 +50,32 @@ def assistant_create_session(title: str = Form(None), id: str = Form(None, patte
 
 @router.delete("/assistant/session/{session_id}")
 def assistant_delete_session(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         return JSONResponse({"deleted": session_id if store.delete_session(session_id) else None})
-    finally:
-        store.close()
 
 
 @router.get("/assistant/session/{session_id}")
 def assistant_get_session(session_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         s = store.get_session(session_id)
         if not s:
             raise HTTPException(status_code=404, detail="unknown session")
         return JSONResponse({"session": s, "messages": store.get_messages(session_id),
                              "attachments": store.get_attachments(session_id)})
-    finally:
-        store.close()
 
 
 @router.delete("/assistant/session/{session_id}/evidence/{attachment_id}")
 def delete_evidence(session_id: str, attachment_id: str) -> JSONResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if not store.delete_attachment(session_id, attachment_id):
             raise HTTPException(status_code=404, detail="unknown evidence")
         return JSONResponse({"deleted": attachment_id})
-    finally:
-        store.close()
 
 
 @router.get("/assistant/session/{session_id}/evidence/{attachment_id}/image")
 def evidence_image(session_id: str, attachment_id: str) -> FileResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         att = next((a for a in store.get_attachments(session_id) if a["id"] == attachment_id), None)
-    finally:
-        store.close()
     ref = Path(att["bytes_ref"]).resolve() if att and att["bytes_ref"] else None
     if not ref or not ref.is_relative_to(store_main.MEDIA_DIR.resolve()) or not ref.is_file():
         raise HTTPException(status_code=404, detail="no image for this evidence")
@@ -112,11 +97,8 @@ async def assistant_rename_session(session_id: str, request: Request) -> JSONRes
     title = (body or {}).get("title") if isinstance(body, dict) else None
     if not title or not str(title).strip():
         raise HTTPException(status_code=400, detail="title required")
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if not store.rename_session(session_id, str(title)):
             raise HTTPException(status_code=404, detail="unknown session")
         return JSONResponse({"id": session_id, "title": store.get_session(session_id)["title"]})
-    finally:
-        store.close()
 

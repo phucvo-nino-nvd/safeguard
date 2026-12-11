@@ -10,11 +10,8 @@ def _t_lookup_threat_intel(args: dict, config: Config, resolver: Resolver) -> di
     kind = args.get("kind")
     if kind not in ("url", "domain", "phone", "bank_account"):
         return {"status": "tool_error", "detail": f"unknown kind: {kind!r}"}
-    store = ThreatIntelStore(config)
-    try:
+    with ThreatIntelStore(config) as store:
         rep = getattr(store, f"lookup_{kind}")(args.get("value") or "")
-    finally:
-        store.close()
     status = {"malicious": "hit", "clean": "ok"}.get(rep["reputation"], "no_match")
     return {"status": status, "detail": rep["detail"], "reputation": rep["reputation"], "sources": rep["sources"]}
 

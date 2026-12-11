@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Optional
 from common.config import ROOT, Config
 from common.store.sqlite import SQLiteStore, utc_timestamp
 from common import config as settings
-from common.store.schema import SESSIONS_DDL
 
 if TYPE_CHECKING:
     from common.schema import AnalysisResult
@@ -22,6 +21,33 @@ if TYPE_CHECKING:
 MEDIA_DIR = ROOT / "store" / "data" / "sessions_media"
 CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
 RESULT_VERSION = 9
+SESSIONS_DDL = """
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY, title TEXT, created TEXT NOT NULL, updated TEXT NOT NULL,
+                titled INTEGER NOT NULL DEFAULT 0, user_id TEXT);
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL, role TEXT NOT NULL,
+                content TEXT, tool_calls TEXT, tool_name TEXT, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS attachments (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, artifact_id TEXT,
+                filename TEXT, kind TEXT, bytes_ref TEXT, created TEXT NOT NULL,
+                text TEXT,       -- evidence text as the extractor reads it ([left]/[right] tagged)
+                artifact TEXT);  -- full structured artifact (JSON): links+source, phones, OCR meta
+            CREATE TABLE IF NOT EXISTS facts (  -- append-only: one row per extraction = one version
+                id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+                facts TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS explorations (
+                session_id TEXT PRIMARY KEY, based_on TEXT NOT NULL, data TEXT NOT NULL, created TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS assessments (
+                session_id TEXT PRIMARY KEY, stamp TEXT NOT NULL, data TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_msg_session ON messages(session_id);
+            CREATE INDEX IF NOT EXISTS idx_att_session ON attachments(session_id);
+            CREATE INDEX IF NOT EXISTS idx_att_session_art ON attachments(session_id, artifact_id);
+            CREATE INDEX IF NOT EXISTS idx_att_bytes_ref ON attachments(bytes_ref);
+            CREATE INDEX IF NOT EXISTS idx_facts_session ON facts(session_id);
+            CREATE INDEX IF NOT EXISTS idx_sess_updated ON sessions(updated);
+            """
 
 
 class SessionStore(SQLiteStore):
@@ -277,28 +303,22 @@ class SessionStore(SQLiteStore):
 def get_result(artifact_id: str) -> "Optional[AnalysisResult]":
     from common.schema import AnalysisResult
 
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         user = CURRENT_USER.get()
         r = store.connect().execute(
             "SELECT a.result FROM attachments a JOIN sessions s ON s.id=a.session_id "
             "WHERE a.artifact_id=? AND a.result IS NOT NULL AND a.result_v=? AND (? IS NULL OR s.user_id=?) "
             "ORDER BY a.rowid DESC LIMIT 1", (artifact_id, RESULT_VERSION, user, user)).fetchone()
-    finally:
-        store.close()
     return AnalysisResult.model_validate_json(r[0]) if r else None
 
 
 def cleanup_orphan_media(min_age_seconds: float = 60.0) -> int:
     if not MEDIA_DIR.is_dir():
         return 0
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         rows = store.connect().execute(
             "SELECT DISTINCT bytes_ref FROM attachments WHERE bytes_ref IS NOT NULL",
         ).fetchall()
-    finally:
-        store.close()
     referenced: set[str] = set()
     for (ref,) in rows:
         if not ref:

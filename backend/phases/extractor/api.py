@@ -116,8 +116,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
         ctype = (file.content_type or "").lower()
 
     def _process() -> JSONResponse:
-        store = open_session_store()
-        try:
+        with open_session_store() as store:
             if store.get_session(session_id) is None:
                 raise HTTPException(status_code=404, detail="unknown session")
             bytes_ref = None
@@ -181,8 +180,6 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 artifact_json=artifact.model_dump_json(),
                 result_json=result.model_dump_json())
             return JSONResponse({"artifact_id": artifact.artifact_id, "kind": kind})
-        finally:
-            store.close()
 
     return await run_in_threadpool(_process)
 
@@ -190,8 +187,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
 @router.post("/extract", response_model=FactsVersion)
 def extract_endpoint(req: ExtractRequest) -> dict:
     from phases.risk_detection.main import detect_transaction
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if store.get_session(req.session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
         if not session_evidence(store, req.session_id):
@@ -207,18 +203,13 @@ def extract_endpoint(req: ExtractRequest) -> dict:
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {**saved, "findings": detect_transaction(saved["facts"])}
-    finally:
-        store.close()
 
 
 @router.get("/extract/{session_id}", response_model=list[FactsVersion])
 def facts_history(session_id: str) -> list[dict]:
     from phases.risk_detection.main import detect_transaction
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
         return [{**v, "findings": detect_transaction(TransactionFacts.model_validate(v["facts"]))}
                 for v in store.get_facts(session_id)]
-    finally:
-        store.close()

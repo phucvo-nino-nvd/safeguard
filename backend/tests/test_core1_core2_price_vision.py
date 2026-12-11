@@ -206,12 +206,6 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
     sid = st.create_session()["id"]
     st.close()
 
-    def _store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.extractor.api.open_session_store", _store)
     monkeypatch.setattr("common.config.effective", lambda: cfg)
     monkeypatch.setattr("common.store.main.MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(

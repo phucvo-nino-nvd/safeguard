@@ -2,7 +2,7 @@
 
 File DB: `backend/store/data/sessions.sqlite` (`assistant.db_path`). Ảnh/âm thanh gốc nằm ngoài DB, trong `backend/store/data/sessions_media/`, và được trỏ tới qua `attachments.bytes_ref`.
 
-DDL nằm ở `backend/common/store/schema.py`, migration ở `_ensure_schema` (`backend/common/store/main.py`). Bảng `api_cache` được tạo trong `backend/common/runtime.py`.
+DDL (`SESSIONS_DDL`) và migration (`_ensure_schema`) nằm ở `backend/common/store/main.py`. Bảng `api_cache` được tạo trong `backend/common/runtime.py`.
 
 ## Sơ đồ
 

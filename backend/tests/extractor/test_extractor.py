@@ -11,7 +11,7 @@ from common.config import Config
 from phases.extractor.preprocess.intake import evidence_text
 from tests.mock_llm import MockLlmClient
 from common.schema import ChatResult
-from common.store.main import SessionStore
+from common.store.main import open_session_store
 
 EVIDENCE = {
     "e1": "Bán MacBook Air M1 2020 8/256, máy zin, còn bảo hành 6 tháng. Giá 12tr5 fix nhẹ. "
@@ -108,31 +108,26 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
     cfg = Config()
     cfg.assistant.db_path = str(tmp_path / "s.sqlite")
 
-    def _store():
-        st = SessionStore(cfg)
-        st.connect()
-        return st
-
-    monkeypatch.setattr("phases.extractor.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
     api = TestClient(app)
     assert api.post("/extract", json={"session_id": "nope"}).status_code == 404
 
-    st = _store(); sid = st.create_session()["id"]; st.close()
+    st = open_session_store(); sid = st.create_session()["id"]; st.close()
     assert api.post("/extract", json={"session_id": sid}).status_code == 400
 
-    st = _store(); st.add_attachment(sid, "e1", "chat.txt", "text", text=EVIDENCE["e1"]); st.close()
+    st = open_session_store(); st.add_attachment(sid, "e1", "chat.txt", "text", text=EVIDENCE["e1"]); st.close()
     reply = json.dumps({"product": _f("MacBook Air M1", "e1", "MacBook Air M1")})
     monkeypatch.setattr("phases.extractor.api.LlmClient", lambda cfg: _client(reply))
     r1 = api.post("/extract", json={"session_id": sid}).json()
     assert r1["version"] == 1 and r1["facts"]["product"]["value"] == "MacBook Air M1"
-    st = _store(); st.rename_session(sid, "Vụ của tôi"); st.close()
+    st = open_session_store(); st.rename_session(sid, "Vụ của tôi"); st.close()
 
-    st = _store(); st.add_attachment(sid, "e2", "shot.png", "image", text=EVIDENCE["e2"]); st.close()
+    st = open_session_store(); st.add_attachment(sid, "e2", "shot.png", "image", text=EVIDENCE["e2"]); st.close()
     r2 = api.post("/extract", json={"session_id": sid}).json()
     assert r2["version"] == 2 and r2["facts"]["based_on"] == ["e1", "e2"]
     assert [v["version"] for v in api.get(f"/extract/{sid}").json()] == [1, 2]
     assert r2["findings"] == []
-    st = _store(); assert st.get_session(sid)["title"] == "Vụ của tôi"; st.close()
+    st = open_session_store(); assert st.get_session(sid)["title"] == "Vụ của tôi"; st.close()
 
 
 def test_evidence_text_tags_every_screenshot_line_by_side():

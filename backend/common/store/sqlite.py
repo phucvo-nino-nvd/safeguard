@@ -49,3 +49,9 @@ class SQLiteStore(ABC):
         if self._conn is not None:
             self._conn.close()
             self._conn = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()

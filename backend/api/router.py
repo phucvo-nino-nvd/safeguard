@@ -64,12 +64,9 @@ async def require_user(request: Request, call_next):
     token = store.CURRENT_USER.set(user)
     try:
         if user and (m := _OWNED_PATH.match(request.url.path)):
-            st = store.open_session_store()
-            try:
+            with store.open_session_store() as st:
                 if st.get_session(m.group(1)) is None:
                     return JSONResponse({"detail": "unknown session"}, status_code=404)
-            finally:
-                st.close()
         return await call_next(request)
     finally:
         store.CURRENT_USER.reset(token)

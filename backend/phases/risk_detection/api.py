@@ -28,13 +28,10 @@ def result(artifact_id: str) -> JSONResponse:
 
 @router.get("/assess/{session_id}", response_model=CaseAssessment)
 def assess(session_id: str) -> Response:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
         return Response(case_json(store, session_id, settings.effective()), media_type="application/json")
-    finally:
-        store.close()
 
 
 @router.get("/assess/{session_id}/stream")
@@ -63,8 +60,7 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
     cfg = settings.effective()
     if not cfg.assistant.allow_web_search:
         raise HTTPException(status_code=409, detail="Cần bật Tìm kiếm web để tìm ảnh trùng và soi tình trạng máy.")
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         att = next((a for a in store.get_attachments(session_id)
                     if a["artifact_id"] == artifact_id and a.get("bytes_ref")), None)
         saved = store.get_artifact_json(session_id, artifact_id) if att else None
@@ -81,14 +77,11 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         result = analyze_artifact(artifact, cfg)
         store.set_result_json(session_id, artifact_id, result.model_dump_json())
         return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
-    finally:
-        store.close()
 
 
 @router.get("/assess/{session_id}/report", response_class=HTMLResponse)
 def assess_report(session_id: str) -> HTMLResponse:
-    store = open_session_store()
-    try:
+    with open_session_store() as store:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
         atts = store.get_attachments(session_id)
@@ -97,6 +90,4 @@ def assess_report(session_id: str) -> HTMLResponse:
         vietqrs = _case_vietqrs(store, session_id, atts)
         assessment = cached_case(store, session_id, settings.effective())
         html = render_report(assessment, atts, facts=facts, vietqrs=vietqrs)
-    finally:
-        store.close()
     return HTMLResponse(html, headers={"Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff"})

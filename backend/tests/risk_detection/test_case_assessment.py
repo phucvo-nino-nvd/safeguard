@@ -68,12 +68,7 @@ def test_endpoint(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     st.close()
 
-    def _store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
     api = TestClient(app)
     assert api.get("/assess/nope").status_code == 404
     body = api.get(f"/assess/{sid}").json()
@@ -86,12 +81,7 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     st.close()
 
-    def _store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
     api = TestClient(app)
     events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
     first = events()
@@ -118,12 +108,7 @@ def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, mon
     cfg, st, sid = _case(tmp_path, facts, texts=(text,))
     st.close()
 
-    def _store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
     r = TestClient(app).get(f"/assess/{sid}/report")
     assert r.status_code == 200 and "script-src" not in r.headers["content-security-policy"]
     assert "default-src 'none'" in r.headers["content-security-policy"]

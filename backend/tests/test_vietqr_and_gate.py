@@ -288,12 +288,7 @@ def test_report_includes_dossier_15min_and_escapes_xss(tmp_path, monkeypatch):
     cfg, st, sid = _setup_case(tmp_path, facts=facts, qr_payloads=[xss_qr])
     st.close()
 
-    def _store():
-        s = SessionStore(cfg)
-        s.connect()
-        return s
-
-    monkeypatch.setattr("phases.risk_detection.api.open_session_store", _store)
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
     resp = TestClient(app).get(f"/assess/{sid}/report")
     assert resp.status_code == 200
     csp = resp.headers["content-security-policy"]

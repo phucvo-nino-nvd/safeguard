@@ -23,28 +23,21 @@ class ReportIndicatorRequest(BaseModel):
 
 @router.get("/feeds/status")
 def feeds_status() -> JSONResponse:
-    store = ThreatIntelStore(settings.CONFIG)
-    try:
+    with ThreatIntelStore(settings.CONFIG) as store:
         return JSONResponse(store.stats())
-    finally:
-        store.close()
 
 
 @router.post("/feeds/update")
 def feeds_update() -> JSONResponse:
     if is_demo_settings_locked():
         raise HTTPException(status_code=403, detail="Đồng bộ Threat Feeds đang khóa trên bản demo công khai.")
-    store = ThreatIntelStore(settings.CONFIG)
-    try:
+    with ThreatIntelStore(settings.CONFIG) as store:
         return JSONResponse({"results": store.sync()})
-    finally:
-        store.close()
 
 
 @router.post("/feeds/report")
 def feeds_report(req: ReportIndicatorRequest) -> JSONResponse:
-    store = ThreatIntelStore(settings.CONFIG)
-    try:
+    with ThreatIntelStore(settings.CONFIG) as store:
         try:
             saved = store.add_indicator(
                 req.kind, req.value, verdict=req.verdict, source=req.source, bank=req.bank,
@@ -52,5 +45,3 @@ def feeds_report(req: ReportIndicatorRequest) -> JSONResponse:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return JSONResponse({"status": "saved", **saved})
-    finally:
-        store.close()
