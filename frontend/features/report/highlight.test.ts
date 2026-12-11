@@ -1,49 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chatLines, marksByEvidence, segments, worstMark, type Mark } from './highlight.ts';
+import { chatLines, evidenceMarks, segments, distinctSignals } from './highlight.ts';
+import type { Assessment, Check } from '../../shared/api/client.ts';
 
-const reasons = [
-	{ severity: 'medium' as const, where: [{ evidence_id: 'e1', quote: 'chuyen coc' }] },
-	{ severity: 'critical' as const, where: [{ evidence_id: 'e1', quote: 'cọc ngay' }, { evidence_id: 'e2', quote: null }] },
-];
+type Reason = Assessment['reasons'][number];
+function reason(id: string, quote: string | null, severity: Reason['severity'] = 'high'): Reason {
+	return { finding_id: id, title: id, severity, explanation: 'long report', advice: 'advice', where: [{ evidence_id: 'e1', file: null, quote }] };
+}
 
-test('marks quotes ignoring accents and case, the worse severity wins on overlap', () => {
-	const marks = marksByEvidence(reasons);
-	assert.deepEqual(marks.e2, [{ quote: '', rank: 4, sev: 'critical' }]);
-	const segs = segments('Em CHUYỂN CỌC NGAY nhé', marks.e1);
-	assert.equal(segs.map((s) => s.text).join(''), 'Em CHUYỂN CỌC NGAY nhé');
-	assert.deepEqual(segs.filter((s) => s.mark).map((s) => [s.text, s.mark!.sev]), [['CHUYỂN ', 'medium'], ['CỌC NGAY', 'critical']]);
+test('keeps every applicable rule on overlapping text with the strongest first', () => {
+	const marks = evidenceMarks('e1', '', [reason('first', 'chuyen coc', 'medium'), reason('second', 'cọc ngay', 'critical'), reason('second', 'cọc ngay', 'critical')]);
+	const text = '📷 Em CHUYỂN CỌC NGAY nhé';
+	const parts = segments(text, marks);
+	assert.equal(parts.map(p => p.text).join(''), text);
+	assert.deepEqual(parts.filter(p => p.marks.length).map(p => [p.text, distinctSignals(p.marks).map(m => m.text)]),
+		[['CHUYỂN ', ['first']], ['CỌC', ['second', 'first']], [' NGAY', ['second']]]);
 });
 
-test('unmatched text stays one plain segment; regex characters in quotes are literal', () => {
-	assert.deepEqual(segments('giá 12.5tr', [{ quote: '(.*)', rank: 1, sev: 'low' }]), [{ text: 'giá 12.5tr', mark: null }]);
+test('matches literal punctuation, retains attachment-only signals and ignores other evidence', () => {
+	const reasons = [reason('literal', '(.*)'), reason('whole', null)];
+	const marks = evidenceMarks('e1', '', reasons);
+	assert.deepEqual(segments('12.5tr', marks), [{text:'12.5tr', marks:[]}]);
+	assert.equal(marks.find(m => !m.quote)?.text, 'whole');
+	assert.deepEqual(evidenceMarks('other', '', reasons), []);
 });
 
 test('splits a transcript into sides and drops empty lines', () => {
 	assert.deepEqual(chatLines('[left] cọc trước nha\n\n[right] ok\nghi chú'), [
-		{ side: 'left', content: 'cọc trước nha' },
-		{ side: 'right', content: 'ok' },
-		{ side: 'plain', content: 'ghi chú' },
+		{ side: 'left', content: 'cọc trước nha' }, { side: 'right', content: 'ok' }, { side: 'plain', content: 'ghi chú' },
 	]);
 	assert.deepEqual(chatLines(null), []);
 });
 
-test('worstMark picks the highest severity in a box', () => {
-	const marks: Mark[] = [
-		{ quote: 'cọc trc', rank: 3, sev: 'high' },
-		{ quote: 'trc 40', rank: 1, sev: 'low' },
+test('describes each reviewed rule with only the details supplied in its evidence', () => {
+	const cases = [
+		['TXN_DEPOSIT_BEFORE_INSPECTION', 'chuyển cọc 500.000 đồng trong 10 phút', 'Người bán yêu cầu bạn cọc 500.000 đồng trong vòng 10 phút, trước khi xem máy.'],
+		['TXN_DEPOSIT_BEFORE_INSPECTION', 'máy giá 5 triệu, cọc trước', 'Người bán yêu cầu bạn cọc trước khi xem máy.'],
+		['TXN_PRESSURE', 'Chốt nhanh kẻo người khác mua', 'Người bán giục bạn quyết định ngay bằng cách nhắc đến người mua khác.'],
+		['TXN_AVOIDS_MEETING', 'không cho xem hàng, chuyển trước rồi mình gửi', 'Người bán yêu cầu chuyển tiền trước và từ chối cho bạn xem hàng.'],
+		['TXN_ACCOUNT_NAME_MISMATCH', 'Tên B', 'Tên chủ tài khoản nhận tiền khác với tên người bán cung cấp trong cuộc trò chuyện.'],
+		['TXN_OTP_REQUEST', 'Gửi mình mã OTP vừa nhận nhé', 'Người bán yêu cầu bạn gửi mã OTP vừa nhận.'],
+		['TXN_PAY_TO_RECEIVE', 'Nạp thêm 200.000 đồng thì mới rút được tiền', 'Bạn được yêu cầu nạp thêm 200.000 đồng để rút tiền.'],
 	];
-	assert.equal(worstMark('dc thì mình coc trc 40 r xoá bài á', marks)?.sev, 'high');
-	assert.equal(worstMark('okiiieee', marks), null);
+	for (const [id, quote, text] of cases)
+		assert.equal(evidenceMarks('e1', 'Mình có thể đến xem máy ảnh trước không?', [reason(id, quote)])[0].text, text);
+	const meet = reason('TXN_DEPOSIT_BEFORE_INSPECTION', 'Qua xem máy được, cọc trước giúp mình', 'medium');
+	assert.equal(evidenceMarks('e1', meet.where[0].quote!, [meet])[0].text, 'Người bán đồng ý cho xem máy nhưng yêu cầu đặt cọc trước buổi hẹn.');
 });
 
-test('maps reported URL targets only to their source, keeping the strongest quoted match', () => {
-	const check = { target: 'shop.example', status: 'hit' as const, check: 'deep_probe' as const, kind: 'link' as const, evidence_ids: ['a', 'b'] };
-	const marks = marksByEvidence([{ severity: 'high', where: [{ evidence_id: 'a', quote: check.target }] }], [
-		check, { ...check, status: 'no_match', evidence_ids: ['c'] }, { ...check, evidence_ids: [] },
+test('merges a provider hit with its own rule, preserves independent hits and source scope', () => {
+	const vt: Check = {target:'shop.example', check:'virustotal', detail:'3/72 engine', status:'hit', kind:'domain', evidence_ids:['e1']};
+	const urlhaus: Check = {...vt, kind:'link', target:'https://shop.example/pay', check:'urlhaus', detail:'link phát tán mã độc (malware)'};
+	const marks = evidenceMarks('e1', '', [reason('INTEL_VIRUSTOTAL', 'shop.example')], [vt, urlhaus, {...vt, status:'no_match', detail:'0/72'}]);
+	const signals = distinctSignals(segments(urlhaus.target, marks).flatMap(s => s.marks));
+	assert.deepEqual(signals.map(m => [m.sev, m.text]), [
+		['high', '3 trong 72 công cụ trên VirusTotal đã đánh dấu tên miền này là đáng ngờ hoặc độc hại.'],
+		['hit', 'URLhaus ghi nhận URL này trong danh sách phát tán mã độc.'],
 	]);
-	assert.deepEqual(Object.keys(marks), ['a', 'b']);
-	assert.deepEqual(marks.a, [{ quote: check.target, rank: 3, sev: 'high' }]);
-	assert.equal(worstMark('https://shop.example/pay', marks.b)?.sev, 'hit');
-	assert.equal(worstMark('shop.example', marks.c ?? []), null);
+	assert.deepEqual(evidenceMarks('e2', '', [], [vt]), []);
+	assert.match(evidenceMarks('e1','',[],[{...urlhaus,detail:'host từng có 2 link mã độc'}])[0].text, /host từng có 2 link/);
 });

@@ -1,14 +1,13 @@
 import { chatLines, segments, type Mark } from './highlight';
+import { RiskHighlight } from './risk-highlight';
 import s from './report.module.css';
 
 export function Marked({ text, marks }: { text: string; marks: Mark[] }) {
 	return (
 		<>
 			{segments(text, marks).map((seg, j) =>
-				seg.mark ? (
-					<mark key={j} className={`${s.mark} s-${seg.mark.sev}`}>
-						{seg.text}
-					</mark>
+				seg.marks.length ? (
+					<RiskHighlight key={j} text={seg.text} marks={seg.marks} />
 				) : (
 					seg.text
 				),
