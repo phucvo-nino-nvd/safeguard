@@ -18,7 +18,7 @@ from common.tools.vision_inspect import inspect_product_image
 from phases.extractor.preprocess.audio import AUDIO_EXTENSIONS, ingest_audio
 from phases.extractor.preprocess.intake import evidence_text, ingest_image, ingest_text, ingest_url
 from phases.extractor.main import extract_session, session_evidence
-from phases.extractor.preprocess.parser import parse_bytes
+from phases.extractor.preprocess.parser import parse_bytes, parse_msg
 
 router = APIRouter(tags=["extractor"])
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -169,7 +169,11 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                         raise HTTPException(status_code=501, detail=str(exc)) from exc
                     kind = "audio"
                 elif lname.endswith((".eml", ".msg")):
-                    artifact, kind = parse_bytes(raw), "eml"
+                    try:
+                        artifact = parse_msg(raw) if lname.endswith(".msg") else parse_bytes(raw)
+                    except RuntimeError as exc:
+                        raise HTTPException(status_code=501, detail=str(exc)) from exc
+                    kind = "eml"
                 else:
                     artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
             result = analyze_artifact(artifact, cfg)

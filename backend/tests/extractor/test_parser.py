@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -52,3 +53,20 @@ def test_missing_headers_do_not_crash():
     assert a.subject == "bare"
     assert a.from_addr is None
 
+
+
+def test_msg_upload_goes_through_the_outlook_decoder(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from api.router import app
+    from common.config import Config
+    from common.store.main import open_session_store
+
+    cfg = Config()
+    cfg.assistant.db_path = str(tmp_path / "s.sqlite")
+    monkeypatch.setattr("common.config.effective", lambda: cfg)
+    monkeypatch.setitem(sys.modules, "extract_msg", None)
+    with open_session_store() as st:
+        sid = st.create_session()["id"]
+    r = TestClient(app).post(f"/cases/{sid}/evidence", files={"file": ("mail.msg", b"\xd0\xcf\x11\xe0 fake", "application/vnd.ms-outlook")})
+    assert r.status_code == 501 and "extract-msg" in r.json()["detail"]

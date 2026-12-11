@@ -203,12 +203,11 @@ def _walk_attachments(msg: EmailMessage) -> list[Attachment]:
 
 def parse_file(path: Union[str, Path]) -> EmailArtifact:
     path = Path(path)
-    if path.suffix.lower() == ".msg":
-        return _parse_msg(path)
-    return parse_bytes(path.read_bytes())
+    raw = path.read_bytes()
+    return parse_msg(raw) if path.suffix.lower() == ".msg" else parse_bytes(raw)
 
 
-def _parse_msg(path: Path) -> EmailArtifact:
+def parse_msg(raw: bytes) -> EmailArtifact:
     try:
         import extract_msg  # type: ignore
     except ImportError as exc:
@@ -216,7 +215,7 @@ def _parse_msg(path: Path) -> EmailArtifact:
             "Reading .msg files needs the extract-msg package: pip install extract-msg"
         ) from exc
 
-    m = extract_msg.Message(str(path))
+    m = extract_msg.Message(raw)
     as_eml = getattr(m, "asEmlBytes", None)
     if callable(as_eml):
         try:
@@ -226,7 +225,6 @@ def _parse_msg(path: Path) -> EmailArtifact:
         except Exception:  # noqa: BLE001
             pass
 
-    raw = path.read_bytes()
     body_html = m.htmlBody.decode("utf-8", "replace") if isinstance(m.htmlBody, bytes) else (m.htmlBody or "")
     body_text = m.body or ""
     return EmailArtifact(
