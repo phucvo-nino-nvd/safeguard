@@ -7,7 +7,7 @@ from phases.risk_detection.main import hydrate_unread_urls
 from common.schema import CaseAssessment
 
 from common.config import Config
-from phases.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
+from phases.investigator.context import EXPLAIN_PROMPT, TITLE_PROMPT
 from common.schema import ChatResult
 from common.llm.internet import PROVIDERS
 from common.llm.main import LlmClient
@@ -131,16 +131,13 @@ class Assistant:
 
         messages: list[dict] = [{"role": "system", "content": EXPLAIN_PROMPT + _locale_line(config)}]
         assessment = yield from self._refresh_case(session_id, config)
-        if assessment is not None and ac.backend in PROVIDERS:
+        if assessment is not None:
             yield from self._answer_case(session_id, assessment)
             return
         if ac.memory_enabled:
             messages += build_memory(store, session_id)
         else:
             messages.append({"role": "user", "content": user_msg})
-        if assessment is not None:
-            yield {"type": "case", "assessment": assessment.model_dump(mode="json")}
-            messages.insert(len(messages) - 1, self._case_context(assessment, store.get_attachments(session_id)))
 
         tools = enabled_tools(config)
 
@@ -236,18 +233,3 @@ class Assistant:
             except ValueError as exc:
                 yield {"type": "status", "stage": "extract_failed", "detail": str(exc)}
         return CaseAssessment.model_validate_json((yield from case_steps(self.store, session_id, config)))
-
-    def _case_context(self, a: CaseAssessment, attachments: list[dict]) -> dict:
-        case = {
-            "verdict": a.verdict.value if a.verdict else None,
-            "summary": a.summary,
-            "findings": [{"id": r.finding_id, "severity": r.severity, "title": r.title,
-                          "quotes": [w.quote for w in r.where if w.quote]} for r in a.reasons[:6]],
-            "unknown_facts": [_UNKNOWN.get(m, m) for m in a.missing], "not_checked": a.not_checked,
-            "facts_stale": a.facts_stale,
-            "checks": [c.model_dump() for c in a.checks],
-            "evidence": [{"artifact_id": x["artifact_id"], "file": x["filename"],
-                          "text": (x.get("text") or "")[:1500]} for x in attachments],
-        }
-        body = json.dumps(case, ensure_ascii=False).replace("</case", "<\\/case")
-        return {"role": "system", "content": f"<case>\n{body}\n</case>\n{LAYOUT_REMINDER}"}

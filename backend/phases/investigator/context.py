@@ -158,8 +158,3 @@ TITLE_PROMPT = (
     "món hàng hay chiêu lừa mà nó nói tới (vd 'Shop giày Nike giá rẻ', 'iPhone 13 đòi cọc trước'). "
     "Chỉ trả về tên, không có dấu ngoặc kép."
 )
-
-LAYOUT_REMINDER = ("Nhắc lại: bảng 'Điểm đáng ngờ' chỉ chứa dấu hiệu đáng ngờ mà bằng chứng cho thấy. Một dữ kiện chưa biết "
-                   "không bao giờ là một dòng của bảng, nó thuộc 'Cần thêm bằng chứng'. Một phép kiểm tra không thấy gì hoặc bị lỗi cũng vậy "
-                   "(no_match, ok, miss, not_checked, tool_error): chỉ kiểm tra có status hit mới được thành một dòng. Các câu trả lời trước làm khác đi "
-                   "là sai: đừng chép cấu trúc của chúng.")

@@ -71,11 +71,11 @@ def test_demo_titled_session_skips_llm_title_and_openrouter_title_uses_tier(tmp_
 
         mock_client = MockLlmClient(
             cfg,
-            [ChatResult(content='{"deal_type":"other"}'), ChatResult(content="Trả lời")],
+            [ChatResult(content='{"deal_type":"other"}')],
         )
         events = list(Assistant(cfg, store, client=mock_client).run(sid, "Tóm tắt"))
         assert any(e["type"] == "done" for e in events)
-        assert mock_client.calls == 2
+        assert mock_client.calls == 1
         assert store.get_session(sid)["title"] == "Demo 1"
 
         untitled_sid = store.create_session()["id"]
