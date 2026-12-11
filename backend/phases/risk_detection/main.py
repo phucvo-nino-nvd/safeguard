@@ -123,10 +123,10 @@ def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) ->
 
 def _reextract(store: SessionStore, session_id: str, config: Config, only: set[str]) -> None:
     from phases.extractor.main import extract_session
-    from common.llm.main import make_client
+    from common.llm.main import LlmClient
     if not store.get_facts(session_id):
         return
-    extract_session(store, session_id, make_client(config), config.assistant.model, only)
+    extract_session(store, session_id, LlmClient(config), config.assistant.model, only)
 
 
 def _quotes(f: Finding) -> list[str]:

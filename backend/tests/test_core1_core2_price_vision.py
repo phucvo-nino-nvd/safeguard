@@ -216,7 +216,7 @@ def test_intake_privacy_guard_product_false_vs_true(tmp_path, monkeypatch):
     monkeypatch.setattr("common.store.main.MEDIA_DIR", tmp_path / "media")
     monkeypatch.setattr(
         "phases.extractor.api.ingest_image",
-        lambda raw, src, c: EmailArtifact(
+        lambda raw, src, c, skip_cloud_ocr=False: EmailArtifact(
             artifact_id=hashlib.sha256(raw).hexdigest()[:16],
             source_format="image",
             source_type=SourceType.CHAT,

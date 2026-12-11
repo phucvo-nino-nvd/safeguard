@@ -30,7 +30,7 @@ def test_client_sends_masked_and_returns_unmasked(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     sent = {}
 
-    def fake(self, messages, images, tools, json_schema=None):
+    def fake(self, messages, images, tools, json_schema=None, **_):
         sent["messages"] = messages
         return ChatResult(content='{"quote": "STK [NUMBER_1]"}',
                           tool_calls=[{"name": "web_search", "arguments": {"q": "[PHONE_1]"}}])

@@ -336,8 +336,8 @@ def ensure_extracted(store: SessionStore, session_id: str, config: Config) -> No
     evidence = session_evidence(store, session_id)
     versions = store.get_facts(session_id)
     if evidence and (not versions or set(versions[-1]["facts"].get("based_on") or []) != set(evidence)):
-        from common.llm.main import make_client
-        extract_session(store, session_id, make_client(config), config.assistant.extract_model or config.assistant.model)
+        from common.llm.main import LlmClient
+        extract_session(store, session_id, LlmClient(config), config.assistant.extract_model or config.assistant.model)
 
 
 def investigate(store: SessionStore, session_id: str, config: Config, *, tools=None, llm=None,

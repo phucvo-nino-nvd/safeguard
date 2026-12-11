@@ -60,9 +60,9 @@ def _garbled(text: str) -> bool:
 
 
 def _review(url: str, text: str, config: Config) -> Optional[dict]:
-    from common.llm.main import make_client
+    from common.llm.main import LlmClient
 
-    client = make_client(config)
+    client = LlmClient(config)
     if hasattr(client, "available") and not client.available():
         return None
     res = client.chat(

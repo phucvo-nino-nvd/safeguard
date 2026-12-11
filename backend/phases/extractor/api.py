@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
@@ -10,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from common import config as settings
 from common.llm.internet import PROVIDERS
-from common.llm.main import make_client
+from common.llm.main import LlmClient
 from common.schema import AnalysisResult, EmailArtifact, ExtractRequest, FactsVersion, SourceType, TransactionFacts
 from common.store import main as store_main
 from common.store.main import open_session_store
@@ -135,13 +134,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 lname = name.lower()
                 if ctype.startswith("image/") or lname.endswith(_IMAGE_EXT):
                     try:
-                        sig = inspect.signature(ingest_image)
-                        if "skip_cloud_ocr" in sig.parameters or any(
-                            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                        ):
-                            artifact = ingest_image(raw, SourceType.CHAT, cfg, skip_cloud_ocr=product)
-                        else:
-                            artifact = ingest_image(raw, SourceType.CHAT, cfg)
+                        artifact = ingest_image(raw, SourceType.CHAT, cfg, skip_cloud_ocr=product)
                     except RuntimeError as exc:
                         raise HTTPException(status_code=501, detail=str(exc)) from exc
                     kind = "image"
@@ -210,7 +203,7 @@ def extract_endpoint(req: ExtractRequest) -> dict:
             else cfg.assistant.model
         )
         try:
-            saved = extract_session(store, req.session_id, make_client(cfg), chosen_model)
+            saved = extract_session(store, req.session_id, LlmClient(cfg), chosen_model)
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {**saved, "findings": detect_transaction(saved["facts"])}

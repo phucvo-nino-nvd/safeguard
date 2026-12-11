@@ -14,10 +14,6 @@ from common.schema import ChatResult
 _NO_KEY = "LLM API key missing: set OPENROUTER_API_KEY or OPENAI_API_KEY"
 
 
-def make_client(config: Config):
-    return LlmClient(config)
-
-
 class LlmClient:
     def __init__(self, config: Config):
         self.ac = config.assistant
@@ -35,7 +31,8 @@ class LlmClient:
         m = Masker()
         messages = m.mask_messages(messages)
         try:
-            res = self.provider.chat(messages, images, tools, json_schema, **_extra(model, max_tokens, temperature))
+            res = self.provider.chat(messages, images, tools, json_schema, model_override=model,
+                                     max_tokens=max_tokens, temperature=temperature)
         except Exception as exc:  # noqa: BLE001
             err = self._error(exc, model, images)
             return ChatResult(error=err)
@@ -51,7 +48,8 @@ class LlmClient:
         m = Masker()
         messages = m.mask_messages(messages)
         try:
-            yield from _unmask_stream(self.provider.stream(messages, images, tools, **_extra(model, max_tokens)), m)
+            yield from _unmask_stream(self.provider.stream(messages, images, tools, model_override=model,
+                                                           max_tokens=max_tokens), m)
         except Exception as exc:  # noqa: BLE001
             err = self._error(exc, model, images)
             yield ("error", err)
@@ -59,17 +57,6 @@ class LlmClient:
     def _error(self, exc: Exception, model: Optional[str], images) -> str:
         return _format_client_error(exc, backend=self.ac.backend, model=model or self.provider.model_for(images),
                                     timeout=self.ac.timeout)
-
-
-def _extra(model: Optional[str], max_tokens: Optional[int], temperature: Optional[float] = None) -> dict[str, Any]:
-    extra: dict[str, Any] = {}
-    if temperature is not None:
-        extra["temperature"] = temperature
-    if model is not None:
-        extra["model_override"] = model
-    if max_tokens is not None:
-        extra["max_tokens"] = max_tokens
-    return extra
 
 
 def _format_client_error(exc: Exception, *, backend: str, model: str, timeout: float) -> str:

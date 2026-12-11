@@ -122,7 +122,7 @@ def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):
 
     st = _store(); st.add_attachment(sid, "e1", "chat.txt", "text", text=EVIDENCE["e1"]); st.close()
     reply = json.dumps({"product": _f("MacBook Air M1", "e1", "MacBook Air M1")})
-    monkeypatch.setattr("phases.extractor.api.make_client", lambda cfg: _client(reply))
+    monkeypatch.setattr("phases.extractor.api.LlmClient", lambda cfg: _client(reply))
     r1 = api.post("/extract", json={"session_id": sid}).json()
     assert r1["version"] == 1 and r1["facts"]["product"]["value"] == "MacBook Air M1"
     st = _store(); st.rename_session(sid, "Vụ của tôi"); st.close()

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import json
 from typing import Any, Callable, Iterator, Optional
 
@@ -11,7 +10,7 @@ from common.config import Config
 from phases.investigator.context import EXPLAIN_PROMPT, LAYOUT_REMINDER, TITLE_PROMPT
 from common.schema import ChatResult
 from common.llm.internet import PROVIDERS
-from common.llm.main import make_client
+from common.llm.main import LlmClient
 from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
 from phases.investigator.main import case_steps
@@ -96,7 +95,7 @@ class Assistant:
                  resolver: Optional[Callable[[str], Any]] = None):
         self.config = config
         self.store = store
-        self.client = client or make_client(config)
+        self.client = client or LlmClient(config)
         self._resolver = resolver
 
     def available(self) -> bool:
@@ -120,18 +119,8 @@ class Assistant:
     def _title(self, session_id: str, user_msg: str, answer: str) -> None:
         title_msgs = [{"role": "system", "content": TITLE_PROMPT},
                       {"role": "user", "content": f"{user_msg[:800]}\n---\n{answer[:800]}"}]
-        sig = inspect.signature(self.client.chat)
-        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        kwargs: dict[str, Any] = {}
-        if "model" in sig.parameters or accepts_kw:
-            kwargs["model"] = (
-                getattr(self.config.assistant, "extract_model", None)
-                if self.config.assistant.backend in PROVIDERS
-                else None
-            )
-        if "max_tokens" in sig.parameters or accepts_kw:
-            kwargs["max_tokens"] = 40
-        res = self.client.chat(title_msgs, **kwargs)
+        model = self.config.assistant.extract_model if self.config.assistant.backend in PROVIDERS else None
+        res = self.client.chat(title_msgs, model=model, max_tokens=40)
         if not res.error and res.content:
             self.store.auto_title(session_id, res.content.strip().strip('"*#').splitlines()[0])
 

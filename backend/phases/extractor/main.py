@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import re
 from typing import Optional
 
@@ -21,7 +20,6 @@ from common.schema import (
     ManipulationCue,
     TransactionFacts,
 )
-from common.llm.main import make_client
 
 
 _FENCE_TAG = re.compile(r"</?\s*evidence", re.I)
@@ -95,24 +93,11 @@ def _merge_channel(
     return ChannelProfile(**merged)
 
 
-def _call_chat(client, messages: list[dict], *, json_schema: dict, model: Optional[str], max_tokens: int):
-    kwargs: dict = {"json_schema": json_schema, "model": model, "max_tokens": max_tokens}
-    try:
-        sig = inspect.signature(client.chat)
-        params = sig.parameters
-        if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-            kwargs = {k: v for k, v in kwargs.items() if k in params}
-    except (TypeError, ValueError):
-        pass
-    return client.chat(messages, **kwargs)
-
-
 def extract(evidence: dict[str, str], client, model: Optional[str] = None,
             previous: Optional[TransactionFacts] = None, *, fresh: Optional[set[str]] = None,
             max_tokens: int = 4000) -> TransactionFacts:
     use_model = model if (model and not isinstance(model, bool)) else None
-    res = _call_chat(
-        client,
+    res = client.chat(
         [{"role": "system", "content": EXTRACT_PROMPT}, {"role": "user", "content": fence_evidence({k: v for k, v in evidence.items() if k in fresh} if fresh else evidence)}],
         json_schema=ExtractedFacts.model_json_schema(),
         model=use_model,
