@@ -4,6 +4,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
+from common.tools.bank_account import SCAM_WORDS
 from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import domain_of_email, email_domains, registered_domain
@@ -25,7 +26,6 @@ _LIVE = {
 
 _WEB_MAX = 4
 _REPORT_CONFIDENCE = 0.4
-_SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
 
 
 _COMPLAINT = re.compile(r"lua|scam|canh bao|boc phot|to cao|khong giao|khong nhan|hang gia|hang dom|mat coc|chan so|"
@@ -40,7 +40,7 @@ def _words(text: str) -> set[str]:
 
 def _mentions(text: str, key: str, kind: str) -> bool:
     found = key in re.sub(r"\D", "", text) if kind == "phone" else key in text.lower()
-    return found and bool(_SCAM_WORDS.search(text))
+    return found and bool(SCAM_WORDS.search(text))
 
 
 class _Recorded:

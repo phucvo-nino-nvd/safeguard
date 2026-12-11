@@ -89,13 +89,13 @@ def test_official_domain_and_threat_intel_offline(tmp_path):
 
 
 def test_bank_account_offline_then_web(tmp_path, monkeypatch):
-    import phases.risk_detection.main as am
+    import common.tools.bank_account as bank_account
 
     off = _tool(_cfg(tmp_path, allow_web_search=False), "check_bank_account")
     assert off.invoke({"account_number": "000011112222", "bank_name": "Vietcombank"})["status"] == "hit"
     clean = off.invoke({"account_number": "777766665555"})
     assert clean["status"] == "no_match" and clean["web_searched"] is False
-    monkeypatch.setattr(am, "web_search", lambda q, c: [
+    monkeypatch.setattr(bank_account, "web_search", lambda q, c: [
         {"title": "Cảnh báo lừa đảo STK 445566778899", "url": "https://checkscam.vn/1", "snippet": "bóc phốt"}])
     out = _tool(_cfg(tmp_path), "check_bank_account").invoke({"account_number": "445566778899"})
     assert out["status"] == "hit" and out["url"] == "https://checkscam.vn/1"

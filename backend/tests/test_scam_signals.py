@@ -3,8 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import phases.risk_detection.main as am
-import phases.extractor.scam_judge as sj
-import phases.extractor.main as em
+import common.tools.scam_judge as sj
 from common.config import Config
 from phases.risk_detection.rules import detect_transaction
 from common.schema import Finding, Severity
@@ -69,7 +68,7 @@ def test_cases_extracted_before_the_judge_get_judged_once_on_assess(tmp_path, mo
     st.add_attachment(sid, "e1", "e1.txt", "text", text="Cọc 8tr mình gửi chìa khoá")
     st.add_facts(sid, TransactionFacts(based_on=["e1"]).model_dump_json())
     calls = []
-    monkeypatch.setattr(em, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
+    monkeypatch.setattr(am, "judge_scams", lambda ev, c: calls.append(ev) or ([ScamSignal(family="fake_rental", probability=0.9)], "typesafe/jev-1.13"))
     am._ensure_judged(st, sid, cfg)
     am._ensure_judged(st, sid, cfg)
     latest = TransactionFacts.model_validate(st.get_facts(sid)[-1]["facts"])

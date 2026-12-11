@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from common.config import Config
+from common.tools.bank_account import bank_account_reputation
 from phases.investigator.schema import Resolver, Tool, params
 
 
@@ -17,8 +18,6 @@ def _t_lookup_threat_intel(args: dict, config: Config, resolver: Resolver) -> di
 
 
 def _t_check_bank_account(args: dict, config: Config, resolver: Resolver) -> dict:
-    from phases.risk_detection.main import bank_account_reputation
-
     findings, checks = bank_account_reputation(
         None, [{"account_number": str(args.get("account_number") or ""), "bank_name": args.get("bank_name")}], config)
     if not checks:

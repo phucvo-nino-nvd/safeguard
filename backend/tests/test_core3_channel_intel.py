@@ -6,6 +6,7 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
+import common.tools.bank_account as bank_account
 import phases.risk_detection.main as am
 import phases.extractor.main as ex
 from api.router import app
@@ -295,7 +296,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
         based_on=["e1"],
     )
     monkeypatch.setattr(
-        am,
+        bank_account,
         "web_search",
         lambda q, c: [{"title": "Cảnh báo lừa đảo STK 445566778899", "url": "https://checkscam.vn/1", "snippet": "bóc phốt"}],
     )

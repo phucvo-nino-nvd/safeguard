@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from common import config as settings
 from common.textutils import fold_vi, norm_quote
 from phases.extractor.context import EXTRACT_PROMPT
-from phases.extractor.scam_judge import judge_scams
+from common.tools.scam_judge import judge_scams
 from phases.extractor.explore import CATEGORY_VI, RISKY_CATEGORIES, explore_case, fresh_nodes
 from phases.extractor.preprocess.parser import parse_bytes, parse_file
 from phases.extractor.preprocess.intake import (evidence_text, ingest_image, ingest_text, ingest_url, looks_like_product,
