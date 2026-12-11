@@ -195,7 +195,7 @@ def _case_session(cfg, text):
     return store, sid
 
 
-def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
+def test_chat_emits_evidence_and_an_error_when_investigator_is_unavailable(tmp):
     import json as _json
 
     cfg = _cfg(tmp, allowed_tools=[])
@@ -212,17 +212,18 @@ def test_chat_extracts_then_answers_from_the_code_verdict(tmp):
         stages = [e["name"] for e in events if e.get("stage") == "assessing"]
         assert stages == ["detect", "lookup", "rules", "investigate"]
         assert events.index({"type": "status", "stage": "assessing", "name": "investigate"}) < events.index(next(e for e in events if e["type"] == "case"))
-        assert events[-1]["type"] == "done" and "Bộ điều tra AI đang lỗi" in events[-1]["content"]
+        assert events[-1]["type"] == "error" and not any(e["type"] in ("token", "done") for e in events)
         assert len(store.get_facts(sid)) == 1
 
         events = list(Assistant(cfg, store, client=client).run(sid, "thế giờ sao"))
         assert {"type": "status", "stage": "extracting"} not in events and len(store.get_facts(sid)) == 1
-        assert client.calls == 2
+        assert client.calls == 1
+        assert all(m["role"] != "assistant" for m in store.get_messages(sid))
     finally:
         store.close()
 
 
-def test_failed_extraction_still_answers_with_verification_required(tmp):
+def test_failed_extraction_preserves_missing_evidence_on_agent_error(tmp):
     cfg = _cfg(tmp, allowed_tools=[])
     client = MockLlmClient(cfg, [ChatResult(error="ConnectionError")])
     store, sid = _case_session(cfg, "Bán MacBook giá 12tr")
@@ -231,7 +232,7 @@ def test_failed_extraction_still_answers_with_verification_required(tmp):
         assert any(e.get("stage") == "extract_failed" for e in events)
         case = next(e for e in events if e["type"] == "case")["assessment"]
         assert case["verdict"] is None and case["missing"] == ["facts_not_extracted"]
-        assert events[-1]["type"] == "done" and client.calls == 2
+        assert events[-1]["type"] == "error" and client.calls == 1
     finally:
         store.close()
 
@@ -569,9 +570,9 @@ def test_result_version_5_invalidates_v4_cache(tmp):
     store.close()
 
 
-def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, monkeypatch):
+@pytest.mark.parametrize("memory", [True, False])
+def test_case_chat_answers_current_question_using_verified_evidence(tmp, monkeypatch, memory):
     import json as _json
-    import phases.investigator.chat as em
     import phases.investigator.main as ig
 
     def fake_investigate(store, sid, config, **kw):
@@ -582,16 +583,58 @@ def test_agent_mode_takes_the_investigator_verdict_without_an_llm_answer(tmp, mo
                             {"text": "bịa", "quote": "không có", "evidence_id": "e1", "grounded": False}]}
 
     monkeypatch.setattr(ig, "investigate", fake_investigate)
-    cfg = _cfg(tmp, backend="openai")
-    client = MockLlmClient(cfg, [ChatResult(content=_json.dumps({}, ensure_ascii=False))])
+    cfg = _cfg(tmp, backend="openai", memory_enabled=memory)
+    question = "chuyển được không?"
+    followup = "Tên người nhận ghi gì?"
+    replies = ["Hãy kiểm tra hàng trước khi chuyển cọc.", "Trong bằng chứng 1, tên được ghi là CÔNG TY A | B."]
+    client = MockLlmClient(cfg, [ChatResult(content="{}"), ChatResult(content=replies[0]),
+                                 ChatResult(content="Kiểm tra chuyển cọc"), ChatResult(content=replies[1])])
     store, sid = _case_session(cfg, "Chuyển cọc vào tài khoản CÔNG TY A | B, ship COD kiểm hàng")
     try:
-        events = list(Assistant(cfg, store, client=client).run(sid, "chuyển được không?"))
-        case = next(e for e in events if e["type"] == "case")["assessment"]
-        assert (case["verdict"], case["summary"]) == ("low_risk", "Tài khoản đứng tên công ty")
-        assert [e["type"] for e in events if e["type"].startswith("tool")] == ["tool_call", "tool_result"]
-        done = next(e for e in events if e["type"] == "done")["content"]
-        assert "«CÔNG TY A \\| B»" in done and "bịa" not in done and "tra số tài khoản" in done
-        assert [msgs[0]["content"] for _, msgs in client.history][1:] == [em.TITLE_PROMPT]
+        assistant = Assistant(cfg, store, client=client)
+        for ask, reply in zip([question, followup], replies):
+            events = list(assistant.run(sid, ask))
+            case = next(e for e in events if e["type"] == "case")["assessment"]
+            assert (case["verdict"], case["summary"]) == ("low_risk", "Tài khoản đứng tên công ty")
+            if ask == question:
+                assert [e["type"] for e in events if e["type"].startswith("tool")] == ["tool_call", "tool_result"]
+            assert "".join(e["text"] for e in events if e["type"] == "token") == reply
+            assert events[-1] == {"type": "done", "content": reply}
+
+        messages = client.last_messages
+        assert messages[-1] == {"role": "user", "content": followup}
+        assert any(m["content"] == replies[0] for m in messages) is memory
+        ctx = _json.loads(messages[1]["content"])
+        assert ctx["verdict"] == "low_risk" and ctx["agent"]["reasons"][0]["quote"] == "CÔNG TY A | B"
+        assert "bịa" not in messages[1]["content"] and "transfer_gate" not in ctx
+        assert ctx["evidence"][0]["number"] == 1 and ctx["evidence"][0]["id"] == "e1"
+        assert [m["content"] for m in store.get_messages(sid) if m["role"] == "assistant"] == replies
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_reply_retries_before_emitting_text_only(tmp, monkeypatch, interrupted):
+    import requests
+    from common.llm.main import LlmClient
+
+    client = LlmClient(_cfg(tmp, backend="openai"))
+    monkeypatch.setattr(client, "available", lambda: True)
+    monkeypatch.setattr("common.llm.main.time.sleep", lambda _: None)
+    calls = []
+
+    def stream(*args, **kwargs):
+        calls.append(1)
+        if interrupted:
+            yield "token", "đang viết"
+        if len(calls) <= 2:
+            raise requests.Timeout()
+        yield "token", "đã xong"
+        yield "done", ChatResult(content="đã xong")
+
+    monkeypatch.setattr(client.provider, "stream", stream)
+    events = list(client.stream([{"role": "user", "content": "hỏi"}], max_retries=2))
+    if interrupted:
+        assert len(calls) == 1 and [kind for kind, _ in events] == ["token", "error"]
+    else:
+        assert len(calls) == 3 and events == [("token", "đã xong"), ("done", ChatResult(content="đã xong"))]

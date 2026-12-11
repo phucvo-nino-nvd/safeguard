@@ -7,7 +7,7 @@ from phases.risk_detection.main import hydrate_unread_urls
 from common.schema import CaseAssessment
 
 from common.config import Config
-from phases.investigator.context import EXPLAIN_PROMPT, TITLE_PROMPT
+from phases.investigator.context import CASE_REPLY_PROMPT, EXPLAIN_PROMPT, TITLE_PROMPT
 from common.schema import ChatResult
 from common.llm.internet import PROVIDERS
 from common.llm.main import LlmClient
@@ -48,40 +48,6 @@ def build_memory(store: SessionStore, sid: str) -> list[dict]:
         )
         out.insert(0, {"role": "system", "content": note})
     return out
-
-
-_UNKNOWN = {
-    "facts_not_extracted": "chưa trích được dữ kiện nào",
-    "product": "món hàng", "asking_price": "giá bán",
-    "payment_method": "cách thanh toán", "seller_identity": "người bán là ai",
-}
-
-
-def _cell(text: str) -> str:
-    return " ".join((text or "").split()).replace("|", "\\|")
-
-
-_TOOL_VI = {
-    "analyze_content": "phân tích lại bằng chứng", "fetch_page": "đọc trang web", "web_search": "tìm trên web",
-    "check_url_reputation": "kiểm tra độ an toàn của link", "expand_short_link": "mở link rút gọn",
-    "check_official_domain": "đối chiếu tên miền chính chủ", "lookup_threat_intel": "tra danh sách đen",
-    "check_bank_account": "tra số tài khoản", "check_market_price": "so giá thị trường",
-    "parse_vietqr": "đọc mã VietQR", "find_place": "tra địa điểm trên Google Maps",
-}
-
-
-def _report(reasons: list[dict], a: CaseAssessment, tools_called: list[str]) -> str:
-    out = ["### Lý do", ""]
-    if reasons:
-        out += ["| Nhận định | Trích từ bằng chứng |", "|---|---|"]
-        out += [f"| {_cell(r['text'])} | «{_cell(r['quote'])}» |" for r in reasons]
-    else:
-        out.append("Chưa có lý do nào trích được nguyên văn từ bằng chứng, nên SafeGuard chưa thể kết luận chắc chắn.")
-    if a.missing:
-        out += ["", "### Cần kiểm chứng thêm", ""] + [f"- {_UNKNOWN.get(m, m)}" for m in a.missing]
-    if tools_called:
-        out += ["", f"_Đã tra cứu: {', '.join(dict.fromkeys(_TOOL_VI.get(t, t) for t in tools_called))}._"]
-    return "\n".join(out)
 
 
 def _locale_line(config: Config) -> str:
@@ -129,11 +95,11 @@ class Assistant:
         store = self.store
         store.add_message(session_id, "user", user_msg)
 
-        messages: list[dict] = [{"role": "system", "content": EXPLAIN_PROMPT + _locale_line(config)}]
         assessment = yield from self._refresh_case(session_id, config)
         if assessment is not None:
-            yield from self._answer_case(session_id, assessment)
+            yield from self._answer_case(session_id, user_msg, assessment)
             return
+        messages = [{"role": "system", "content": EXPLAIN_PROMPT + _locale_line(config)}]
         if ac.memory_enabled:
             messages += build_memory(store, session_id)
         else:
@@ -172,16 +138,31 @@ class Assistant:
         yield {"type": "status", "stage": "answering"}
         yield from self._stream_answer(session_id, messages)
 
-    def _answer_case(self, session_id: str, assessment: CaseAssessment) -> Iterator[dict]:
-        if assessment.agent is not None:
-            content = _report(assessment.agent.reasons, assessment, assessment.agent.tools_called)
-        else:
-            content = "Bộ điều tra AI đang lỗi nên chưa có kết luận. Bạn thử hỏi lại sau ít phút."
+    def _answer_case(self, session_id: str, question: str, assessment: CaseAssessment) -> Iterator[dict]:
         yield {"type": "case", "assessment": assessment.model_dump(mode="json")}
+        if assessment.agent is None:
+            yield {"type": "error", "error": "Chưa nhận được kết quả từ agent điều tra."}
+            return
+
+        context = assessment.model_dump(include={
+            "verdict": True, "agent": True, "missing": True,
+            "reasons": {"__all__": {"finding_id", "severity", "where"}},
+            "checks": {"__all__": {"target", "check", "status", "detail", "evidence_ids"}},
+        }, exclude_none=True)
+        context["evidence"] = [
+            {"number": i, "id": att["artifact_id"], "excerpt": (att["text"] or "")[:4000]}
+            for i, att in enumerate(self.store.get_attachments(session_id), 1)
+        ]
+        messages = [
+            {"role": "system", "content": CASE_REPLY_PROMPT + _locale_line(self.config)},
+            {"role": "user", "content": json.dumps(context, ensure_ascii=False)},
+        ]
+        if self.config.assistant.memory_enabled:
+            messages += [{"role": m["role"], "content": m["content"]} for m in self.store.get_messages(session_id)[:-1][-16:]
+                         if m["role"] in ("user", "assistant") and m["content"] and not m.get("tool_calls")]
+        messages.append({"role": "user", "content": question})
         yield {"type": "status", "stage": "answering"}
-        yield from self._emit_text(content)
-        self.store.add_message(session_id, "assistant", content)
-        yield {"type": "done", "content": content}
+        yield from self._stream_answer(session_id, messages, max_retries=self.config.assistant.investigator_max_retries)
 
     def _stream_round(self, messages: list[dict], tools: list[dict]):
         result = ChatResult()
@@ -194,10 +175,10 @@ class Assistant:
                 return ChatResult(error=payload)
         return result
 
-    def _stream_answer(self, session_id: str, messages: list[dict]) -> Iterator[dict]:
+    def _stream_answer(self, session_id: str, messages: list[dict], *, max_retries: int = 0) -> Iterator[dict]:
         parts: list[str] = []
         result: Optional[ChatResult] = None
-        for kind, payload in self.client.stream(messages):
+        for kind, payload in self.client.stream(messages, max_retries=max_retries):
             if kind == "token":
                 parts.append(payload)
                 yield {"type": "token", "text": payload}
@@ -207,13 +188,11 @@ class Assistant:
                 yield {"type": "error", "error": payload}
                 return
         content = (result.content if result else "") or "".join(parts)
+        if not content.strip():
+            yield {"type": "error", "error": "Agent chưa trả về nội dung."}
+            return
         self.store.add_message(session_id, "assistant", content)
         yield {"type": "done", "content": content}
-
-    @staticmethod
-    def _emit_text(text: str, size: int = 24) -> Iterator[dict]:
-        for i in range(0, len(text or ""), size):
-            yield {"type": "token", "text": text[i:i + size]}
 
     def _refresh_case(self, session_id: str, config: Config):
         hydrate_unread_urls(self.store, session_id, config)

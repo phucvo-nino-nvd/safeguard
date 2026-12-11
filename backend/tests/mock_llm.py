@@ -40,7 +40,8 @@ class MockLlmClient:
         return self._next(images, messages)
 
     def stream(self, messages, *, images=None, tools=None,
-               model: Optional[str] = None, max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
+               model: Optional[str] = None, max_tokens: Optional[int] = None,
+               max_retries: int = 0) -> Iterator[tuple[str, Any]]:
         self.last_model = model
         self.last_max_tokens = max_tokens
         self.model_history.append((model, max_tokens))

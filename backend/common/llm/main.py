@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Iterator, Optional
 
 import requests
@@ -41,18 +42,29 @@ class LlmClient:
 
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
                tools: Optional[list[dict]] = None, model: Optional[str] = None,
-               max_tokens: Optional[int] = None) -> Iterator[tuple[str, Any]]:
+               max_tokens: Optional[int] = None, max_retries: int = 0) -> Iterator[tuple[str, Any]]:
         if not self.available():
             yield ("error", _NO_KEY)
             return
         m = Masker()
         messages = m.mask_messages(messages)
-        try:
-            yield from _unmask_stream(self.provider.stream(messages, images, tools, model_override=model,
-                                                           max_tokens=max_tokens), m)
-        except Exception as exc:  # noqa: BLE001
-            err = self._error(exc, model, images)
-            yield ("error", err)
+        for attempt in range(max_retries + 1):
+            started = False
+            try:
+                chunks = self.provider.stream(messages, images, tools, model_override=model, max_tokens=max_tokens)
+                for event in _unmask_stream(chunks, m):
+                    started = True
+                    yield event
+                return
+            except Exception as exc:  # noqa: BLE001
+                transient = isinstance(exc, (requests.ConnectionError, requests.Timeout))
+                if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                    status = exc.response.status_code
+                    transient = status in (408, 409, 429) or status >= 500
+                if started or not transient or attempt == max_retries:
+                    yield ("error", self._error(exc, model, images))
+                    return
+                time.sleep(min(2 ** attempt, 8))
 
     def _error(self, exc: Exception, model: Optional[str], images) -> str:
         return _format_client_error(exc, backend=self.ac.backend, model=model or self.provider.model_for(images),
