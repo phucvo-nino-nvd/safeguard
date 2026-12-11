@@ -41,11 +41,6 @@ Example output: 1"""
 NOT_IDENTIFIABLE = "Not identifiable"
 
 
-def fill(template: str, values: dict[str, str]) -> str:
-    pattern = re.compile("|".join(re.escape("{" + k + "}") for k in values))
-    return pattern.sub(lambda m: values[m.group(0)[1:-1]], template)
-
-
 def union(*parts: list[dict]) -> list[dict]:
     seen: set[tuple] = set()
     out: list[dict] = []
@@ -80,8 +75,8 @@ def _identifiable(brand: str) -> bool:
 
 
 def text_brand_extractor(url: str, p_html: str, b_k: str, config: Config) -> str:
-    prompt = fill(TBE_PROMPT, {"url": url, "processed html": p_html[:config.phish_agent.html_max_chars],
-                               "top k brands from offline knowledge base": b_k})
+    prompt = TBE_PROMPT.format_map({"url": url, "processed html": p_html[:config.phish_agent.html_max_chars],
+                                    "top k brands from offline knowledge base": b_k})
     return _brand(_ask(config, config.phish_agent.llm_model, prompt, system=SYSTEM_PROMPT))
 
 
@@ -92,9 +87,9 @@ def image_brand_extractor(screenshot: Optional[bytes], config: Config) -> str:
 
 
 def target_brand_checker(target: str, r_onl: list[dict], r_offl: list[offline.Entry], config: Config) -> bool:
-    prompt = fill(TBC_PROMPT, {"items from online knowledge": online.format_items(r_onl),
-                               "items from offline knowledge": offline_items(r_offl),
-                               "determined target brand": target})
+    prompt = TBC_PROMPT.format_map({"items from online knowledge": online.format_items(r_onl),
+                                    "items from offline knowledge": offline_items(r_offl),
+                                    "determined target brand": target})
     m = re.search(r"[01]", _ask(config, config.phish_agent.llm_model, prompt, system=None))
     return bool(m) and m.group(0) == "1"
 
@@ -102,7 +97,7 @@ def target_brand_checker(target: str, r_onl: list[dict], r_offl: list[offline.En
 def recheck(screenshot: Optional[bytes], old: str, config: Config) -> tuple[str, bool]:
     if not screenshot:
         return NOT_IDENTIFIABLE, True
-    answer = _ask(config, config.phish_agent.mllm_model, fill(RECHECK_PROMPT, {"brand name old": old}),
+    answer = _ask(config, config.phish_agent.mllm_model, RECHECK_PROMPT.format_map({"brand name old": old}),
                   system=SYSTEM_PROMPT, image=screenshot)
     one = re.search(r"\(1\)\s*(.+)", answer)
     two = re.search(r"\(2\)\s*(\w+)", answer)

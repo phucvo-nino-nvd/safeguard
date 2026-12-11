@@ -163,8 +163,8 @@ def test_recheck_without_a_brand_is_benign_by_eq2(monkeypatch):
 
 
 def test_placeholders_inside_page_text_are_not_expanded():
-    out = A.fill(A.TBE_PROMPT, {"url": "u", "processed html": "see {top k brands from offline knowledge base}",
-                                "top k brands from offline knowledge base": "PayPal"})
+    out = A.TBE_PROMPT.format_map({"url": "u", "processed html": "see {top k brands from offline knowledge base}",
+                                   "top k brands from offline knowledge base": "PayPal"})
     assert "“see {top k brands from offline knowledge base}”" in out and out.count("PayPal") == 1
 
 

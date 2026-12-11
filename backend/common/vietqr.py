@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import binascii
 import re
 from typing import Optional
 
@@ -65,15 +66,7 @@ def format_vnd(amount: int) -> str:
 
 
 def crc16_ccitt(data: bytes) -> str:
-    crc = 0xFFFF
-    for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            if crc & 0x8000:
-                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
-            else:
-                crc = (crc << 1) & 0xFFFF
-    return f"{crc:04X}"
+    return f"{binascii.crc_hqx(data, 0xFFFF):04X}"
 
 
 def parse_tlv(raw: str) -> dict[str, str]:
