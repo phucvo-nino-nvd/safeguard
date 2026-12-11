@@ -48,6 +48,11 @@ export function Shell({ children }: { children: ReactNode }) {
 	const [editingTitle, setEditingTitle] = useState('');
 	const [mac, setMac] = useState(false);
 	const findRef = useRef<HTMLInputElement>(null);
+	const openSearch = useCallback(() => {
+		if (matchMedia('(max-width: 820px)').matches) setNav(true);
+		else setCollapsed(false);
+		requestAnimationFrame(() => findRef.current?.focus());
+	}, []);
 
 	const reloadCases = useCallback(() => {
 		listCases().then(setCases, (e) => toast(errorText(e)));
@@ -84,9 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
 		const key = (e: KeyboardEvent) => {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
 				e.preventDefault();
-				if (matchMedia('(max-width: 820px)').matches) setNav(true);
-				else setCollapsed(false);
-				requestAnimationFrame(() => findRef.current?.focus());
+				openSearch();
 			} else if (e.key === 'Escape') closeMenu();
 		};
 		const click = (e: MouseEvent) => {
@@ -98,7 +101,7 @@ export function Shell({ children }: { children: ReactNode }) {
 			document.removeEventListener('keydown', key);
 			document.removeEventListener('click', click);
 		};
-	}, []);
+	}, [openSearch]);
 
 	const commitRename = async (c: CaseSummary) => {
 		const title = editingTitle.trim();
@@ -153,12 +156,15 @@ export function Shell({ children }: { children: ReactNode }) {
 					<nav className={s.sideScroll}>
 						<div className={s.grp}>
 							<h2>Kiểm tra</h2>
-							<Link className={s.si} href="/" aria-current={path === '/' ? 'page' : undefined}>
+							<Link className={s.si} href="/" title="Vụ mới" aria-current={path === '/' ? 'page' : undefined}>
 								<Icon name="note-pencil" />
-								Vụ mới
+								<span>Vụ mới</span>
 							</Link>
+							<button className={cx(s.si, s.compactSearch)} type="button" aria-label="Tìm vụ" title="Tìm vụ" onClick={openSearch}>
+								<Icon name="magnifying-glass" />
+							</button>
 						</div>
-						<div className={s.grp}>
+						<div className={cx(s.grp, s.caseHistory)}>
 							<h2>Các vụ</h2>
 							{shown && !shown.length && <p className={s.empty}>{q ? 'Không có vụ nào khớp.' : 'Chưa có vụ nào.'}</p>}
 							{!!shown?.length && (
@@ -254,14 +260,14 @@ export function Shell({ children }: { children: ReactNode }) {
 						</div>
 						<div className={s.grp}>
 							<h2>Hệ thống</h2>
-							<Link className={s.si} href="/privacy" aria-current={path === '/privacy' ? 'page' : undefined}>
+							<Link className={s.si} href="/privacy" title="Quyền riêng tư" aria-current={path === '/privacy' ? 'page' : undefined}>
 								<Icon name="shield-check" />
-								Quyền riêng tư
+								<span>Quyền riêng tư</span>
 								<Icon name="caret-right" className={s.chev} />
 							</Link>
-							<Link className={s.si} href="/settings" aria-current={path === '/settings' ? 'page' : undefined}>
+							<Link className={s.si} href="/settings" title="Cài đặt" aria-current={path === '/settings' ? 'page' : undefined}>
 								<Icon name="gear-six" />
-								Cài đặt
+								<span>Cài đặt</span>
 								<Icon name="caret-right" className={s.chev} />
 							</Link>
 						</div>

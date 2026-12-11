@@ -24,6 +24,8 @@
 .si:hover, .case:hover, .crow:hover .case { background: #ffffff0b; color: var(--fg); }
 .si[aria-current='page'], .case[aria-current='page'] { color: var(--fg); background: var(--glass); box-shadow: var(--gtop), 0 0 0 1px var(--gbd); }
 .si :global(.ic) { width: 19px; height: 19px; }
+.si { white-space: nowrap; }
+.compactSearch { display: none; }
 .si .chev { width: 14px; height: 14px; margin-left: auto; color: var(--dim); }
 .crow { position: relative; }
 .case { padding-right: 34px; }
@@ -73,9 +75,15 @@
 @media (width > 820px) {
 	.app { transition: grid-template-columns .24s cubic-bezier(.2, .8, .2, 1); }
 	.app.collapsed { grid-template-columns: 56px minmax(0, 1fr); }
-	.side { width: 260px; justify-self: end; }
-	.brand, .side > :not(.sideTop) { transition: opacity .14s, visibility 0s; }
-	.collapsed .brand, .collapsed .side > :not(.sideTop) { visibility: hidden; opacity: 0; transition-delay: 0s, .14s; }
+	.sideTop { width: 260px; align-self: flex-end; }
+	.brand { transition: opacity .14s, visibility 0s; }
+	.collapsed .brand { visibility: hidden; opacity: 0; transition-delay: 0s, .14s; }
+	.collapsed :is(.search, .caseHistory, .grp h2, .si span, .chev, .user > span:last-child) { display: none; }
+	.collapsed .sideScroll { padding: 4px 8px 12px; gap: 6px; }
+	.collapsed .grp { gap: 6px; }
+	.collapsed .si { width: 40px; height: 40px; padding: 0; justify-content: center; }
+	.collapsed .compactSearch { display: flex; }
+	.collapsed .user { padding: 0; justify-content: center; }
 	.paneToggle > * { grid-area: 1 / 1; transition: opacity .14s, transform .14s; }
 	.paneToggle img, .collapsed .paneToggle svg { opacity: 0; transform: scale(.8); }
 	.collapsed .paneToggle img { opacity: 1; transform: none; }
@@ -104,5 +112,5 @@
 	.shieldBtn { font-size: 12px; padding: 0 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
-	.app, .side, .brand, .side > :not(.sideTop), .paneToggle > * { transition: none; }
+	.app, .side, .brand, .paneToggle > * { transition: none; }
 }
