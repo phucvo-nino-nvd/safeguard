@@ -11,7 +11,7 @@ from langchain_core.tools import tool
 import phases.investigator.main as ig
 from phases.investigator.context import PLAN_PROMPT
 from common.config import Config
-from common.schema import TransactionFacts
+from common.schema import Check, TransactionFacts
 from common.store.main import SessionStore
 
 SCAM = "Người bán: Máy còn mới 99%, giá 8 triệu. Chuyển cọc trước 2 triệu qua STK 0123456789, mình ở xa nên không gặp được."
@@ -91,13 +91,14 @@ def _reason(quote, eid="e1"):
     return {"text": "lý do", "quote": quote, "evidence_id": eid}
 
 
-def _no_rules(monkeypatch, findings=()):
+def _no_rules(monkeypatch, findings=(), lookups=()):
     class R:
         def __init__(self, fid, sev):
             self.finding_id, self.severity, self.title, self.where = fid, sev, fid, []
 
     class A:
         reasons = [R(f, s) for f, s in findings]
+        checks = list(lookups)
 
     monkeypatch.setattr(ig, "assess_case", lambda store, sid, cfg: A())
 
@@ -155,6 +156,54 @@ def test_reasons_can_quote_what_a_tool_returned(tmp_path, monkeypatch):
     assert '<evidence id="tool_1">\ncheck_bank_account\nstatus: hit\ndetail: reported 3 times' in judge_prompt
     assert out["verdict"] == "HIGH_RISK"
     assert out["reasons"][0]["grounded"] and out["reasons"][0]["source"] == "lookup"
+
+
+def test_risk_detection_lookups_are_in_the_case_and_citable(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch, lookups=[Check(target="0123456789", kind="bank_account", check="bank_account_reputation",
+                                         status="hit", detail="STK bị tố lừa đảo", evidence_ids=["e1"])])
+    llm = FakeLLM(verdict={"verdict": "HIGH_RISK", "reasons": [_reason("STK bị tố lừa đảo", "tool_check_1")]})
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
+    plan = llm.plans()[0]
+    assert '<evidence id="tool_check_1">\ntarget: ' in plan and "0123456789" not in plan
+    assert "kind: bank_account\ncheck: bank_account_reputation\nstatus: hit\ndetail: STK bị tố lừa đảo\n</evidence>" in plan
+    assert out["verdict"] == "HIGH_RISK"
+    assert out["reasons"][0]["grounded"] and out["reasons"][0]["source"] == "lookup"
+
+
+def test_risk_detection_lookup_hit_floors_like_a_tool_hit(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch, lookups=[Check(target="0123456789", kind="bank_account", check="bank_account_reputation",
+                                          status="hit"),
+                                    Check(target="shop.vn", kind="domain", check="blacklist", status="hit")])
+    out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []}))
+    assert out["verdict"] == "SUSPICIOUS" and out["tools_called"] == []
+    assert out["floors_applied"] == ["tool hit check_bank_account: LOW_RISK -> SUSPICIOUS"]
+
+
+@tool(description="Look a value up in the scam feeds.")
+def lookup_threat_intel(kind: str, value: str) -> dict:
+    calls.append(("lookup_threat_intel", {"kind": kind, "value": value}))
+    return {"status": "no_match"}
+
+
+def test_lookups_risk_detection_already_ran_are_not_repeated(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch, lookups=[
+        Check(target="VCB · 0123456789", kind="bank_account", check="bank_account_reputation", status="no_match"),
+        Check(target="+84 901 234 567", kind="phone", check="blacklist", status="no_match"),
+        Check(target="0912345678", kind="phone", check="blacklist", status="tool_error")])
+    asks = [("lookup_threat_intel", {"kind": "bank_account", "value": "0123 456 789"}),
+            ("lookup_threat_intel", {"kind": "phone", "value": "0901234567"}),
+            ("lookup_threat_intel", {"kind": "phone", "value": "0912345678"}),
+            ("web_search", {"query": "0123456789"})]
+    plan = AIMessage(content="Tra các số trong vụ việc.",
+                     tool_calls=[{"name": n, "args": a, "id": f"d{i}"} for i, (n, a) in enumerate(asks)])
+    calls.clear()
+    out = ig.judge_case(st, sid, cfg, tools=[*TOOLS, lookup_threat_intel],
+                        llm=FakeLLM(script=[plan], verdict={"verdict": "LOW_RISK", "reasons": []}))
+    assert calls == asks[2:]
+    assert out["tools_called"] == ["lookup_threat_intel", "web_search"]
 
 
 def _call(name, args, cid):

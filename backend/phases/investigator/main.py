@@ -22,6 +22,7 @@ from common.runtime import drain_steps
 from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
 from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact
 from common.store.main import SessionStore
+from common.threat_feeds import normalize_phone
 
 
 def make_llm(config: Config):
@@ -67,6 +68,9 @@ def _turn(state: CaseState) -> list[AnyMessage]:
 
 VERDICTS = ("LOW_RISK", "VERIFICATION_REQUIRED", "SUSPICIOUS", "HIGH_RISK")
 HIT_TOOLS = {"check_url_reputation", "lookup_threat_intel", "check_bank_account"}
+CHECK_TOOLS = {"bank_account_reputation": "check_bank_account", "safe_browsing": "check_url_reputation",
+               "urlhaus": "check_url_reputation", "virustotal": "check_url_reputation"}
+SKIP_IF_CHECKED = {"bank_account_reputation", "blacklist", "expand"}
 
 
 def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
@@ -134,6 +138,13 @@ def _findings_block(findings: list[dict]) -> str:
     return "Phát hiện của bộ luật (tín hiệu cố định, hãy xét theo ngữ cảnh):\n" + "\n".join(lines)
 
 
+def _checks_block(checks: dict[str, str]) -> str:
+    if not checks:
+        return "Tra cứu tự động: chưa có."
+    return ("Tra cứu tự động đã chạy trước cuộc điều tra. Đừng gọi lại công cụ cho cùng đối tượng, trừ khi trạng thái "
+            "là tool_error hoặc not_checked. no_match không bao giờ là bằng chứng an toàn.\n" + fence_evidence(checks))
+
+
 def _fill(template: str, **values: str) -> str:
     return re.sub(r"\[(DOC|CLASSES|RESULT)\]", lambda m: values[m.group(1).lower()], template)
 
@@ -144,6 +155,30 @@ def _classes(final: bool) -> str:
 
 def _call_key(call: dict) -> tuple[str, str]:
     return call["name"], json.dumps(call["args"], sort_keys=True, ensure_ascii=False)
+
+
+def _target_key(kind: str, value: Any) -> str:
+    value = str(value or "").strip()
+    if kind == "bank_account":
+        value = re.sub(r"\D", "", value.rsplit("·", 1)[-1])
+    elif kind == "phone":
+        value = normalize_phone(value)
+    elif kind == "domain":
+        value = value.lower().rstrip(".")
+    else:
+        value = value.rstrip("/")
+    return f"{kind}|{value}"
+
+
+def _call_target(call: dict) -> str | None:
+    args = call["args"]
+    if call["name"] == "check_bank_account":
+        return _target_key("bank_account", args.get("account_number"))
+    if call["name"] == "lookup_threat_intel" and args.get("kind") in ("bank_account", "phone", "domain"):
+        return _target_key(args["kind"], args.get("value"))
+    if call["name"] == "expand_short_link":
+        return _target_key("link", args.get("url"))
+    return None
 
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
@@ -180,13 +215,23 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         assessment = runtime.context.assessment or assess_case(runtime.context.store, state["session_id"], config)
         findings = [{"id": r.finding_id, "severity": r.severity, "title": r.title,
                      "quotes": [loc.quote for loc in r.where if loc.quote]} for r in assessment.reasons]
-        case = f"{fence_evidence(state['evidence']) or '(không có văn bản bằng chứng)'}\n\n{_findings_block(findings)}"
-        return {"rule_findings": findings, "case": f"## Vụ việc\n{case}"}
+        checks = {f"tool_check_{i}": _flat(c.model_dump(exclude={"evidence_ids"}, exclude_defaults=True))[:2000]
+                  for i, c in enumerate(assessment.checks, 1)}
+        case = (f"{fence_evidence(state['evidence']) or '(không có văn bản bằng chứng)'}\n\n"
+                f"{_findings_block(findings)}\n\n{_checks_block(checks)}")
+        hits = [(CHECK_TOOLS[c.check], {"status": "hit"}) for c in assessment.checks
+                if c.status == "hit" and c.check in CHECK_TOOLS]
+        checked = sorted({_target_key(c.kind, c.target) for c in assessment.checks
+                          if c.check in SKIP_IF_CHECKED and c.status in ("hit", "no_match", "ok", "miss")})
+        return {"rule_findings": findings, "case": f"## Vụ việc\n{case}", "tool_evidence": checks, "lookup_hits": hits,
+                "checked": checked}
 
     def plan(state: CaseState) -> dict:
         ai = _masked_invoke(planner, ask(_fill(PLAN_PROMPT, doc=doc(state))))
         done = {_call_key(c) for m in state.get("messages") or [] if isinstance(m, AIMessage) for c in m.tool_calls}
-        calls = [c for c in ai.tool_calls if c["name"] in by_name and _call_key(c) not in done]
+        checked = set(state.get("checked") or [])
+        calls = [c for c in ai.tool_calls
+                 if c["name"] in by_name and _call_key(c) not in done and _call_target(c) not in checked]
         reasoning = ai.text.strip()
         record = [reasoning] if len(reasoning) > 32 else []
         update: dict = {"iteration": state.get("iteration", 0) + 1, "acted": bool(calls)}
@@ -254,7 +299,7 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def verify_node(state: CaseState) -> dict:
         turn = _turn(state)
         result = verify(state["verdict"], state["evidence"], state["rule_findings"],
-                        _tool_results(state["messages"]), state.get("tool_evidence"))
+                        _tool_results(state["messages"]) + (state.get("lookup_hits") or []), state.get("tool_evidence"))
         called = [c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
         return {"result": {**result, "tools_called": called}}
 

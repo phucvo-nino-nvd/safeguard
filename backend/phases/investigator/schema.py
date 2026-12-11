@@ -55,6 +55,8 @@ class CaseState(TypedDict, total=False):
     case: str
     record: Annotated[list[str], operator.add]
     tool_evidence: Annotated[dict[str, str], operator.or_]
+    lookup_hits: list[tuple[str, dict]]
+    checked: list[str]
     iteration: int
     acted: bool
     verdict: Optional[dict]
