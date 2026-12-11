@@ -103,7 +103,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
 
     st = SessionStore(cfg)
     st.connect()
-    sid = st.create_session("Call shield test")["id"]
+    sid = st.create_session("Audio evidence test")["id"]
     st.close()
 
     monkeypatch.setattr("common.config.effective", lambda: cfg)
