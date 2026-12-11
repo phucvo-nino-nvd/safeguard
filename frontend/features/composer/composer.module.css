@@ -6,7 +6,6 @@
 .inner { padding: 10px; border-radius: 26px; border: 1px solid #ffffff1c;
 	background: radial-gradient(60% 85% at 50% 115%, #336062, transparent 72%), radial-gradient(40% 60% at 50% 40%, #12302f99, transparent 75%), linear-gradient(180deg, #0d1a1b, #081112);
 	box-shadow: inset 0 1px 0 #ffffff1f, 0 -6px 18px -10px #71ced233; }
-:global(html[data-flow='open']) .head { display: none; }
 .box { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .part { display: flex; flex-direction: column; border-radius: 24px; background: #0b1414; border: 1px solid #ffffff10; box-shadow: inset 0 1px 2px #00000080; }
 .part.ask { border: 0; border-radius: 28px; background: linear-gradient(90deg, #d9e1e1, #f2f5f5 45%, #eef2f2 80%, #dfe6e6); box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 #00000014, 0 10px 28px -12px #71ced266; }
