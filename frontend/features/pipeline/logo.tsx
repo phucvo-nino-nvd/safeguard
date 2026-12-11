@@ -191,9 +191,6 @@ const STAGE: Record<string, (u: string) => ReactNode> = {
 	flag: (u) => (
 		<g fill="none"><path fill={`url(#${u}0)`} d="M4.5 21.25V15.5H3.007L3 21.25l.007.102A.75.75 0 0 0 3.75 22l.102-.007a.75.75 0 0 0 .648-.743" /><path fill={`url(#${u}1)`} d="M3.75 2.998a.75.75 0 0 0-.75.75V16a.5.5 0 0 0 .5.5h16.754a.75.75 0 0 0 .6-1.2L16.69 9.75l4.164-5.552a.75.75 0 0 0-.6-1.2z" /><defs><linearGradient id={`${u}0`} x1="4.5" x2="4.069" y1="24.089" y2="15.729" gradientUnits="userSpaceOnUse"><stop stopColor="#889096" /><stop offset="1" stopColor="#63686e" /></linearGradient><linearGradient id={`${u}1`} x1="-.939" x2="6.516" y1="-.86" y2="17.385" gradientUnits="userSpaceOnUse"><stop stopColor="#f97dbd" /><stop offset="1" stopColor="#d7257d" /></linearGradient></defs></g>
 	),
-	shield: (u) => (
-		<g fill="none"><path fill={`url(#${u}0)`} d="M3 5.75A.75.75 0 0 1 3.75 5c2.663 0 5.258-.943 7.8-2.85a.75.75 0 0 1 .9 0C14.992 4.057 17.587 5 20.25 5a.75.75 0 0 1 .75.75V11c0 5.001-2.958 8.676-8.725 10.948a.75.75 0 0 1-.55 0C5.958 19.676 3 16 3 11z" /><defs><radialGradient id={`${u}0`} cx="0" cy="0" r="1" gradientTransform="rotate(54.497 6.945 -8.578)scale(47.5993 42.0478)" gradientUnits="userSpaceOnUse"><stop offset=".338" stopColor="#0fafff" /><stop offset=".529" stopColor="#367af2" /><stop offset=".682" stopColor="#5750e2" /><stop offset=".861" stopColor="#cc23d1" /></radialGradient></defs></g>
-	),
 };
 
 

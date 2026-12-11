@@ -6,7 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
-import { CallShieldDrawer } from '@/features/call-shield/call-shield';
 import { cx, errorText } from '@/lib/format';
 import { deleteCase, getStatus, listCases, prefetchCase, renameCase, type AssistantStatus, type CaseSummary } from '@/shared/api/client';
 import s from './shell.module.css';
@@ -18,7 +17,6 @@ type ShellState = {
 	status: AssistantStatus | null;
 	reloadStatus: () => void;
 	toggleNav: () => void;
-	openCallShield: () => void;
 };
 
 const ShellContext = createContext<ShellState>({
@@ -28,7 +26,6 @@ const ShellContext = createContext<ShellState>({
 	status: null,
 	reloadStatus: () => {},
 	toggleNav: () => {},
-	openCallShield: () => {},
 });
 export const useShell = () => useContext(ShellContext);
 
@@ -41,7 +38,6 @@ export function Shell({ children }: { children: ReactNode }) {
 	const [status, setStatus] = useState<AssistantStatus | null>(null);
 	const [nav, setNav] = useState(false);
 	const [collapsed, setCollapsed] = useState(false);
-	const [shieldOpen, setShieldOpen] = useState(false);
 	const [find, setFind] = useState('');
 	const [menu, setMenu] = useState<string | null>(null);
 	const [editingId, setEditingId] = useState<string | null>(null);
@@ -64,20 +60,7 @@ export function Shell({ children }: { children: ReactNode }) {
 		getStatus().then(setStatus, () => setStatus({ available: false }));
 	}, []);
 	const toggleNav = useCallback(() => setNav((n) => !n), []);
-	const openCallShield = useCallback(() => setShieldOpen(true), []);
 	const closeMenu = () => setMenu(null);
-	const handleRecordCta = useCallback(() => {
-		setShieldOpen(false);
-		const focusEvidence = () => {
-			(document.querySelector('textarea[aria-label="Bằng chứng"]') as HTMLTextAreaElement | null)?.focus();
-		};
-		if (path !== '/' && !path.startsWith('/case/')) {
-			router.push('/');
-			setTimeout(focusEvidence, 150);
-		} else {
-			requestAnimationFrame(focusEvidence);
-		}
-	}, [path, router]);
 
 	useEffect(() => {
 		reloadCases();
@@ -130,7 +113,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	const paneLabel = collapsed ? 'Mở thanh bên' : 'Thu gọn thanh bên';
 
 	return (
-		<ShellContext.Provider value={{ cases, reloadCases, upsertCase, status, reloadStatus, toggleNav, openCallShield }}>
+		<ShellContext.Provider value={{ cases, reloadCases, upsertCase, status, reloadStatus, toggleNav }}>
 			<div className={cx(s.app, nav && s.nav, collapsed && s.collapsed)}>
 				<aside id="sidebar" className={s.side} aria-label="Điều hướng">
 					<div className={s.sideTop}>
@@ -283,23 +266,17 @@ export function Shell({ children }: { children: ReactNode }) {
 				</aside>
 				<button className={s.scrim} type="button" aria-label="Đóng thanh bên" tabIndex={-1} onClick={() => setNav(false)} />
 				<main className={s.main} data-main>{children}</main>
-				<CallShieldDrawer open={shieldOpen} onClose={() => setShieldOpen(false)} onRecordCta={handleRecordCta} />
 			</div>
 		</ShellContext.Provider>
 	);
 }
 
 export function Header() {
-	const { toggleNav, openCallShield } = useShell();
+	const { toggleNav } = useShell();
 	return (
 		<header className={s.head}>
 			<button className={cx(s.ib, s.menu)} type="button" aria-label="Mở thanh bên" aria-controls="sidebar" onClick={toggleNav}>
 				<Icon name="list" />
-			</button>
-			<span className={s.gap} />
-			<button className={s.shieldBtn} type="button" onClick={openCallShield} title="Mở ngay lá chắn 0ms khi đang bị gọi thúc chuyển cọc">
-				<Icon name="phone-call" />
-				<span>Đang bị gọi hối cọc!</span>
 			</button>
 		</header>
 	);
