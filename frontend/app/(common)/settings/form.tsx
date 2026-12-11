@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useToast } from '@/components/toast';
-import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
+import { Header, Stage, useShell } from '@/features/shell/shell';
 import { errorText } from '@/lib/format';
 import { getSettings, saveSettings, type AssistantSettings } from '@/shared/api/client';
 import s from './settings.module.css';
@@ -50,7 +50,6 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 						)}
 					</div>
 				</Stage>
-				<Foot />
 			</>
 		);
 	const set = (key: string, value: string | boolean) => setValues({ ...values, [key]: value });
@@ -141,7 +140,6 @@ export function SettingsForm({ privacy = false }: { privacy?: boolean }) {
 					</div>
 				</div>
 			</Stage>
-			<Foot />
 		</>
 	);
 }

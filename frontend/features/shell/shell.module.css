@@ -48,7 +48,7 @@
 .user > span:last-child { flex: 1; display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .user b { font-weight: 400; font-size: 14px; }
 
-.main { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; margin: 8px 8px 8px 0; border-radius: 18px; overflow: hidden;
+.main { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; margin: 8px 8px 8px 0; border-radius: 18px; overflow: hidden;
 	background: radial-gradient(65% 60% at 0% 0%, color-mix(in srgb, var(--lit) 22%, transparent), transparent 65%), radial-gradient(30% 25% at 0% 0%, color-mix(in srgb, var(--lit) 14%, transparent), transparent 70%),
 		radial-gradient(50% 35% at 100% 0%, #ffffff09, transparent 70%), linear-gradient(180deg, #0f1f21, var(--bg) 55%);
 	box-shadow: -14px -14px 48px -28px color-mix(in srgb, var(--lit) 55%, transparent), 0 40px 80px -20px #000; }
@@ -69,7 +69,6 @@
 .stage { grid-row: 1 / 3; grid-column: 1; padding-top: 52px; scroll-padding-top: 68px; overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: #2a3c3e transparent; }
 .dock { padding: 8px 24px 0; background: linear-gradient(transparent, var(--bg) 40%); }
 .dock > * { max-width: 1000px; margin: 0 auto; }
-.foot { margin: 0; padding: 8px 16px 10px; text-align: center; font-size: 12px; color: var(--muted); }
 .scrim { display: none; }
 
 @media (width > 820px) {

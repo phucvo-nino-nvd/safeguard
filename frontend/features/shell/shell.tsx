@@ -316,7 +316,3 @@ export const Stage = forwardRef<HTMLDivElement, { children: ReactNode }>(functio
 export function Dock({ children }: { children?: ReactNode }) {
 	return <div className={s.dock}>{children}</div>;
 }
-
-export function Foot() {
-	return <p className={s.foot}>SafeGuard có thể sai. Điểm thấp không có nghĩa là giao dịch an toàn.</p>;
-}

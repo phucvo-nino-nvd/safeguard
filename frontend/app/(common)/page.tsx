@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useToast } from '@/components/toast';
 import { Composer } from '@/features/composer/composer';
-import { Foot, Header, Stage, useShell } from '@/features/shell/shell';
+import { Header, Stage, useShell } from '@/features/shell/shell';
 import { handOff } from '@/features/thread/handoff';
 import { errorText } from '@/lib/format';
 import { createCase } from '@/shared/api/client';
@@ -36,7 +36,6 @@ export default function HomePage() {
 					<Composer onSend={start} placeholder="Bạn muốn hỏi gì về giao dịch này?" autoFocus />
 				</div>
 			</Stage>
-			<Foot />
 		</>
 	);
 }
