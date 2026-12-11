@@ -1,33 +1,42 @@
+import type { IconName } from '../../components/icon.tsx';
 import { CHECK_NAME } from '../../lib/format.ts';
 import type { ChatEvent, Assessment, Check } from '../../shared/api/client.ts';
+import { checkArt } from '../pipeline/graph.ts';
 
 export type Outcome = 'done' | 'error' | 'stopped';
-type Step = { label: string; target?: string; detail?: string };
+type Action = { label: string; icon: IconName };
+type Step = Action & { target?: string; detail?: string };
 export type Activity = { steps: Step[]; outcome?: Outcome; seconds?: number };
 
-const STAGES: Record<string, string> = {
-	extracting: 'Trích dữ kiện từ bằng chứng',
-	extract_failed: 'Trích dữ kiện không thành công',
-	detect: 'Kiểm tra dấu hiệu rủi ro',
-	lookup: 'Đối chiếu thông tin tra cứu',
-	rules: 'Đối chiếu các quy tắc rủi ro',
-	investigate: 'Điều tra bằng chứng',
-	load_case: 'Đã đọc hồ sơ vụ việc',
-	rule_signals: 'Đã tổng hợp dấu hiệu cần kiểm tra',
-	plan: 'Đã chọn bước kiểm tra tiếp theo',
-	summarize: 'Đã tổng hợp kết quả công cụ',
-	develop: 'Đã đối chiếu thông tin mới với hồ sơ',
-	judge: 'Đã đánh giá bằng chứng',
-	verify: 'Đã kiểm tra các trích dẫn cho kết luận',
-	thinking: 'Xử lý câu hỏi',
-	answering: 'Soạn câu trả lời',
+const STAGES: Record<string, Action> = {
+	extracting: { label: 'Trích dữ kiện từ bằng chứng', icon: 'scan' },
+	extract_failed: { label: 'Trích dữ kiện không thành công', icon: 'warning' },
+	detect: { label: 'Kiểm tra dấu hiệu rủi ro', icon: 'shield-warning' },
+	lookup: { label: 'Đối chiếu thông tin tra cứu', icon: 'list-magnifying-glass' },
+	rules: { label: 'Đối chiếu các quy tắc rủi ro', icon: 'scales' },
+	investigate: { label: 'Điều tra bằng chứng', icon: 'magnifying-glass' },
+	load_case: { label: 'Đã đọc hồ sơ vụ việc', icon: 'list' },
+	rule_signals: { label: 'Đã tổng hợp dấu hiệu cần kiểm tra', icon: 'shield-warning' },
+	plan: { label: 'Đã chọn bước kiểm tra tiếp theo', icon: 'list' },
+	summarize: { label: 'Đã tổng hợp kết quả công cụ', icon: 'note-pencil' },
+	develop: { label: 'Đã đối chiếu thông tin mới với hồ sơ', icon: 'list-magnifying-glass' },
+	judge: { label: 'Đã đánh giá bằng chứng', icon: 'scales' },
+	verify: { label: 'Đã kiểm tra các trích dẫn cho kết luận', icon: 'shield-check' },
+	thinking: { label: 'Xử lý câu hỏi', icon: 'sparkle' },
+	answering: { label: 'Soạn câu trả lời', icon: 'pencil-simple' },
 };
-const TOOLS: Record<string, string> = {
-	web_search: 'Tìm kiếm trên web', fetch_page: 'Đọc trang web', analyze_content: 'Phân tích nội dung',
-	check_url_reputation: 'Tra cứu độ tin cậy của URL', expand_short_link: 'Kiểm tra đích của link rút gọn',
-	check_official_domain: 'Đối chiếu tên miền chính thức', lookup_threat_intel: 'Tra cứu dữ liệu cảnh báo',
-	check_bank_account: 'Kiểm tra tài khoản ngân hàng', find_place: 'Tra cứu địa điểm',
-	check_market_price: 'Đối chiếu giá thị trường', parse_vietqr: 'Đọc thông tin VietQR',
+const TOOLS: Record<string, Action> = {
+	web_search: { label: 'Tìm kiếm trên web', icon: 'magnifying-glass' },
+	fetch_page: { label: 'Đọc trang web', icon: 'globe' },
+	analyze_content: { label: 'Phân tích nội dung', icon: 'scan' },
+	check_url_reputation: { label: 'Tra cứu độ tin cậy của URL', icon: 'link' },
+	expand_short_link: { label: 'Kiểm tra đích của link rút gọn', icon: 'link-break' },
+	check_official_domain: { label: 'Đối chiếu tên miền chính thức', icon: 'shield-check' },
+	lookup_threat_intel: { label: 'Tra cứu dữ liệu cảnh báo', icon: 'shield-warning' },
+	check_bank_account: { label: 'Kiểm tra tài khoản ngân hàng', icon: 'list-magnifying-glass' },
+	find_place: { label: 'Tra cứu địa điểm', icon: 'globe' },
+	check_market_price: { label: 'Đối chiếu giá thị trường', icon: 'gauge' },
+	parse_vietqr: { label: 'Đọc thông tin VietQR', icon: 'scan' },
 };
 
 function resultLabel(result: unknown): string {
@@ -52,7 +61,12 @@ export function savedActivity(caseId: string, messageId?: number): Activity | un
 	try {
 		const a = JSON.parse(sessionStorage.getItem(`activity:${caseId}:${messageId}`) || 'null');
 		if (a && ['done', 'error', 'stopped'].includes(a.outcome) && Array.isArray(a.steps)
-			&& a.steps.every((s: Step) => s && typeof s.label === 'string' && (s.detail === undefined || typeof s.detail === 'string'))) return a;
+			&& a.steps.every((s: Step) => s && typeof s.label === 'string' && (s.detail === undefined || typeof s.detail === 'string'))) {
+			const known = [...Object.values(STAGES), ...Object.values(TOOLS)];
+			for (const s of a.steps)
+				if (typeof s.icon !== 'string') s.icon = known.find(action => action.label === s.label)?.icon ?? 'list';
+			return a;
+		}
 	} catch { /* The conversation also works with browser storage disabled. */ }
 }
 
@@ -64,14 +78,14 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 	const steps: Step[] = [];
 	const pending = new Map<string, number[]>();
 	const emit = () => publish({ steps: [...steps] });
-	const step = (label: string) => {
-		steps.push({ label });
+	const step = (action: Action) => {
+		steps.push(action);
 		emit();
 	};
 	const assessment = (a: Assessment) => {
 		if (sawAssessment) return;
 		sawAssessment = true;
-		steps.push({ label: 'Đọc kết quả đánh giá của vụ việc' });
+		steps.push({ label: 'Đọc kết quả đánh giá của vụ việc', icon: 'list' });
 		const checks = new Map<Check['check'], Check[]>();
 		for (const c of a.checks ?? []) {
 			if (c.status === 'not_checked') continue;
@@ -85,7 +99,7 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 			const detail = [`${group.length} mục`];
 			if (hits) detail.push(`${hits} mục được đánh dấu`);
 			if (errors) detail.push(`${errors} lỗi tra cứu`);
-			steps.push({ label: `Đọc kết quả ${CHECK_NAME[name]}`, detail: detail.join(' · ') });
+			steps.push({ label: `Đọc kết quả ${CHECK_NAME[name]}`, icon: checkArt(group[0]).icon, detail: detail.join(' · ') });
 		}
 		emit();
 	};
@@ -99,16 +113,16 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 			if (key && Object.hasOwn(STAGES, key)) step(STAGES[key]);
 		} else if (e.type === 'tool_call' || e.type === 'tool_result') {
 			const key = e.call_id || e.name;
-			const label = Object.hasOwn(TOOLS, e.name) ? TOOLS[e.name] : 'Gọi công cụ';
+			const action: Action = Object.hasOwn(TOOLS, e.name) ? TOOLS[e.name] : { label: 'Gọi công cụ', icon: 'gear-six' };
 			if (e.type === 'tool_call') {
 				const queue = pending.get(key) ?? [];
 				queue.push(steps.length);
 				pending.set(key, queue);
-				steps.push({ label, target: toolTarget(e.name, e.arguments) });
+				steps.push({ ...action, target: toolTarget(e.name, e.arguments) });
 				emit();
 			} else {
 				const idx = pending.get(key)?.shift() ?? steps.length;
-				steps[idx] = { ...steps[idx], label, detail: resultLabel(e.result) };
+				steps[idx] = { ...steps[idx], ...action, detail: resultLabel(e.result) };
 				emit();
 			}
 		}
@@ -121,7 +135,7 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 		const activity = { steps: [...steps], outcome, seconds: Math.max(0, Math.round((Date.now() - start) / 1000)) };
 		publish(activity);
 		if (messageId) {
-			try { sessionStorage.setItem(`activity:${caseId}:${messageId}`, JSON.stringify({ ...activity, steps: steps.map(({ label, detail }) => ({ label, detail })) })); } catch { /* Storage can be full. */ }
+			try { sessionStorage.setItem(`activity:${caseId}:${messageId}`, JSON.stringify({ ...activity, steps: steps.map(({ label, icon, detail }) => ({ label, icon, detail })) })); } catch { /* Storage can be full. */ }
 		}
 	};
 	return { step, event, assessment, finish };

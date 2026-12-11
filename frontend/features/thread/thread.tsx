@@ -186,24 +186,24 @@ export function Thread({ caseId }: { caseId: string }) {
 			return false;
 		};
 		if (extractNow) {
-			log.step('Trích dữ kiện từ bằng chứng');
+			log.event({ type: 'status', stage: 'extracting' });
 			run.extract = { phase: 'run' };
 			try {
 				await extract(caseId, signal);
 				run.extract = { phase: 'done', st: 'ok' };
 			} catch (e) {
 				if (isAbort(e) || signal.aborted) return stop();
-				log.step('Trích dữ kiện không thành công');
+				log.event({ type: 'status', stage: 'extract_failed' });
 				run.extract = { phase: 'done', st: 'err', note: errorText(e) };
 			}
 		} else if (!statusRef.current?.available) run.extract = { phase: 'done', st: 'off' };
-		log.step('Yêu cầu đánh giá bằng chứng');
+		log.step({ label: 'Yêu cầu đánh giá bằng chứng', icon: 'scales' });
 		try {
 			run.a = await assessStream(caseId, log.event, signal);
 			log.assessment(run.a);
 		} catch (e) {
 			if (isAbort(e) || signal.aborted) return stop();
-			log.step('Đánh giá bằng chứng không thành công');
+			log.step({ label: 'Đánh giá bằng chứng không thành công', icon: 'warning' });
 			run.failed = errorText(e);
 		}
 		patchCheck(cid, { run: snapshotRun(run), running: false, stopped: false });
@@ -215,7 +215,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		const cid = newId();
 		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 		add({ kind: 'check', id: cid, run, running: true });
-		log.step(`Tiếp nhận ${uploads.length} bằng chứng`);
+		log.step({ label: `Tiếp nhận ${uploads.length} bằng chứng`, icon: 'plus' });
 		const notReady = await ready.current.then(() => '', errorText);
 		if (notReady) {
 			Object.assign(run, { failed: notReady, extract: { phase: 'done', st: 'err', note: notReady } });
@@ -231,10 +231,10 @@ export function Thread({ caseId }: { caseId: string }) {
 					const u = uploads[i];
 					try {
 						await addEvidence(caseId, u.form, signal);
-						log.step(`Đã nhận bằng chứng ${i + 1} · ${INPUT_LABEL[u.label.kind]}`);
+						log.step({ label: `Đã nhận bằng chứng ${i + 1} · ${INPUT_LABEL[u.label.kind]}`, icon: INPUT_ICON[u.label.kind] });
 					} catch (e) {
 						if (isAbort(e) || signal.aborted) break;
-						log.step(`Không nhận được bằng chứng ${i + 1}`);
+						log.step({ label: `Không nhận được bằng chứng ${i + 1}`, icon: 'warning' });
 						run.missed = [...(run.missed ?? []), u.label.name];
 						toast(`Không thêm được ${u.label.name}: ${errorText(e)}`);
 						commit();
@@ -272,7 +272,7 @@ export function Thread({ caseId }: { caseId: string }) {
 				});
 			});
 		};
-		log.step('Gửi câu hỏi đến trợ lý');
+		log.step({ label: 'Gửi câu hỏi đến trợ lý', icon: 'paper-plane-right-fill' });
 		add({ kind: 'bot', id: bid, text: '', ask: message, turn, done: false });
 		let outcome: Outcome = 'done';
 		let terminal = false;
@@ -295,7 +295,7 @@ export function Thread({ caseId }: { caseId: string }) {
 			}
 			if (ev.type === 'token') {
 				if (!ev.text) return;
-				if (!writing) log.step('Soạn câu trả lời');
+				if (!writing) log.event({ type: 'status', stage: 'answering' });
 				writing = true;
 				return patchBot(bid, (b) => ({ text: b.text + ev.text }));
 			}

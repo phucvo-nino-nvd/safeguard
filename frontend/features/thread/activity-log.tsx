@@ -13,7 +13,10 @@ export function ActivityLog({ activity }: { activity: Activity }) {
 			</summary>
 			<ol aria-label="Các bước xử lý">
 				{steps.map((step, i) => (
-					<li key={i}>{step.label}{step.target && ` “${step.target}”`}{step.detail && <span> · {step.detail}</span>}</li>
+					<li key={i}>
+						<Icon name={step.icon} />
+						<span>{step.label}{step.target && ` “${step.target}”`}{step.detail && <span> · {step.detail}</span>}</span>
+					</li>
 				))}
 			</ol>
 		</details>
