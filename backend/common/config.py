@@ -109,6 +109,7 @@ class AssistantConfig(BaseModel):
     temperature: float = 0.1
     timeout: float = 120.0
     max_iterations: int = 6
+    investigator_max_retries: int = Field(default=2, ge=0)
     memory_enabled: bool = True
     allow_web_search: bool = True
     allow_cloud_ocr: bool = True

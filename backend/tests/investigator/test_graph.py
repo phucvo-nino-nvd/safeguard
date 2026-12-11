@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -202,7 +204,8 @@ def test_lookups_risk_detection_already_ran_are_not_repeated(tmp_path, monkeypat
     calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=[*TOOLS, lookup_threat_intel],
                         llm=FakeLLM(script=[plan], verdict={"verdict": "LOW_RISK", "reasons": []}))
-    assert calls == asks[2:]
+    # Independent tool nodes can finish in either order.
+    assert len(calls) == 2 and dict(calls) == dict(asks[2:])
     assert out["tools_called"] == ["lookup_threat_intel", "web_search"]
 
 
@@ -310,20 +313,50 @@ def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch)
     assert any("tool hit check_bank_account" in f for f in out["floors_applied"])
 
 
-def test_judge_retries_when_reasons_miss_fields(tmp_path, monkeypatch):
+@pytest.mark.parametrize("first_error", ["timeout", "empty_response"])
+def test_judge_retries_without_repeating_tools(tmp_path, monkeypatch, first_error):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
-    llm = FakeLLM(verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK 0123456789")]})
+    calls.clear()
+    llm = FakeLLM(script=[_call("web_search", {"query": "shop"}, "w1")],
+                  verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK 0123456789")], "missing": ""})
     attempts = []
 
     def flaky(schema, **kw):
         def run(msgs):
             attempts.append(1)
             if len(attempts) == 1:
+                if first_error == "timeout":
+                    raise TimeoutError("model timed out")
+                return None
+            if len(attempts) == 2:
                 schema.model_validate({"verdict": "SUSPICIOUS", "reasons": [{"quote": "x", "evidence_id": "e1"}]})
             return dict(llm.verdict)
         return RunnableLambda(run)
 
     monkeypatch.setattr(FakeLLM, "with_structured_output", lambda self, schema, **kw: flaky(schema, **kw))
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    assert len(attempts) == 2 and out["verdict"] == "SUSPICIOUS"
+    assert len(attempts) == 3 and out["verdict"] == "SUSPICIOUS"
+    assert calls == [("web_search", {"query": "shop"})]
+
+
+@pytest.mark.parametrize(("retries", "error", "attempts"), [
+    (2, ModelRateLimitError, 3),
+    (0, ModelRateLimitError, 1),
+    (2, ModelAuthenticationError, 1),
+])
+def test_planner_failure_respects_retry_limit_and_leaves_case_unjudged(tmp_path, monkeypatch, retries, error, attempts):
+    cfg, st, sid = _case(tmp_path)
+    cfg.assistant.investigator_max_retries = retries
+    requests = []
+
+    def fail(messages):
+        requests.append(messages)
+        raise error("model unavailable")
+
+    monkeypatch.setattr(FakeLLM, "bind_tools", lambda self, tools: RunnableLambda(fail))
+    steps = ig.case_steps(st, sid, cfg, tools=TOOLS, llm=FakeLLM())
+    result = json.loads(ig.drain_steps(steps))
+    assert len(requests) == attempts
+    assert result["verdict"] is None and result["summary"] == ig.NO_VERDICT
+    assert st.get_assessment(sid) is None

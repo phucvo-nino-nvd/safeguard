@@ -50,6 +50,7 @@ assistant:
   scam_model: typesafe/jev-1.13
   temperature: 0.1
   max_iterations: 6
+  investigator_max_retries: 2  # retries after the first attempt at a failed model step
   memory_enabled: true
   allow_web_search: true
   allow_cloud_ocr: true

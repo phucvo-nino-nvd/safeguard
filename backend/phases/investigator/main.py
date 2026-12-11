@@ -5,11 +5,14 @@ import os
 import re
 from typing import Any
 
+from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ValidationError
+from langgraph.types import RetryPolicy
+from openai import APIConnectionError, APIResponseValidationError, APIStatusError
+from pydantic import BaseModel
 
 from phases.risk_detection.main import assess_case, rule_steps, transfer_gate
 from common.config import ROOT, Config
@@ -35,7 +38,18 @@ def make_llm(config: Config):
     extra: dict = {"use_responses_api": True} if a.backend == "openai" else {}
     if a.backend == "openrouter":
         extra["extra_body"] = {"provider": {"require_parameters": True, "ignore": ["google-vertex"]}}
-    return ChatOpenAI(model=a.model, base_url=base_url, api_key=os.environ.get(key_env), timeout=a.timeout, **extra)
+    # The graph owns retries so transport and output errors share one attempt limit.
+    return ChatOpenAI(model=a.model, base_url=base_url, api_key=os.environ.get(key_env),
+                      timeout=a.timeout, max_retries=0, **extra)
+
+
+def _retry_model_error(exc: Exception) -> bool:
+    if isinstance(exc, ModelError):
+        return exc.is_retryable
+    if isinstance(exc, APIStatusError):
+        return exc.status_code in (408, 409, 429) or exc.status_code >= 500
+    # Structured-output parsers raise ValueError for malformed or missing model output.
+    return isinstance(exc, (APIConnectionError, APIResponseValidationError, ConnectionError, TimeoutError, ValueError))
 
 
 def _map_msg(m: AnyMessage, text, data) -> AnyMessage:
@@ -59,6 +73,8 @@ def _masked_invoke(runnable, messages: list[AnyMessage]):
     out = runnable.invoke(sent)
     if isinstance(out, AIMessage):
         return _map_msg(out, mk.unmask, mk.unmask_any)
+    if out is None:
+        raise ValueError("Investigator model returned no structured output")
     return mk.unmask_any(out.model_dump() if isinstance(out, BaseModel) else dict(out))
 
 
@@ -189,11 +205,9 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     by_name = {t.name: t for t in tools}
     planner = llm.bind_tools(tools)
 
-    def structured(schema):
-        return llm.with_structured_output(schema, strict=True).with_retry(
-            retry_if_exception_type=(ValidationError,), stop_after_attempt=3, wait_exponential_jitter=False)
-
-    judge_final, judge_step = structured(AgentVerdict), structured(AgentJudgment)
+    retry = RetryPolicy(max_attempts=1 + config.assistant.investigator_max_retries, retry_on=_retry_model_error)
+    judge_final = llm.with_structured_output(AgentVerdict, strict=True)
+    judge_step = llm.with_structured_output(AgentJudgment, strict=True)
 
     def ask(prompt: str) -> list[AnyMessage]:
         return [SystemMessage(JUDGE_PROMPT), HumanMessage(prompt)]
@@ -306,10 +320,10 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     g = StateGraph(CaseState, context_schema=CaseContext)
     g.add_node("load_case", load_case)
     g.add_node("rule_signals", rule_signals)
-    g.add_node("plan", plan)
-    g.add_node("summarize", summarize)
-    g.add_node("develop", develop)
-    g.add_node("judge", judge)
+    g.add_node("plan", plan, retry_policy=retry)
+    g.add_node("summarize", summarize, retry_policy=retry)
+    g.add_node("develop", develop, retry_policy=retry)
+    g.add_node("judge", judge, retry_policy=retry)
     g.add_node("verify", verify_node)
     for name, t in by_name.items():
         g.add_node(name, tool_node(t))
