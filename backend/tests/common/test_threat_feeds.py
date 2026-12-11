@@ -1,6 +1,8 @@
 import io
 import zipfile
 
+import requests
+
 from common import threat_feeds
 from common.threat_feeds import ThreatIntelStore
 from common.config import Config
@@ -23,7 +25,7 @@ def test_sync_never_flags_a_popular_domain_but_keeps_hosted_scam_subdomains(tmp_
         "chongluadao": _Resp("3gviettel.vn\n"),
         "tranco": _Resp(content=buf.getvalue()),
     }
-    monkeypatch.setattr(threat_feeds.requests, "get",
+    monkeypatch.setattr(requests, "get",
                         lambda url, **k: next(r for n, r in feeds.items() if threat_feeds._FEED_URLS[n] == url))
     cfg = Config()
     cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")

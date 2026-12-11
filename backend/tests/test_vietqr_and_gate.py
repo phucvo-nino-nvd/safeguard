@@ -14,13 +14,13 @@ from phases.extractor.preprocess import intake as intake_main
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import (
     VN_BANK_BINS,
-    build_vietqr,
     crc16_ccitt,
     format_vnd,
     parse_tlv,
     parse_vietqr,
 )
 from common.store.main import SessionStore
+from tests.vietqr_builder import build_vietqr
 
 
 def F(value, quote=None, source="e1"):  # noqa: N802

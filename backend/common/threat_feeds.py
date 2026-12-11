@@ -10,7 +10,6 @@ import zipfile
 from typing import Iterable, Optional
 from urllib.parse import urlsplit
 
-import requests
 
 from common.runtime import http_get
 from common.config import ROOT, Config

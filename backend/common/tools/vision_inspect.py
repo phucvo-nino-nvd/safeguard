@@ -4,7 +4,6 @@ import base64
 import os
 import re
 
-import requests
 from pydantic import BaseModel, Field
 
 from common.runtime import TTLCache, http_post, prepare_vision_image

@@ -3,7 +3,7 @@ from __future__ import annotations
 from langchain_core.tools import BaseTool
 
 from common.config import Config
-from common.vietqr import build_vietqr
+from tests.vietqr_builder import build_vietqr
 from phases.investigator.tools.main import REGISTRY, TOOL_NAMES, call_tool, make_tools
 
 NEW = ("check_url_reputation", "expand_short_link", "check_official_domain", "lookup_threat_intel",

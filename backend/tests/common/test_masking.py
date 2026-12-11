@@ -1,5 +1,5 @@
 from common.config import load_config
-from common.masking import Masker, mask_text
+from common.masking import Masker
 from common.llm.internet import InternetClient
 from common.llm.main import LlmClient, _unmask_stream
 from common.schema import ChatResult
@@ -9,7 +9,7 @@ def test_masks_vietnamese_pii_and_keeps_signals():
     text = ("STK 0123456789012 VCB, sdt 0912.345.678 hoặc +84 987654321, mail a.b@gmail.com, "
             "mã OTP là 482913, thẻ 4111 1111 1111 1111, giá 15.000.000đ, hotline 1900 545 413, "
             "link https://shopee.vn/product/12345678?uid=0912345678&ref=fb")
-    out = mask_text(text)
+    out = Masker().mask(text)
     for raw in ("0123456789012", "0912.345.678", "987654321", "a.b@gmail.com", "482913", "4111 1111", "uid=0912345678"):
         assert raw not in out
     for kept in ("15.000.000đ", "1900 545 413", "https://shopee.vn/product/", "VCB", "ref=[QUERY_"):

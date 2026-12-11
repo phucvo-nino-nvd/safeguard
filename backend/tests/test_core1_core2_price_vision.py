@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import requests
 from fastapi.testclient import TestClient
 
 import phases.risk_detection.main as am
@@ -174,7 +175,7 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
         "\n```"
     )
     monkeypatch.setattr(
-        vi.requests,
+        requests,
         "post",
         lambda *a, **kw: calls.append(1) or Resp(200, {"choices": [{"message": {"content": fenced}}]}),
     )
@@ -185,11 +186,11 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
     assert ok2 is ok1 and len(calls) == 1
 
     sha2 = "sha_429"
-    monkeypatch.setattr(vi.requests, "post", lambda *a, **kw: Resp(429, {}))
+    monkeypatch.setattr(requests, "post", lambda *a, **kw: Resp(429, {}))
     assert vi.inspect_product_image(raw, sha2, cfg)["status"] == "tool_error"
 
     monkeypatch.setattr(
-        vi.requests,
+        requests,
         "post",
         lambda *a, **kw: Resp(200, {"choices": [{"message": {"content": "not json at all"}}]}),
     )

@@ -92,7 +92,3 @@ def _walk(data: Any, fn) -> Any:
     if isinstance(data, list):
         return [_walk(v, fn) for v in data]
     return data
-
-
-def mask_text(text: str) -> str:
-    return Masker().mask(text)
