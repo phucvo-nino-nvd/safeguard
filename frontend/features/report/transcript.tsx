@@ -6,7 +6,7 @@ export function Marked({ text, marks }: { text: string; marks: Mark[] }) {
 		<>
 			{segments(text, marks).map((seg, j) =>
 				seg.mark ? (
-					<mark key={j} className={`${s.mark} s-${seg.mark.sev}`} data-f={seg.mark.id} title={seg.mark.note ? `${seg.mark.title}\nCụm này: ${seg.mark.note}` : seg.mark.title}>
+					<mark key={j} className={`${s.mark} s-${seg.mark.sev}`}>
 						{seg.text}
 					</mark>
 				) : (

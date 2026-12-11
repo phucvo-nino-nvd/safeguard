@@ -133,7 +133,7 @@ export const FACTS: [string, string][] = [
 	['payment_method', 'Thanh toán'],
 ];
 
-const CHECK_NAME: Record<Check['check'], string> = {
+export const CHECK_NAME: Record<Check['check'], string> = {
 	blacklist: 'Danh sách lừa đảo',
 	domain_age: 'Tuổi tên miền',
 	safe_browsing: 'Safe Browsing',

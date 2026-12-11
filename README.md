@@ -64,9 +64,8 @@ flowchart TD
 | Route / Thành phần | Chức năng trên Giao diện |
 | :--- | :--- |
 | **`/`** | Trang chủ: tạo vụ mới & nạp đa phương tiện (Text, URL, Ảnh chụp chat, Ảnh sản phẩm, Ảnh VietQR, Ghi âm/Mic). |
-| **`/case/[id]`** | Giao diện điều tra vụ việc: **Pipeline Flow Graph** trực quan (`frontend/features/pipeline/graph.ts`), `VerdictCard` kèm Banner **Cổng quyết định trước khi chuyển tiền (`STOP` / `CAUTION` / `VERIFY_AND_CAP`)**, Bằng chứng OCR khoanh vùng tô sáng lời đáng ngờ + Transcript audio, Khung chat trợ lý đa lượt có trích dẫn bằng chứng. |
+| **`/case/[id]`** | Xem vùng đáng ngờ trên ảnh, URL hoặc đoạn hội thoại và hỏi trợ lý về bằng chứng của vụ việc. |
 | **Floating Top-right Button** | Nút nổi **"Đang bị gọi hối cọc!"** trên mọi trang (`CallShieldDrawer` chạy **0ms offline**): 3 câu hỏi kiểm chứng đọc ngay khi nghe máy + 3 câu thoái thác cúp máy trong 10 giây + CTA ghi âm. |
-| **`/assess/{id}/report`** | Truy cập qua nút **"Mở bản tĩnh để in hoặc lưu"**: Báo cáo tĩnh HTML an toàn (CSP `default-src 'none'`), Hồ sơ định danh giao dịch, **Quy trình 15 phút vàng nếu đã lỡ chuyển tiền** (hỗ trợ lưu PDF `Ctrl+P`), Tìm kiếm vụ (`Ctrl+K`) & Xuất báo cáo Markdown/JSON. |
 | **`/privacy`** | Công tắc: Tìm kiếm web (tìm/đọc trang, tra link, STK, giá, địa điểm, ảnh trùng), Cloud OCR (Datalab), Ghi nhớ hội thoại (SQLite). |
 | **`/settings`** | Chọn nhà cung cấp LLM (OpenRouter/OpenAI), mô hình chính và mô hình vision. |
 

@@ -27,7 +27,7 @@ a { color: inherit; }
 :focus-visible { outline: 2px solid #ffffff80; outline-offset: 2px; }
 .ic { width: 18px; height: 18px; flex: none; fill: currentColor; display: block; }
 .ic.glass { filter: drop-shadow(0 0 3px #71ced259); }
-.s-critical { color: var(--crit); } .s-high { color: var(--high); } .s-medium { color: var(--med); } .s-low, .s-info, .s-none { color: var(--info); }
+.s-hit, .s-critical { color: var(--crit); } .s-high { color: var(--high); } .s-medium { color: var(--med); } .s-low, .s-info, .s-none { color: var(--info); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; cursor: pointer; font-size: 14px; text-decoration: none;
 	color: var(--fg); background: radial-gradient(120% 120% at 30% 15%, #ffffff12, #ffffff03 60%); border: 1px solid var(--gbd); box-shadow: var(--gtop); }
 .btn:hover { background: var(--knob-hover); }

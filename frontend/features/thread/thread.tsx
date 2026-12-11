@@ -7,15 +7,16 @@ import { Art } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { Composer, productPhotos } from '@/features/composer/composer';
 import { INPUT_ICON, hostOf, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
-import { Kpis, VerdictCard } from '@/features/report/verdict-card';
-import { Dock, Foot, Header, Stage, useShell } from '@/features/shell/shell';
+import { EvidenceMap } from '@/features/report/evidence-map';
+import { Dock, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, staticReportUrl, streamChat,
+	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
 import { Reply, Status } from './markdown';
+import { savedReply } from './md';
 import s from './thread.module.css';
 
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
@@ -131,7 +132,11 @@ export function Thread({ caseId }: { caseId: string }) {
 				if (m.role === 'user') {
 					asked = m.content;
 					list.push({ kind: 'me', id: newId(), text: m.content, evidence: [], turn: turn++ });
-				} else if (m.role === 'assistant' && m.content) list.push({ kind: 'bot', id: newId(), text: m.content, ask: asked, turn: turn - 1, tools: [], done: true });
+				} else if (m.role === 'assistant' && m.content) {
+					const text = savedReply(m.content);
+					list.push({ kind: 'bot', id: newId(), text, ask: asked, turn: turn - 1, tools: [], done: true,
+						error: text ? undefined : 'Lượt này chưa có phản hồi từ agent.' });
+				}
 			turns.current = turn;
 			setAttachments(detail.attachments);
 			setItems(list);
@@ -480,11 +485,8 @@ export function Thread({ caseId }: { caseId: string }) {
 						</div>
 					</div>
 				</Stage>
-				<Foot />
 			</>
 		);
-
-	const verdict = items?.findLast((it): it is CheckItem => it.kind === 'check' && !!it.run.a)?.run.a;
 
 	const bot =items?.slice(Math.max(0, items.findLastIndex((x) => x.kind === 'me'))).findLast((x): x is BotItem => x.kind === 'bot');
 	const lastBot = bot?.id;
@@ -492,7 +494,7 @@ export function Thread({ caseId }: { caseId: string }) {
 
 	return (
 		<>
-			<Header exportHref={verdict ? staticReportUrl(caseId) : undefined} />
+			<Header />
 			<Stage ref={stage}>
 				<div className={s.thread} aria-live="polite">
 					{items === null && (
@@ -579,7 +581,7 @@ export function Thread({ caseId }: { caseId: string }) {
 									{!!it.run.missed?.length && <div className={s.status}>Chưa thêm được: {it.run.missed.join(', ')}</div>}
 									{it.run.a && (
 										<div className={s.reveal}>
-											<VerdictCard caseId={caseId} a={it.run.a} attachments={attachments} onChange={(a) => patchCheck(it.id, { run: { ...it.run, a } })} />
+											<EvidenceMap caseId={caseId} a={it.run.a} attachments={attachments} onChange={(a) => patchCheck(it.id, { run: { ...it.run, a } })} />
 										</div>
 									)}
 									{!it.running && !it.stopped && ((!it.run.a && it.run.failed) || (it.run.extract.st === 'err' && status?.available)) && (
@@ -637,7 +639,6 @@ export function Thread({ caseId }: { caseId: string }) {
 			</Stage>
 			<Dock>
 				<Composer
-					head={verdict && <Kpis a={verdict} />}
 					busy={busy}
 					disabled={items === null}
 					onStop={() => abort.current?.abort()}
@@ -645,7 +646,6 @@ export function Thread({ caseId }: { caseId: string }) {
 					placeholder={status && !status.available ? 'Trợ lý đang tắt: chỉ thêm được bằng chứng ở hàng trên' : 'Hỏi về vụ này…'}
 				/>
 			</Dock>
-			<Foot />
 		</>
 	);
 }

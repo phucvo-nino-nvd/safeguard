@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse } from './md.ts';
+import { parse, savedReply } from './md.ts';
+
+test('restores only agent reasons and quotes from the old report format', () => {
+	const old = '### Lý do\n\n| Nhận định | Trích từ bằng chứng |\n|---|---|\n| Đòi cọc | «A \\| B» |\n\n### Cần kiểm chứng thêm\n\n- món hàng';
+	assert.equal(savedReply(old), 'Đòi cọc «A | B»');
+	assert.equal(savedReply('### Lý do\n\nĐối chiếu A | B.'), '### Lý do\n\nĐối chiếu A | B.');
+});
 
 test('bold, lists and paragraphs from an assistant reply', () => {
 	const b = parse('**Verdict:** verification_required\n\n**Lý do:**\n- **Đòi cọc** trước\n- giá [link](https://x.y)\n\n1. Không chuyển cọc\n2. Gặp mặt');

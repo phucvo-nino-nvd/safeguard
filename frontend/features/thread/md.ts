@@ -17,6 +17,21 @@ const OL = /^(\s*)(\d+)[.)]\s+(.*)$/;
 const ROW = /^\s*\|.*\|\s*$/;
 const SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
+// Older case replies wrapped the agent's own reasons and quotes in a fixed report.
+export function savedReply(content: string): string {
+	const header = '### Lý do\n\n| Nhận định | Trích từ bằng chứng |\n|---|---|\n';
+	if (content.startsWith(header)) {
+		const table = content.slice(header.length).split('\n\n', 1)[0];
+		const rows = table.split('\n').map((row) => /^\| (.*?) \| «(.*)» \|$/.exec(row));
+		if (rows.every((row) => row !== null)) {
+			return rows.map((row) => `${row[1]} «${row[2]}»`.replaceAll('\\|', '|')).join('\n\n');
+		}
+	}
+	if (content.startsWith('### Lý do\n\nChưa có lý do nào trích được nguyên văn từ bằng chứng, nên SafeGuard chưa thể kết luận chắc chắn.') ||
+		content === 'Bộ điều tra AI đang lỗi nên chưa có kết luận. Bạn thử hỏi lại sau ít phút.') return '';
+	return content;
+}
+
 export function inline(s: string): Inline[] {
 	const out: Inline[] = [];
 	let last = 0;

@@ -62,10 +62,6 @@
 .menu { display: none; }
 .app.collapsed .menu { display: grid; }
 .gap { flex: 1; }
-.share { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 999px; font-size: 14px; text-decoration: none; white-space: nowrap;
-	background: var(--knob); border: 1px solid var(--gbd); box-shadow: var(--gtop), 0 6px 14px -6px #000; }
-.share:hover { background: var(--knob-hover); }
-.share :global(.ic) { width: 16px; height: 16px; }
 .shieldBtn { display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
 	color: #ffd7db; background: radial-gradient(120% 120% at 30% 15%, color-mix(in srgb, var(--crit) 30%, transparent), color-mix(in srgb, var(--crit) 14%, transparent) 65%);
 	border: 1px solid color-mix(in srgb, var(--crit) 48%, var(--gbd)); box-shadow: var(--gtop), 0 6px 14px -6px #000; transition: background .15s, border-color .15s; }
@@ -89,8 +85,6 @@
 	.menu { display: grid; }
 	.main { margin: 0; border-radius: 0; box-shadow: none; }
 	.main::before { display: none; }
-	.share span { display: none; }
-	.share { width: 36px; padding: 0; justify-content: center; }
 	.shieldBtn { height: 32px; padding: 0 10px; gap: 5px; font-size: 12.5px; }
 	.shieldBtn :global(.ic) { width: 14px; height: 14px; }
 	.dock { padding: 8px 12px 0; }

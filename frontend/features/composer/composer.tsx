@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as KeyEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as KeyEvent } from 'react';
 import { GlassIcon, Icon } from '@/components/icon';
 import { useToast } from '@/components/toast';
 import { useShell } from '@/features/shell/shell';
@@ -32,7 +32,6 @@ type Props = {
 	onStop?: () => void;
 	placeholder?: string;
 	autoFocus?: boolean;
-	head?: ReactNode;
 };
 
 const grow = (t: HTMLTextAreaElement | null, max: number) => {
@@ -51,7 +50,7 @@ function Thumb({ file }: { file: File }) {
 	return url ? <img src={url} alt={file.name} /> : null;
 }
 
-export function Composer({ onSend, busy = false, disabled = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus, head }: Props) {
+export function Composer({ onSend, busy = false, disabled = false, onStop, placeholder = 'Hỏi về vụ này…', autoFocus }: Props) {
 	const { status, reloadStatus } = useShell();
 	const toast = useToast();
 	const [text, setText] = useState('');
@@ -204,7 +203,6 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 				void add(e.dataTransfer.files);
 			}}
 		>
-			{head && <div className={s.head}>{head}</div>}
 			<div className={s.inner}>
 			<form className={s.box} onSubmit={submit}>
 				<div className={s.part}>

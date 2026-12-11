@@ -301,7 +301,7 @@ export function Shell({ children }: { children: ReactNode }) {
 	);
 }
 
-export function Header({ exportHref }: { exportHref?: string }) {
+export function Header() {
 	const { toggleNav, openCallShield } = useShell();
 	return (
 		<header className={s.head}>
@@ -313,12 +313,6 @@ export function Header({ exportHref }: { exportHref?: string }) {
 				<Icon name="phone-call" />
 				<span>Đang bị gọi hối cọc!</span>
 			</button>
-			{exportHref && (
-				<a className={s.share} href={exportHref} target="_blank" rel="noopener" title="Mở bản tĩnh để in hoặc lưu">
-					<Icon name="export" />
-					<span>Xuất báo cáo</span>
-				</a>
-			)}
 		</header>
 	);
 }

@@ -2,7 +2,6 @@
 	background: linear-gradient(180deg, #0a0f10, #040707);
 	box-shadow: 0 30px 60px -30px #000; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); transition: border-color .2s, box-shadow .2s; }
 .composer:focus-within { border-color: #71ced24d; box-shadow: 0 0 40px -6px #71ced240, 0 30px 60px -30px #000; }
-.head { padding: 4px 10px 12px; }
 .inner { padding: 10px; border-radius: 26px; border: 1px solid #ffffff1c;
 	background: radial-gradient(60% 85% at 50% 115%, #336062, transparent 72%), radial-gradient(40% 60% at 50% 40%, #12302f99, transparent 75%), linear-gradient(180deg, #0d1a1b, #081112);
 	box-shadow: inset 0 1px 0 #ffffff1f, 0 -6px 18px -10px #71ced233; }

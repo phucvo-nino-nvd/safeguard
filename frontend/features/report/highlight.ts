@@ -2,13 +2,16 @@
 // original char, so regex indices on the folded text map straight back to the original.
 // Pure (no React, no aliases) so node --test can run it directly.
 
-const RANK: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
+import type { Assessment, Check, Severity } from '../../shared/api/client.ts';
+
+const RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
 const TAG = /^\[(left|right|center)\] ?(.*)$/;
 
-export type Mark = { quote: string; rank: number; sev: string; title: string; id?: string; advice?: string | null; note?: string | null };
+export type Mark = { quote: string; rank: number; sev: Severity | 'hit' };
 type Segment = { text: string; mark: Mark | null };
-type Where = { evidence_id: string; quote: string | null; note?: string | null };
-type ReasonLike = { severity: string; title: string; where: Where[]; finding_id?: string; advice?: string | null };
+type LocatedReason = Pick<Assessment['reasons'][number], 'severity'> & {
+	where: { evidence_id: string; quote: string | null }[];
+};
 
 const fold1 = (c: string) => {
 	if (c === 'đ' || c === 'Đ') return 'd';
@@ -17,12 +20,24 @@ const fold1 = (c: string) => {
 };
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export function marksByEvidence(reasons: ReasonLike[]): Record<string, Mark[]> {
-	const m: Record<string, Mark[]> = {};
-	for (const r of reasons)
-		for (const w of r.where)
-			if (w.quote) (m[w.evidence_id] ??= []).push({ quote: w.quote, rank: RANK[r.severity] ?? 1, sev: r.severity, title: r.title, id: r.finding_id, advice: r.advice, note: w.note });
-	return m;
+export function marksByEvidence(reasons: LocatedReason[], checks: Check[] = []): Record<string, Mark[]> {
+	const byId: Record<string, Mark[]> = {};
+	function add(id: string, quote: string, sev: Mark['sev']) {
+		const marks = byId[id] ??= [];
+		const rank = sev === 'hit' ? -1 : RANK[sev];
+		const existing = marks.find((m) => m.quote === quote);
+		if (!existing) marks.push({ quote, sev, rank });
+		else if (rank > existing.rank) Object.assign(existing, { sev, rank });
+	}
+	for (const reason of reasons) {
+		for (const loc of reason.where) add(loc.evidence_id, loc.quote ?? '', reason.severity);
+	}
+	for (const check of checks) {
+		if (check.status === 'hit') {
+			for (const id of check.evidence_ids ?? []) add(id, check.target, 'hit');
+		}
+	}
+	return byId;
 }
 
 export function segments(text: string, marks: Mark[]): Segment[] {

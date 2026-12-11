@@ -128,7 +128,6 @@ export const confirmProduct = (caseId: string, artifactId: string) =>
 	forget(caseId, request<unknown>(`/cases/${id(caseId)}/evidence/${id(artifactId)}/product`, { method: 'POST' }));
 export const assess = (caseId: string, signal?: AbortSignal) => request<Assessment>(`/assess/${id(caseId)}`, undefined, signal);
 export const evidenceImageUrl = (caseId: string, attachmentId: string) => `${BASE}/assistant/session/${id(caseId)}/evidence/${id(attachmentId)}/image`;
-export const staticReportUrl = (caseId: string) => `${BASE}/assess/${id(caseId)}/report`;
 export const extract = (caseId: string, signal?: AbortSignal) => forget(caseId, request<unknown>('/extract', json('POST', { session_id: caseId }), signal));
 export const getSettings = () => request<{ assistant: AssistantSettings }>('/settings').then((r) => r.assistant);
 export const saveSettings = (patch: AssistantSettings) => request<unknown>('/settings', json('PATCH', { assistant: patch }));
