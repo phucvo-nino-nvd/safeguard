@@ -9,6 +9,17 @@ const ORBITS = {
 	d: 'M398,380a283,187 0 1,0 566,0a283,187 0 1,0 -566,0',
 };
 
+const WASHES = [
+	{ cx: 540, rx: 492, ry: 556, color: '#0f474e', opacity: 0.7, stops: [0.993, 0.989, 0.974, 0.936, 0.862, 0.74, 0.573, 0.39, 0.226, 0.11, 0.044, 0.014, 0] },
+	{ cx: 1130, rx: 476, ry: 692, color: '#1d6d74', opacity: 0.6, stops: [0.991, 0.987, 0.972, 0.94, 0.881, 0.786, 0.649, 0.476, 0.294, 0.146, 0.056, 0.017, 0] },
+	{ cx: 1040, rx: 470, ry: 352, color: '#f4feff', opacity: 0.55, stops: [0.78, 0.763, 0.714, 0.636, 0.534, 0.418, 0.301, 0.197, 0.115, 0.06, 0.028, 0.011, 0] },
+];
+
+function wash(i: number) {
+	const w = WASHES[i];
+	return <ellipse cx={w.cx} cy="380" rx={w.rx} ry={w.ry} fill={`url(#bm-w${i})`} opacity={w.opacity} />;
+}
+
 const MOVERS = [
 	['c', 24, 0],
 	['c', 24, -12],
@@ -44,9 +55,13 @@ export function Beam({ className }: { className?: string }) {
 				<mask id="bm-mask">
 					<rect width="1122" height="715" fill="url(#bm-fade)" />
 				</mask>
-				<filter id="bm-b60" filterUnits="userSpaceOnUse" x="-400" y="-400" width="1922" height="1515">
-					<feGaussianBlur stdDeviation="90" />
-				</filter>
+				{WASHES.map((w, i) => (
+					<radialGradient key={i} id={`bm-w${i}`}>
+						{w.stops.map((o, j) => (
+							<stop key={j} offset={j / (w.stops.length - 1)} stopColor={w.color} stopOpacity={o} />
+						))}
+					</radialGradient>
+				))}
 				<filter id="bm-b22" filterUnits="userSpaceOnUse" x="200" y="-200" width="1200" height="1115">
 					<feGaussianBlur stdDeviation="22" />
 				</filter>
@@ -61,15 +76,15 @@ export function Beam({ className }: { className?: string }) {
 				))}
 			</defs>
 			<rect width="1122" height="715" fill="url(#bm-bg)" />
-			<ellipse cx="540" cy="380" rx="260" ry="330" fill="#0f474e" opacity=".7" filter="url(#bm-b60)" />
-			<ellipse cx="1130" cy="380" rx="240" ry="470" fill="#1d6d74" opacity=".6" filter="url(#bm-b60)" />
+			{wash(0)}
+			{wash(1)}
 			<g fill="none" stroke="#e6fbfc" strokeOpacity=".32" strokeWidth="1" vectorEffect="non-scaling-stroke" mask="url(#bm-mask)">
 				{Object.keys(ORBITS).map((k) => (
 					<use key={k} href={`#bm-${k}`} />
 				))}
 			</g>
 			<path d="M364,377C750,371 985,330 1078,-20L1240,-20L1240,735L1078,735C985,430 750,389 364,383Z" fill="url(#bm-fan)" filter="url(#bm-b22)" />
-			<ellipse cx="1040" cy="380" rx="260" ry="120" fill="#f4feff" opacity=".55" filter="url(#bm-b60)" />
+			{wash(2)}
 			<path d="M364,377.5L860,372L860,388L364,382.5Z" fill="url(#bm-core)" filter="url(#bm-b3)" />
 			{MOVERS.map(([k, dur, begin], i) => (
 				<circle key={i} r="3" fill="#fff">
