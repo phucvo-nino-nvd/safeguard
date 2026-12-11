@@ -314,11 +314,15 @@ export function Composer({ onSend, busy = false, disabled = false, onStop, place
 					type="button"
 					aria-pressed={search}
 					aria-label="Tìm kiếm web"
-					title="Tìm kiếm web: trợ lý được tìm và đọc trang web, tra danh sách cảnh báo, giá thị trường, địa điểm và tìm ảnh trùng. Tắt thì chỉ dùng bằng chứng bạn gửi và dữ liệu có sẵn."
 					disabled={saving || !status}
 					onClick={() => setSearch(!search)}
 				>
 					<GlassIcon name="globe" />
+					<span className={s.searchLabel} aria-hidden="true">
+						<Icon name="globe" />
+						Tìm kiếm web
+						{search && <span>Đã chọn</span>}
+					</span>
 				</button>
 				<button
 					className={cx(s.tool, s.wide, s.recBtn, recording && s.recording)}

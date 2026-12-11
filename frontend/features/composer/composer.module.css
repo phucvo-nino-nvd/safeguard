@@ -56,7 +56,14 @@
 .cta :global(.ic), .cta[aria-expanded] :global(.ic) { color: #062022; }
 .tool:disabled { cursor: default; opacity: .5; }
 .wide { padding: 0 12px; color: var(--fg); }
-.round { width: 36px; }
+.round { position: relative; width: 36px; }
+.searchLabel { display: none; position: absolute; bottom: 100%; left: 0; z-index: 2; align-items: center; gap: 7px; padding: 6px 10px;
+	border-radius: 8px; background: #172324; color: var(--fg); box-shadow: 0 2px 8px #0004; font-size: 13px; white-space: nowrap; }
+.searchLabel > span { color: var(--muted); }
+@media (hover: hover) {
+	.round:hover .searchLabel { display: flex; }
+}
+.round:focus-visible .searchLabel { display: flex; }
 .round[aria-pressed='true'] { border-color: #71ced24d; }
 .round[aria-pressed='false'] :global(.ic) { opacity: .45; filter: grayscale(1); }
 .recBtn { color: var(--fg-2); }
