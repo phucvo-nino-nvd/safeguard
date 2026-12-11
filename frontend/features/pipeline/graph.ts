@@ -6,7 +6,7 @@ export type Phase = 'wait' | 'run' | 'done';
 export type Status = 'ok' | 'hit' | 'nomatch' | 'off' | 'err';
 export type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
 export type Step = { phase: Phase; st?: Status; note?: string };
-export type Run = { uploading: boolean; extract: Step; scoring: Phase; a?: Assessment; failed?: string; assessing?: string; missed?: string[] };
+export type Run = { extract: Step; a?: Assessment; failed?: string; missed?: string[] };
 
 export const INPUT_ICON: Record<InputKind, IconName> = { image: 'image', audio: 'microphone', url: 'link', text: 'chat-text', eml: 'envelope' };
 const CHECK_ICON: Partial<Record<Check['check'], IconName>> = {

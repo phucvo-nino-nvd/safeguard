@@ -52,30 +52,3 @@ export function Markdown({ text }: { text: string }) {
 		</div>
 	);
 }
-
-export const Typing = () => <span className={s.typing} />;
-
-export function Status({ text }: { text: string }) {
-	return (
-		<div className={s.status} role="status">
-			<Typing />
-			{text}
-		</div>
-	);
-}
-
-export function Reply({ tools = [], text, status }: { tools?: string[]; text?: string; status?: string }) {
-	return (
-		<>
-			{tools.length > 0 && (
-				<div className={s.tools}>
-					{tools.map((t, i) => (
-						<span key={i}>{t}</span>
-					))}
-				</div>
-			)}
-			{text && <Markdown text={text} />}
-			{status && <Status text={status} />}
-		</>
-	);
-}

@@ -44,7 +44,7 @@ export type Assessment = {
 
 export type OcrBox = { text: string; x: number; y: number; w: number; h: number };
 export type Attachment = { id: string; artifact_id: string; kind: string | null; filename: string | null; text: string | null; image?: boolean; boxes?: OcrBox[] };
-type Message = { role: string; content: string };
+type Message = { id?: number; role: string; content: string; tool_calls?: unknown[] | null };
 export type CaseSummary = { id: string; title: string; updated: string };
 export type CaseDetail = { session: CaseSummary; messages: Message[]; attachments: Attachment[] };
 
@@ -52,10 +52,11 @@ export type AssistantStatus = { available: boolean; backend?: string; backends?:
 export type AssistantSettings = Record<string, string | boolean | null>;
 
 export type ChatEvent =
+	| { type: 'turn'; message_id: number }
 	| { type: 'case'; assessment: Assessment }
 	| { type: 'status'; stage: string; name?: string; detail?: string }
-	| { type: 'tool_call'; name: string; arguments?: Record<string, unknown> }
-	| { type: 'tool_result'; name: string; result: unknown }
+	| { type: 'tool_call'; call_id?: string; name: string; arguments?: Record<string, unknown> }
+	| { type: 'tool_result'; call_id?: string; name: string; result: unknown }
 	| { type: 'token'; text: string }
 	| { type: 'done'; content?: string }
 	| { type: 'error'; error: string };

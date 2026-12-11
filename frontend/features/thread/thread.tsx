@@ -6,7 +6,7 @@ import { Icon } from '@/components/icon';
 import { Art } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { Composer, productPhotos } from '@/features/composer/composer';
-import { INPUT_ICON, hostOf, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
+import { INPUT_ICON, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
 import { EvidenceMap } from '@/features/report/evidence-map';
 import { Dock, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
@@ -15,51 +15,28 @@ import {
 	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
-import { Reply, Status } from './markdown';
+import { Markdown } from './markdown';
+import { ActivityLog } from './activity-log';
+import { recordActivity, savedActivity, type Activity, type Outcome, type Recorder } from './activity';
 import { savedReply } from './md';
 import s from './thread.module.css';
 
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
 const AUDIO = /\.(mp3|wav|m4a|ogg|webm)$/i;
-const STAGE: Record<string, string> = {
-	extracting: 'Đang trích dữ kiện từ bằng chứng mới…',
-	thinking: 'Đang suy nghĩ…',
-	answering: 'Đang trả lời…',
-	detect: 'Đang chạy bộ phát hiện…',
-	lookup: 'Đang tra cứu ngoài…',
-	rules: 'Đang đối chiếu luật…',
-	investigate: 'Agent đang điều tra…',
-};
 const OFFLINE = 'Trợ lý đang tắt hoặc thiếu API key';
 const MAX_UPLOAD_CONCURRENCY = 3;
+const INPUT_LABEL: Record<InputKind, string> = { image: 'ảnh', audio: 'âm thanh', url: 'URL', text: 'văn bản', eml: 'email' };
 
 type Evidence = { name: string; kind: InputKind; id?: string };
 type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
 type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; stopped?: boolean };
-type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; turn?: number; status?: string; tools: string[]; error?: string; stopped?: boolean; done: boolean };
-type Item = MeItem | CheckItem | BotItem;
+type BotItem = { kind: 'bot'; id: number; text: string; ask?: string; turn?: number; error?: string; stopped?: boolean; done: boolean };
+type ActivityItem = { kind: 'activity'; id: number; turn?: number; activity: Activity };
+type Item = MeItem | CheckItem | BotItem | ActivityItem;
 type Upload = { label: Evidence; form: FormData };
 
 const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 const snapshotRun = (run: Run): Run => ({ ...run, extract: { ...run.extract } });
-const runStatus = (r: Run) =>
-	r.uploading
-		? 'Đang thêm bằng chứng…'
-		: r.extract.phase === 'run'
-			? STAGE.extracting
-			: r.scoring === 'run'
-				? (STAGE[r.assessing ?? ''] ?? 'Agent đang kết luận…')
-				: 'Đang kiểm tra…';
-const toolLabel = (name: string, args: Record<string, unknown> = {}, result?: unknown) => {
-	const done = result !== undefined;
-	if (name === 'web_search') {
-		const n = Array.isArray((result as { results?: unknown[] })?.results) ? (result as { results: unknown[] }).results.length : 0;
-		return done ? `Đã tìm “${args.query ?? ''}” · ${n} trang web` : `Đang tìm trên web: “${args.query ?? ''}”`;
-	}
-	if (name === 'fetch_page') return `${done ? 'Đã đọc' : 'Đang đọc'} trang ${hostOf(String(args.url ?? ''))}`;
-	if (name === 'analyze_content') return done ? 'Đã phân tích lại bằng chứng' : 'Đang phân tích lại bằng chứng';
-	return `${done ? 'Đã dùng' : 'Đang dùng'} công cụ ${name}`;
-};
 const nameOf = (att: Attachment) => (att.kind === 'text' && att.filename === 'pasted text' ? 'Đoạn chữ dán vào' : att.filename || att.artifact_id);
 const fileKind = (f: File): InputKind =>
 	f.type.startsWith('image/') || IMAGE.test(f.name)
@@ -71,7 +48,7 @@ const fileKind = (f: File): InputKind =>
 				: 'text';
 
 function restoredRun(a: Assessment): Run {
-	return { uploading: false, extract: { phase: 'done', st: 'ok' }, scoring: 'done', a };
+	return { extract: { phase: 'done', st: 'ok' }, a };
 }
 
 function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | File): Upload {
@@ -109,6 +86,18 @@ export function Thread({ caseId }: { caseId: string }) {
 	const patchBot = (id: number, fn: (b: BotItem) => Partial<BotItem>) =>
 		setItems((list) => list?.map((it) => (it.id === id && it.kind === 'bot' ? { ...it, ...fn(it) } : it)) ?? list);
 
+	function startActivity(turn?: number, before?: number) {
+		const id = newId();
+		const item: ActivityItem = { kind: 'activity', id, turn, activity: { steps: [] } };
+		setItems(list => {
+			const existing = list ?? [];
+			const at = existing.findIndex(i => i.id === before);
+			return at < 0 ? [...existing, item] : [...existing.slice(0, at), item, ...existing.slice(at)];
+		});
+		return recordActivity(caseId, activity => setItems(list =>
+			list?.map(it => it.id === id && it.kind === 'activity' ? { ...it, activity } : it) ?? list));
+	}
+
 	useEffect(() => {
 		let live = true;
 		const ctl = new AbortController();
@@ -121,20 +110,28 @@ export function Thread({ caseId }: { caseId: string }) {
 			const messages = [...detail.messages];
 			let turn = 0;
 			let asked = '';
+			const restoreActivity = (id?: number) => {
+				const activity = savedActivity(caseId, id);
+				if (activity) list.push({ kind: 'activity', id: newId(), turn: turn - 1, activity });
+			};
 			if (detail.attachments.length) {
 				const first = messages[0]?.role === 'user' ? messages.shift() : undefined;
 				const evidence = detail.attachments.map((att) => ({ name: nameOf(att), kind: inputKind(att.kind), id: att.id }));
 				list.push(first ? { kind: 'me', id: newId(), text: first.content, evidence, turn: turn++ } : { kind: 'me', id: newId(), evidence });
-				if (first) asked = first.content;
+				if (first) {
+					asked = first.content;
+					restoreActivity(first.id);
+				}
 				if (a) list.push({ kind: 'check', id: newId(), run: restoredRun(a), running: false });
 			}
 			for (const m of messages)
 				if (m.role === 'user') {
 					asked = m.content;
 					list.push({ kind: 'me', id: newId(), text: m.content, evidence: [], turn: turn++ });
-				} else if (m.role === 'assistant' && m.content) {
+					restoreActivity(m.id);
+				} else if (m.role === 'assistant' && m.content && !m.tool_calls?.length) {
 					const text = savedReply(m.content);
-					list.push({ kind: 'bot', id: newId(), text, ask: asked, turn: turn - 1, tools: [], done: true,
+					list.push({ kind: 'bot', id: newId(), text, ask: asked, turn: turn - 1, done: true,
 						error: text ? undefined : 'Lượt này chưa có phản hồi từ agent.' });
 				}
 			turns.current = turn;
@@ -182,56 +179,46 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (follow.current) end.current?.scrollIntoView({ block: 'end' });
 	}, [items]);
 
-	async function runExtractAndScore(cid: number, run: Run, signal: AbortSignal, extractNow = !!statusRef.current?.available): Promise<boolean> {
-		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
+	async function runExtractAndScore(cid: number, run: Run, signal: AbortSignal, log: Recorder, extractNow = !!statusRef.current?.available): Promise<boolean> {
 		const stop = () => {
 			if (run.extract.phase !== 'done') run.extract = { phase: 'done', st: 'off' };
-			run.scoring = 'done';
-			run.assessing = undefined;
 			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
 			return false;
 		};
 		if (extractNow) {
+			log.step('Trích dữ kiện từ bằng chứng');
 			run.extract = { phase: 'run' };
-			commit();
 			try {
 				await extract(caseId, signal);
 				run.extract = { phase: 'done', st: 'ok' };
 			} catch (e) {
 				if (isAbort(e) || signal.aborted) return stop();
+				log.step('Trích dữ kiện không thành công');
 				run.extract = { phase: 'done', st: 'err', note: errorText(e) };
 			}
 		} else if (!statusRef.current?.available) run.extract = { phase: 'done', st: 'off' };
-		run.scoring = 'run';
-		commit();
+		log.step('Yêu cầu đánh giá bằng chứng');
 		try {
-			run.a = await assessStream(
-				caseId,
-				(ev) => {
-					if (ev.type !== 'status' || ev.stage !== 'assessing') return;
-					run.assessing = ev.name;
-					commit();
-				},
-				signal,
-			);
+			run.a = await assessStream(caseId, log.event, signal);
+			log.assessment(run.a);
 		} catch (e) {
 			if (isAbort(e) || signal.aborted) return stop();
+			log.step('Đánh giá bằng chứng không thành công');
 			run.failed = errorText(e);
 		}
-		run.scoring = 'done';
-		run.assessing = undefined;
 		patchCheck(cid, { run: snapshotRun(run), running: false, stopped: false });
 		return true;
 	}
 
-	async function check(uploads: Upload[], signal: AbortSignal): Promise<boolean> {
-		const run: Run = { uploading: uploads.length > 0, extract: { phase: 'wait' }, scoring: 'wait' };
+	async function check(uploads: Upload[], signal: AbortSignal, log: Recorder) {
+		const run: Run = { extract: { phase: 'wait' } };
 		const cid = newId();
 		const commit = () => patchCheck(cid, { run: snapshotRun(run) });
 		add({ kind: 'check', id: cid, run, running: true });
+		log.step(`Tiếp nhận ${uploads.length} bằng chứng`);
 		const notReady = await ready.current.then(() => '', errorText);
 		if (notReady) {
-			Object.assign(run, { uploading: false, failed: notReady, extract: { phase: 'done', st: 'err', note: notReady }, scoring: 'done' });
+			Object.assign(run, { failed: notReady, extract: { phase: 'done', st: 'err', note: notReady } });
 			patchCheck(cid, { run: snapshotRun(run), running: false });
 			return false;
 		}
@@ -244,8 +231,10 @@ export function Thread({ caseId }: { caseId: string }) {
 					const u = uploads[i];
 					try {
 						await addEvidence(caseId, u.form, signal);
+						log.step(`Đã nhận bằng chứng ${i + 1} · ${INPUT_LABEL[u.label.kind]}`);
 					} catch (e) {
 						if (isAbort(e) || signal.aborted) break;
+						log.step(`Không nhận được bằng chứng ${i + 1}`);
 						run.missed = [...(run.missed ?? []), u.label.name];
 						toast(`Không thêm được ${u.label.name}: ${errorText(e)}`);
 						commit();
@@ -254,23 +243,21 @@ export function Thread({ caseId }: { caseId: string }) {
 			}),
 		);
 		const detail = signal.aborted ? null : await getCase(caseId, signal).catch(() => null);
-		run.uploading = false;
 		if (signal.aborted) {
 			run.extract = { phase: 'done', st: 'off' };
-			run.scoring = 'done';
 			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
 			return false;
 		}
 		if (detail) setAttachments(detail.attachments);
 		commit();
-		return runExtractAndScore(cid, run, signal);
+		const complete = await runExtractAndScore(cid, run, signal, log);
+		return complete ? (run.failed ? 'score_failed' : 'done') : false;
 	}
 
-	async function chat(message: string, edit?: number, externalSignal?: AbortSignal) {
+	async function chat(message: string, log: Recorder, signal: AbortSignal, edit?: number): Promise<Outcome> {
 		const bid = newId();
 		const turn = edit ?? turns.current;
 		turns.current = turn + 1;
-		const args: Record<string, Record<string, unknown>> = {};
 		let lit = false;
 		const touch = (fn: (r: Run) => void) => {
 			lit = true;
@@ -285,68 +272,63 @@ export function Thread({ caseId }: { caseId: string }) {
 				});
 			});
 		};
-		const say = (text: string) => patchBot(bid, () => ({ status: text }));
-		add({ kind: 'bot', id: bid, text: '', ask: message, turn, status: STAGE.thinking, tools: [], done: false });
-		const ownCtl = externalSignal ? null : new AbortController();
-		const signal = externalSignal ?? ownCtl!.signal;
-		if (ownCtl) abort.current = ownCtl;
+		log.step('Gửi câu hỏi đến trợ lý');
+		add({ kind: 'bot', id: bid, text: '', ask: message, turn, done: false });
+		let outcome: Outcome = 'done';
+		let terminal = false;
+		let writing = false;
 		let heard = false;
 		const handle = (ev: ChatEvent) => {
+			if (terminal) return;
 			heard = true;
+			log.event(ev);
 			if (ev.type === 'case')
 				return touch((r) => {
 					if (r.extract.phase !== 'done') r.extract = { phase: 'done', st: 'ok' };
-					Object.assign(r, { scoring: 'done', a: ev.assessment, failed: undefined, assessing: undefined });
+					Object.assign(r, { a: ev.assessment, failed: undefined });
 				});
-			if (ev.type === 'tool_call') {
-				args[ev.name] = ev.arguments ?? {};
-				return patchBot(bid, () => ({ status: `${toolLabel(ev.name, args[ev.name])}…` }));
-			}
-			if (ev.type === 'tool_result') {
-				const label = toolLabel(ev.name, args[ev.name], ev.result ?? null);
-				return patchBot(bid, (b) => ({ tools: [...b.tools, label], status: STAGE.thinking }));
-			}
 			if (ev.type === 'status') {
-				if (ev.stage === 'extracting') touch((r) => Object.assign(r, { extract: { phase: 'run' }, scoring: 'wait' }));
-				if (ev.stage === 'assessing' && ev.name) {
-					const name = ev.name;
-					touch((r) => {
-						if (r.extract.phase === 'run') r.extract = { phase: 'done', st: 'ok' };
-						Object.assign(r, { scoring: 'run', assessing: name });
-					});
-					return say(STAGE[name] ?? STAGE.thinking);
-				}
+				if (ev.stage === 'answering') writing = true;
+				if (ev.stage === 'extracting') touch((r) => void (r.extract = { phase: 'run' }));
 				if (ev.stage === 'extract_failed') touch((r) => void (r.extract = { phase: 'done', st: 'err', note: ev.detail ?? '' }));
-				const text = ev.stage === 'tool' ? `Đang dùng công cụ ${ev.name ?? ''}…` : ev.stage === 'extract_failed' ? `Trích dữ kiện thất bại: ${ev.detail ?? ''}` : STAGE[ev.stage];
-				if (text) say(text);
 				return;
 			}
 			if (ev.type === 'token') {
 				if (!ev.text) return;
-				return patchBot(bid, (b) => ({ text: b.text + ev.text, status: undefined }));
+				if (!writing) log.step('Soạn câu trả lời');
+				writing = true;
+				return patchBot(bid, (b) => ({ text: b.text + ev.text }));
 			}
 			if (ev.type === 'done') {
-				return patchBot(bid, (b) => ({ text: ev.content || b.text, status: undefined }));
+				terminal = true;
+				log.finish('done');
+				return patchBot(bid, (b) => ({ text: ev.content || b.text }));
 			}
-			if (ev.type === 'error') patchBot(bid, () => ({ error: ev.error, status: undefined }));
+			if (ev.type === 'error') {
+				terminal = true;
+				outcome = 'error';
+				log.finish(outcome);
+				patchBot(bid, () => ({ error: ev.error }));
+			}
 		};
 		try {
 			await ready.current;
 			await streamChat(caseId, message, handle, signal, edit);
+			if (!terminal) throw new Error('Mất kết nối trước khi nhận đủ phản hồi.');
 		} catch (e) {
+			if (terminal) return outcome;
 			const aborted = signal.aborted || isAbort(e);
+			outcome = aborted ? 'stopped' : 'error';
 			if (!heard && !aborted) turns.current = turn;
 			patchBot(bid, () => (aborted ? { stopped: true } : { error: errorText(e) }));
 		} finally {
-			if (ownCtl && abort.current === ownCtl) abort.current = null;
-			patchBot(bid, () => ({ done: true, status: undefined }));
+			patchBot(bid, () => ({ done: true }));
 			if (lit)
 				touch((r) => {
 					if (r.extract.phase !== 'done') r.extract = { phase: 'done', st: 'off' };
-					r.scoring = 'done';
-					r.assessing = undefined;
 				});
 		}
+		return outcome;
 	}
 
 	async function send(text: string, evidence: string, files: File[]) {
@@ -373,11 +355,14 @@ export function Thread({ caseId }: { caseId: string }) {
 		const ctl = new AbortController();
 		abort.current = ctl;
 		setBusy(true);
+		const log = startActivity(message ? turns.current : undefined);
+		let outcome: Outcome = 'error';
 		try {
-			let ok = true;
-			if (uploads.length) ok = await check(uploads, ctl.signal);
-			if (ok && !ctl.signal.aborted && message) await chat(message, undefined, ctl.signal);
+			const result = uploads.length ? await check(uploads, ctl.signal, log) : 'done';
+			if (result && !ctl.signal.aborted && message) outcome = await chat(message, log, ctl.signal);
+			else if (result === 'done') outcome = 'done';
 		} finally {
+			log.finish(ctl.signal.aborted ? 'stopped' : outcome);
 			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
 			if (!ctl.signal.aborted) reloadCases();
@@ -390,7 +375,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		follow.current = true;
 		setItems((list) =>
 			(list ?? []).flatMap((x): Item[] => {
-				if (x.kind === 'bot' && x.turn != null && x.turn >= turn) return [];
+				if ((x.kind === 'bot' || x.kind === 'activity') && x.turn != null && x.turn >= turn) return [];
 				if (x.kind !== 'me' || x.turn == null || x.turn < turn) return [x];
 				if (x.turn === turn) return [{ ...x, text }];
 				return x.evidence.length ? [{ ...x, text: undefined, turn: undefined }] : [];
@@ -399,9 +384,12 @@ export function Thread({ caseId }: { caseId: string }) {
 		const ctl = new AbortController();
 		abort.current = ctl;
 		setBusy(true);
+		const log = startActivity(turn);
+		let outcome: Outcome = 'error';
 		try {
-			await chat(text, turn, ctl.signal);
+			outcome = await chat(text, log, ctl.signal, turn);
 		} finally {
+			log.finish(ctl.signal.aborted ? 'stopped' : outcome);
 			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
 			if (!ctl.signal.aborted) reloadCases();
@@ -416,9 +404,12 @@ export function Thread({ caseId }: { caseId: string }) {
 		abort.current = ctl;
 		setBusy(true);
 		patchCheck(id, { running: true, stopped: false });
+		const log = startActivity(undefined, id);
+		const retry: Run = { ...snapshotRun(run), failed: undefined };
 		try {
-			await runExtractAndScore(id, { ...snapshotRun(run), failed: undefined }, ctl.signal, !!statusRef.current?.available && (run.extract.st === 'err' || !!run.a?.missing?.includes('facts_not_extracted')));
+			await runExtractAndScore(id, retry, ctl.signal, log, !!statusRef.current?.available && (run.extract.st === 'err' || !!run.a?.missing?.includes('facts_not_extracted')));
 		} finally {
+			log.finish(ctl.signal.aborted ? 'stopped' : retry.failed || retry.extract.st === 'err' ? 'error' : 'done');
 			if (abort.current === ctl) abort.current = null;
 			setBusy(false);
 		}
@@ -573,10 +564,10 @@ export function Thread({ caseId }: { caseId: string }) {
 									)}
 								</div>
 							);
+						if (it.kind === 'activity') return <ActivityLog key={it.id} activity={it.activity} />;
 						if (it.kind === 'check')
 							return (
 								<div key={it.id} className={s.check}>
-									{it.running && <Status text={runStatus(it.run)} />}
 									{it.stopped && <div className={s.status}>Đã dừng.</div>}
 									{!!it.run.missed?.length && <div className={s.status}>Chưa thêm được: {it.run.missed.join(', ')}</div>}
 									{it.run.a && (
@@ -597,7 +588,7 @@ export function Thread({ caseId }: { caseId: string }) {
 							);
 						return (
 							<div key={it.id} className={s.bot}>
-								<Reply tools={it.tools} text={it.text} status={it.status} />
+								{it.text && <Markdown text={it.text} />}
 								{it.stopped && <div className={s.status}>Đã dừng.</div>}
 								{it.error && (
 									<div className={s.errbox}>

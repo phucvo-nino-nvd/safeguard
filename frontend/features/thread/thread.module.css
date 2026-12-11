@@ -17,9 +17,18 @@
 .reveal { animation: rise .5s cubic-bezier(.3, .7, .2, 1) both; }
 .bot { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .status { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--dim); }
-.typing { width: 12px; height: 12px; border-radius: 50%; background: var(--fg); animation: pulse 1s ease-in-out infinite; }
-.tools { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
-.tools b { font-weight: 500; color: var(--muted); }
+.check:empty, .bot:empty { display: none; }
+.activity { min-width: 0; color: var(--muted); font-size: 13px; }
+.activity summary { display: flex; align-items: center; gap: 8px; min-height: 32px; width: fit-content; cursor: pointer; list-style: none; border-radius: 4px; }
+.activity summary::-webkit-details-marker { display: none; }
+.activity summary:hover, .activity summary:focus-visible { color: var(--fg); }
+.activity summary svg { width: 12px; height: 12px; }
+.activity[open] summary svg { transform: rotate(90deg); }
+.activity ol { margin: 5px 0 0 5px; padding: 0 0 0 19px; border-left: 1px solid var(--gbd); list-style: none; }
+.activity li { position: relative; padding: 3px 0; overflow-wrap: anywhere; }
+.activity li::before { content: ''; position: absolute; left: -22px; top: 13px; width: 5px; height: 5px; border-radius: 50%; background: var(--dim); }
+.activity[data-running] li:last-child::before { background: var(--lit); animation: pulse 1.2s ease-in-out infinite; }
+.activity li span { color: var(--dim); }
 .acts { display: flex; gap: 0; margin: -4px 0 0 -6px; }
 .acts button { cursor: pointer; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted); background: none; border: 0; }
 .acts button:hover { color: var(--fg); background: #ffffff0a; }
@@ -42,7 +51,7 @@
 	.me { max-width: 92%; }
 	.attX { opacity: 1; }
 }
-@media (prefers-reduced-motion: reduce) { .reveal, .typing, .skel { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .reveal, .activity[data-running] li:last-child::before, .skel { animation: none; } }
 .md { font-size: 16px; line-height: 1.75; overflow-wrap: anywhere; }
 .md > * { margin: 0 0 14px; }
 .md > :last-child { margin-bottom: 0; }
