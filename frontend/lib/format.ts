@@ -15,12 +15,6 @@ export const SEV: Record<Severity, string> = {
 	info: 'Thông tin',
 };
 
-export const NOT_CHECKED: Record<string, { long: string; short: string }> = {
-	bank_account_reputation: { long: 'Số tài khoản chưa được tra trong danh sách lừa đảo.', short: 'số tài khoản' },
-	market_price: { long: 'Giá chưa được so với giá thị trường.', short: 'giá thị trường' },
-	reverse_image: { long: 'Ảnh sản phẩm chưa được tìm ngược nguồn.', short: 'ảnh sản phẩm' },
-};
-
 export const TOOL: Record<string, string> = {
 	scam_patterns: 'Kịch bản lừa đảo',
 	url_analyzer: 'Phân tích link',

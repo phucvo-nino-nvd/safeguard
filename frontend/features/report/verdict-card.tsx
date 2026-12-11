@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { GlassIcon, Icon, type IconName } from '@/components/icon';
 import { checkArt, toolArt } from '@/features/pipeline/graph';
 import { Art, Logo, StageArt, type LogoKey } from '@/features/pipeline/logo';
@@ -125,20 +125,14 @@ export function Kpis({ a }: { a: Assessment }) {
 const SHOWN = 2;
 const RANK = ['critical', 'high', 'medium', 'low', 'info'];
 
-export function VerdictCard({ caseId, a: initial, attachments, onChange }: { caseId: string; a: Assessment; attachments: Attachment[]; onChange?: (a: Assessment) => void }) {
-	const [a, setLocal] = useState(initial);
-	const setA = (next: Assessment) => {
-		setLocal(next);
-		onChange?.(next);
-	};
-	useEffect(() => setLocal(initial), [initial]);
+export function VerdictCard({ caseId, a, attachments, onChange }: { caseId: string; a: Assessment; attachments: Attachment[]; onChange: (a: Assessment) => void }) {
 	const [checking, setChecking] = useState('');
 	const toast = useToast();
 	const checkProduct = async (artifactId: string) => {
 		setChecking(artifactId);
 		try {
 			await confirmProduct(caseId, artifactId);
-			setA(await assess(caseId));
+			onChange(await assess(caseId));
 		} catch (e) {
 			toast(e instanceof Error ? e.message : String(e));
 		} finally {

@@ -41,24 +41,15 @@ export function Screenshot({ src, boxes, marks }: { src: string; boxes: OcrBox[]
 					const sev = SEV[mark.sev as Severity] ?? mark.sev;
 					const isOpen = activeIdx === i;
 					return (
-						<span
+						<button
+							type="button"
 							key={i}
 							className={`${s.box} ${s.hot} s-${mark.sev}`}
 							style={style}
-							role="button"
-							tabIndex={0}
 							aria-expanded={isOpen}
 							data-open={isOpen ? 'true' : undefined}
 							aria-label={`${sev}: ${mark.title}`}
 							onClick={() => setActiveIdx(isOpen ? null : i)}
-							onKeyDown={(e) => {
-								if (e.key === 'Enter' || e.key === ' ') {
-									e.preventDefault();
-									setActiveIdx(isOpen ? null : i);
-								} else if (e.key === 'Escape') {
-									setActiveIdx(null);
-								}
-							}}
 						>
 							<em>
 								<span>{sev}</span>
@@ -68,7 +59,7 @@ export function Screenshot({ src, boxes, marks }: { src: string; boxes: OcrBox[]
 								{mark.note && <span className={s.note}>Cụm này: {mark.note}</span>}
 								{mark.advice && <span className={s.advice}>{mark.advice}</span>}
 							</span>
-						</span>
+						</button>
 					);
 				})}
 			</div>
