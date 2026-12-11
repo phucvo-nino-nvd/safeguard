@@ -40,7 +40,6 @@ threat_intel:
   db_path: store/data/threat_intel.sqlite
   snapshot_path: data/feeds_snapshot.jsonl
   feeds: [openphish, phishing_database, phishunt, chongluadao, tranco]
-  geoip_providers: [ip-api.com, freeipapi.com, ipwho.is]
 
 assistant:
   enable_assistant: true

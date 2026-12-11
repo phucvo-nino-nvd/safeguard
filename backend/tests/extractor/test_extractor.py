@@ -189,13 +189,3 @@ def test_only_new_evidence_is_sent_and_old_facts_stay():
     assert 'id="e2"' in prompt and 'id="e1"' not in prompt
     assert facts.asking_price_vnd == 12_500_000 and facts.based_on == ["e1", "e2"]
     assert "ảnh thật" in [c.value for c in facts.seller_claims]
-
-
-def test_only_new_evidence_is_sent_and_old_facts_stay():
-    previous = ex.extract({"e1": EVIDENCE["e1"]}, _client(json.dumps(LLM_REPLY, ensure_ascii=False)))
-    client = _client(json.dumps({"seller_claims": [_f("ảnh thật", "e2", "Ảnh thật máy mình nha")]}, ensure_ascii=False))
-    facts = ex.extract(EVIDENCE, client, previous=previous, fresh={"e2"})
-    prompt = client.last_messages[-1]["content"]
-    assert 'id="e2"' in prompt and 'id="e1"' not in prompt
-    assert facts.asking_price_vnd == 12_500_000 and facts.based_on == ["e1", "e2"]
-    assert "ảnh thật" in [c.value for c in facts.seller_claims]

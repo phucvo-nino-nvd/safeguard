@@ -252,48 +252,35 @@ def check_market_price(
     }
     top_url = samples[0]["url"] or None
 
-    if diff_pct <= -0.40:
-        finding = Finding(
-            id="TXN_PRICE_TOO_LOW",
-            analyzer="market_price",
-            severity=Severity.HIGH,
-            title=f"Giá rao rẻ bất thường (thấp hơn ~{abs(diff_pct):.0%} giá thị trường)",
-            description=(
-                f"Giá người bán đưa ra là {format_vnd(asking)}, thấp hơn rất nhiều so với mặt bằng "
-                f"tham chiếu {format_vnd(p_min)}–{format_vnd(p_max)} (trung vị {format_vnd(p_med)}, {len(samples)} nguồn)."
-            ),
-            evidence=ev_base,
-            confidence=0.8,
-            recommendation="Cảnh giác bẫy giá rẻ câu cọc; tuyệt đối không chuyển tiền trước khi kiểm tra hàng thật tận tay.",
-        )
-        check = Check(
-            target=target,
-            kind="product",
-            check="market_price",
-            status="hit",
-            detail=(
-                f"Giá rao {format_vnd(asking)} thấp hơn ~{abs(diff_pct):.0%} "
-                f"so với trung vị {format_vnd(p_med)} ({format_vnd(p_min)}–{format_vnd(p_max)}, {len(samples)} nguồn)"
-            ),
-            url=top_url,
-            evidence_ids=eids,
-        )
-        return [finding], [check]
-
     if diff_pct <= -0.25:
-        finding = Finding(
-            id="TXN_PRICE_BELOW_MARKET",
-            analyzer="market_price",
-            severity=Severity.MEDIUM,
-            title=f"Giá rao thấp hơn mặt bằng thị trường (~{abs(diff_pct):.0%})",
-            description=(
-                f"Giá người bán đưa ra là {format_vnd(asking)}, thấp hơn mặt bằng "
-                f"tham chiếu {format_vnd(p_min)}–{format_vnd(p_max)} (trung vị {format_vnd(p_med)}, {len(samples)} nguồn)."
-            ),
-            evidence=ev_base,
-            confidence=0.65,
-            recommendation="Kiểm tra kỹ ngoại trang, số serial và đối chiếu lý do bán rẻ trước khi trả tiền.",
-        )
+        if diff_pct <= -0.40:
+            finding = Finding(
+                id="TXN_PRICE_TOO_LOW",
+                analyzer="market_price",
+                severity=Severity.HIGH,
+                title=f"Giá rao rẻ bất thường (thấp hơn ~{abs(diff_pct):.0%} giá thị trường)",
+                description=(
+                    f"Giá người bán đưa ra là {format_vnd(asking)}, thấp hơn rất nhiều so với mặt bằng "
+                    f"tham chiếu {format_vnd(p_min)}–{format_vnd(p_max)} (trung vị {format_vnd(p_med)}, {len(samples)} nguồn)."
+                ),
+                evidence=ev_base,
+                confidence=0.8,
+                recommendation="Cảnh giác bẫy giá rẻ câu cọc; tuyệt đối không chuyển tiền trước khi kiểm tra hàng thật tận tay.",
+            )
+        else:
+            finding = Finding(
+                id="TXN_PRICE_BELOW_MARKET",
+                analyzer="market_price",
+                severity=Severity.MEDIUM,
+                title=f"Giá rao thấp hơn mặt bằng thị trường (~{abs(diff_pct):.0%})",
+                description=(
+                    f"Giá người bán đưa ra là {format_vnd(asking)}, thấp hơn mặt bằng "
+                    f"tham chiếu {format_vnd(p_min)}–{format_vnd(p_max)} (trung vị {format_vnd(p_med)}, {len(samples)} nguồn)."
+                ),
+                evidence=ev_base,
+                confidence=0.65,
+                recommendation="Kiểm tra kỹ ngoại trang, số serial và đối chiếu lý do bán rẻ trước khi trả tiền.",
+            )
         check = Check(
             target=target,
             kind="product",
