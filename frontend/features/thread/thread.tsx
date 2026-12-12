@@ -3,10 +3,9 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icon';
-import { Art } from '@/features/pipeline/logo';
+import { Art, type InputIcon } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
 import { Composer, productPhotos } from '@/features/composer/composer';
-import { INPUT_ICON, inputKind, type InputKind, type Run } from '@/features/pipeline/graph';
 import { EvidenceMap } from '@/features/report/evidence-map';
 import { Dock, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
@@ -26,8 +25,18 @@ const IMAGE = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
 const AUDIO = /\.(mp3|wav|m4a|ogg|webm)$/i;
 const OFFLINE = 'Trợ lý đang tắt hoặc thiếu API key';
 const MAX_UPLOAD_CONCURRENCY = 3;
+
+type InputKind = 'image' | 'audio' | 'url' | 'text' | 'eml';
+const INPUT_ICON: Record<InputKind, InputIcon> = { image: 'image', audio: 'microphone', url: 'link', text: 'chat-text', eml: 'envelope' };
+const inputKind = (kind: string | null): InputKind => (kind === 'image' || kind === 'audio' || kind === 'url' || kind === 'eml' ? kind : 'text');
 const INPUT_LABEL: Record<InputKind, string> = { image: 'ảnh', audio: 'âm thanh', url: 'URL', text: 'văn bản', eml: 'email' };
 
+type Run = {
+	extract: { phase: 'wait' | 'run' | 'done'; st?: 'ok' | 'off' | 'err'; note?: string };
+	a?: Assessment;
+	failed?: string;
+	missed?: string[];
+};
 type Evidence = { name: string; kind: InputKind; id?: string };
 type MeItem = { kind: 'me'; id: number; text?: string; evidence: Evidence[]; turn?: number };
 type CheckItem = { kind: 'check'; id: number; run: Run; running: boolean; stopped?: boolean };

@@ -1,12 +1,21 @@
 import type { IconName } from '../../components/icon.tsx';
 import { CHECK_NAME } from '../../lib/format.ts';
 import type { ChatEvent, Assessment, Check } from '../../shared/api/client.ts';
-import { checkArt } from '../pipeline/graph.ts';
 
 export type Outcome = 'done' | 'error' | 'stopped';
 type Action = { label: string; icon: IconName };
 type Step = Action & { target?: string; detail?: string };
 export type Activity = { steps: Step[]; thinking?: boolean; outcome?: Outcome; seconds?: number };
+
+const CHECK_ICON: Partial<Record<Check['check'], IconName>> = {
+	blacklist: 'list-magnifying-glass', web_search: 'globe', bank_account_reputation: 'list-magnifying-glass', market_price: 'globe', reverse_image: 'image',
+	product_vision: 'image', vietqr: 'scan', channel_trust: 'shield-check', deep_probe: 'globe',
+};
+
+const KIND_ICON: Record<Check['kind'], IconName> = {
+	phone: 'phone-call', email: 'envelope', domain: 'globe', link: 'link', image: 'image', address: 'globe',
+	vietqr: 'scan', bank_account: 'list-magnifying-glass', channel: 'shield-check', product: 'image',
+};
 
 const STAGES: Record<string, Action> = {
 	extracting: { label: 'Trích dữ kiện từ bằng chứng', icon: 'scan' },
@@ -99,7 +108,7 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 			const detail = [`${group.length} mục`];
 			if (hits) detail.push(`${hits} mục được đánh dấu`);
 			if (errors) detail.push(`${errors} lỗi tra cứu`);
-			steps.push({ label: `Đọc kết quả ${CHECK_NAME[name]}`, icon: checkArt(group[0]).icon, detail: detail.join(' · ') });
+			steps.push({ label: `Đọc kết quả ${CHECK_NAME[name]}`, icon: CHECK_ICON[name] ?? KIND_ICON[group[0].kind], detail: detail.join(' · ') });
 		}
 		emit();
 	};
