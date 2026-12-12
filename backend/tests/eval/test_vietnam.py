@@ -97,7 +97,7 @@ def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkey
     assert len(list(tmp_path.rglob("predictions.jsonl"))) == 2
 
 
-def test_server_config_uses_shared_search_and_local_provider(monkeypatch):
+def test_server_config_uses_shared_search_and_local_provider(monkeypatch, tmp_path):
     import tomllib
     from common.llm import PROVIDERS
 
@@ -112,14 +112,61 @@ def test_server_config_uses_shared_search_and_local_provider(monkeypatch):
         assert "OPENAI_API_KEY" not in kwargs["env"]
         mcp = opts["mcp_servers"]["searxng"]
         assert mcp["required"] and mcp["env"]["SEARXNG_URL"] == url
-        assert mcp["env"]["SEARCH_CACHE_DB"] == cfg.assistant.db_path
+        assert mcp["env"]["SEARCH_CACHE_DB"] == cfg.assistant.benchmark_cache_path != cfg.assistant.db_path
         assert Path(mcp["args"][0]).is_file()
         Path(cmd[cmd.index("-o") + 1]).write_text('{"verdict":"LOW_RISK","reasons":[]}')
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(benchmark.subprocess, "run", cli)
+    (tmp_path / "search_mcp.py").symlink_to(benchmark.HERE.resolve() / "search_mcp.py")
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
     with benchmark.isolated_config(benchmark.SERVER_MODEL, server=True) as cfg:
         assert cfg.assistant.backend == "vllm" and cfg.assistant.allow_web_search
         assert cfg.phish_agent.llm_model == cfg.phish_agent.mllm_model == cfg.assistant.model
         assert cfg.assistant.cloud_vision_model == cfg.assistant.model
         benchmark.run_codex("test", cfg.assistant.model, "vllm", search_config=cfg.assistant)
+
+
+def test_shared_responses_survive_model_changes_but_not_errors_or_probes(tmp_path, monkeypatch):
+    from common import runtime
+    from common.tools import maps, url_reputation, websearch
+
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    monkeypatch.setenv("SEARXNG_URL", "http://127.0.0.1:18888")
+    monkeypatch.setenv("GOOGLE_PLACE_API_KEY", "dummy")
+    monkeypatch.setenv("SAFE_BROWSING_API_KEY", "dummy")
+    monkeypatch.setattr(runtime, "_DISK_CACHE_MAX_ROWS", 1)
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            raise TimeoutError
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"places": [{"id": "abc"}]})
+
+    monkeypatch.setattr(url_reputation, "http_post", post)
+    monkeypatch.setattr(maps, "http_post", post)
+    monkeypatch.setattr(websearch, "_searxng_raw", lambda *a: calls.append("search") or ([{"title": "ok"}], True))
+    url = "https://example.invalid/"
+    with benchmark.isolated_config("first", server=True) as cfg:
+        assert url_reputation.safe_browsing(url)[0] == "tool_error"
+        assert url_reputation.safe_browsing(url) == ("no_match", None)
+        assert maps.place_search("Hà Nội") == ("ok", [{"id": "abc"}])
+        assert websearch.web_search("shop", cfg) == [{"title": "ok"}]
+        runtime.cache_set(cfg, "ocr", "image", {"text": "abc"})
+        runtime.cache_set(cfg, "probe", "url", {"phish": "first"})
+    assert not Path(cfg.assistant.db_path).exists()
+    assert len(calls) == 4
+    now = runtime.time.time()
+    monkeypatch.setattr(runtime.time, "time", lambda: now + 86400)
+    with benchmark.isolated_config("second", server=True) as cfg:
+        assert runtime.cache_get(cfg, "probe", "url") is None
+        assert runtime.cache_get(cfg, "ocr", "image") == {"text": "abc"}
+        assert url_reputation.safe_browsing(url) == ("no_match", None)
+        assert maps.place_search(" hà  nội ") == ("ok", [{"id": "abc"}])
+        assert websearch.web_search("SHOP", cfg) == [{"title": "ok"}]
+        assert len(calls) == 4
+        monkeypatch.setattr(runtime.time, "time", lambda: now + 8 * 86400)
+        assert runtime.cache_get(cfg, "ocr", "image") is None
+        assert url_reputation.safe_browsing(url) == ("no_match", None)
+        assert len(calls) == 5

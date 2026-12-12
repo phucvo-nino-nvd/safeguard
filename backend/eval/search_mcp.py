@@ -13,7 +13,7 @@ from common.tools.websearch import web_search as search
 cfg = load_config()
 if not os.environ.get("SEARXNG_URL"):
     raise RuntimeError("SEARXNG_URL is required")
-cfg.assistant.db_path = os.environ["SEARCH_CACHE_DB"]
+cfg.assistant.benchmark_cache_path = os.environ["SEARCH_CACHE_DB"]
 server = FastMCP("searxng")
 
 

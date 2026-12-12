@@ -35,6 +35,23 @@ def test_judge_asks_one_question_per_script_and_needs_key(monkeypatch):
     assert {s.family: s.probability for s in signals}["fake_rental"] == 0.92
 
 
+def test_benchmark_reuses_typesafe_only_for_identical_requests(tmp_path, monkeypatch):
+    monkeypatch.setattr(sj, "TypeSafeClient", _Client)
+    monkeypatch.setattr(_Client, "calls", [])
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    cfg = Config()
+    cfg.assistant.benchmark_cache_path = str(tmp_path / "external.sqlite")
+    evidence = {"e1": "Cọc 5tr mình gửi chìa khoá"}
+    first = sj.judge_scams(evidence, cfg)
+    cfg.assistant.model = "other-backbone"
+    assert sj.judge_scams(evidence, cfg) == first
+    assert len(_Client.calls) == 1
+    sj.judge_scams({"e1": "Cọc 1tr"}, cfg)
+    cfg.assistant.scam_model = "other-classifier"
+    sj.judge_scams(evidence, cfg)
+    assert len(_Client.calls) == 3
+
+
 def test_only_confident_signals_become_findings():
     facts = TransactionFacts(scam_model="typesafe/jev-1.13", scam_signals=[
         ScamSignal(family="fake_rental", probability=0.92), ScamSignal(family="community_warning", probability=0.4)])

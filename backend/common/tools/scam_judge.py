@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 from typing import Optional
 
 from typesafe_sdk import Noul, TypeSafeClient, TypeSafeError
 
 from common.config import Config
+from common.runtime import cache_get, cache_set
 from common.schema import ScamSignal
 
 
@@ -81,11 +83,19 @@ def judge_scams(evidence: dict[str, str], config: Config) -> tuple[list[ScamSign
     key = os.environ.get("OPENROUTER_API_KEY")
     if not (evidence and model and key):
         return [], None
+    state = {"task": TASK, "evidence": evidence}
+    if config.assistant.benchmark_cache_path:
+        cache_key = json.dumps([model, state, {f: q.model_dump() for f, q in QUESTIONS.items()}])
+        cached = cache_get(config, "typesafe", cache_key)
+        if cached is not None:
+            return [ScamSignal.model_validate(s) for s in cached], model
     try:
         res = TypeSafeClient(api_key=key, base_url="https://openrouter.ai/api", model=model).system_one(
-            state={"task": TASK, "evidence": evidence}, questions=QUESTIONS, timeout=60,
+            state=state, questions=QUESTIONS, timeout=60,
         )
         signals = [ScamSignal(family=f, probability=round(res.nouls[f].noul, 3)) for f in QUESTIONS]
     except (TypeSafeError, KeyError):
         return [], None
+    if config.assistant.benchmark_cache_path:
+        cache_set(config, "typesafe", cache_key, [s.model_dump() for s in signals])
     return signals, model

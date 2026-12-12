@@ -57,14 +57,14 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
     if not key:
         return {"status": "not_checked", "detail": f"thiếu {key_name}"}
 
+    model = config.assistant.cloud_vision_model
     if sha256:
-        hit = _cache.get(sha256)
+        hit = _cache.get((base, model, sha256))
         if hit is not None:
             return hit
 
     img_bytes, mime = prepare_vision_image(data)
     data_url = f"data:{mime};base64,{base64.b64encode(img_bytes).decode('ascii')}"
-    model = config.assistant.cloud_vision_model
     payload = {
         "model": model,
         "temperature": 0.1,
@@ -116,5 +116,5 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
 
     result = {"status": "ok", "model": model, **report.model_dump()}
     if sha256:
-        _cache.set(sha256, result)
+        _cache.set((base, model, sha256), result)
     return result

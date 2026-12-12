@@ -90,7 +90,7 @@ def run_codex(prompt: str, model: str, provider: str, *, static: bool = False, s
                         "-c", 'mcp_servers.searxng.required=true',
                         "-c", 'mcp_servers.searxng.env={PYTHON_DOTENV_DISABLED="1",'
                               f'SEARXNG_URL={json.dumps(search_config.searxng_url)},'
-                              f'SEARCH_CACHE_DB={json.dumps(search_config.db_path)}}}']
+                              f'SEARCH_CACHE_DB={json.dumps(search_config.benchmark_cache_path)}}}']
         else:
             cmd += ["-c", 'web_search="live"']
         if provider == "apikey":
@@ -191,6 +191,9 @@ def isolated_config(model, *, server=False):
         if server:
             if cfg.assistant.web_search_provider != "searxng" or not cfg.assistant.searxng_url:
                 raise ValueError("Server benchmark requires SEARXNG_URL")
+            cache_dir = HERE.resolve() / "runs" / ".cache"
+            cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            cfg.assistant.benchmark_cache_path = str(cache_dir / "external.sqlite")
             cfg.phish_agent.llm_model = cfg.phish_agent.mllm_model = model
         else:
             cfg.assistant.scam_model = ""

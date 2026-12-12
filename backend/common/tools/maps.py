@@ -5,7 +5,7 @@ import re
 import time
 from typing import Optional
 
-from common.runtime import LOOKUP_CACHE_TTL, LOOKUP_TIMEOUT, LOOKUP_USER_AGENT, TTLCache, http_get, http_post
+from common.runtime import LOOKUP_CACHE_TTL, LOOKUP_TIMEOUT, LOOKUP_USER_AGENT, TTLCache, cached_lookup, http_get, http_post
 
 
 _geo = TTLCache(max_size=512, ttl_seconds=LOOKUP_CACHE_TTL)
@@ -30,10 +30,10 @@ def _nominatim(query: str) -> Optional[dict]:
 
 def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
     q = " ".join(_NOISE.sub(" ", place).split())
-    norm_key = q.lower()
-    cached = _geo.get(norm_key)
-    if cached is not None:
-        return cached
+    return cached_lookup("nominatim", q.lower(), lambda: _geocode(q), cache=_geo)
+
+
+def _geocode(q: str) -> tuple:
     try:
         row = _nominatim(q)
         street = _HOUSE_NO.sub("", q)
@@ -42,14 +42,11 @@ def geocode(place: str) -> tuple[str, Optional[str], Optional[str], Optional[str
     except Exception as exc:  # noqa: BLE001
         return "tool_error", type(exc).__name__, None, None
     if row is None:
-        res = ("miss", None, None, None)
-    else:
-        a = row.get("address") or {}
-        area = a.get("state") or a.get("city")
-        local = a.get("suburb") or a.get("quarter") or a.get("city_district") or a.get("town") or a.get("county")
-        res = ("ok", ", ".join(x for x in (local, area) if x) or None, area, a.get("ISO3166-2-lvl4"))
-    _geo.set(norm_key, res, ttl_seconds=LOOKUP_CACHE_TTL)
-    return res
+        return "miss", None, None, None
+    a = row.get("address") or {}
+    area = a.get("state") or a.get("city")
+    local = a.get("suburb") or a.get("quarter") or a.get("city_district") or a.get("town") or a.get("county")
+    return "ok", ", ".join(x for x in (local, area) if x) or None, area, a.get("ISO3166-2-lvl4")
 
 
 _places = TTLCache(max_size=512, ttl_seconds=LOOKUP_CACHE_TTL)
@@ -63,9 +60,10 @@ def place_search(query: str) -> tuple[str, list[dict]]:
     if not key:
         return "not_checked", []
     norm_q = " ".join((query or "").split()).lower()
-    cached = _places.get(norm_q)
-    if cached is not None:
-        return cached
+    return cached_lookup("places", norm_q, lambda: _place_search(query, key, bool(place_key)), cache=_places)
+
+
+def _place_search(query: str, key: str, place_key: bool) -> tuple[str, list[dict]]:
     try:
         r = http_post("https://places.googleapis.com/v1/places:searchText",
                       json={"textQuery": query, "languageCode": "vi", "regionCode": "VN", "pageSize": 3},
@@ -82,8 +80,6 @@ def place_search(query: str) -> tuple[str, list[dict]]:
         if r.status_code == 429:
             return "tool_error", [{"error": "hết quota Google Places API"}]
         r.raise_for_status()
-        res = ("ok", r.json().get("places", []))
+        return "ok", r.json().get("places", [])
     except Exception as exc:  # noqa: BLE001
         return "tool_error", [{"error": type(exc).__name__}]
-    _places.set(norm_q, res, ttl_seconds=LOOKUP_CACHE_TTL)
-    return res

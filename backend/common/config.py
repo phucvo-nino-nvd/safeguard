@@ -123,6 +123,7 @@ class AssistantConfig(BaseModel):
     max_search_results: int = 5
     max_upload_bytes: int = 15 * 1024 * 1024
     db_path: str = "store/data/sessions.sqlite"
+    benchmark_cache_path: str = Field(default="", exclude=True)
     settings_path: str = "store/data/settings.json"
     agent_memory_path: str = "store/data/agent_memory.sqlite"
 

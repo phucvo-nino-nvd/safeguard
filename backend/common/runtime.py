@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -11,7 +12,7 @@ from typing import Any, Optional
 import requests
 from requests.adapters import HTTPAdapter
 
-from common.config import ROOT, Config
+from common.config import ROOT, Config, effective
 from common.store.sqlite import SQLiteStore
 
 
@@ -23,6 +24,9 @@ _SESSION_LOCK = threading.Lock()
 _SHARED_SESSION: Optional[requests.Session] = None
 
 _DISK_CACHE_MAX_ROWS = 2000
+# Only external responses are reusable across models. A probe includes PhishAgent's own judgment.
+_SHARED_RESPONSES = {"lookup", "web_search", "ocr", "jina_raw", "phish_agent_tavily", "typesafe"}
+_BENCHMARK_TTL = 7 * 24 * 3600
 
 
 def drain_steps(steps):
@@ -106,20 +110,23 @@ LOOKUP_CACHE_TTL = 1800.0
 _lookup_cache = TTLCache(max_size=512, ttl_seconds=LOOKUP_CACHE_TTL)
 
 
-def cached_lookup(source: str, key: str, fn) -> tuple:
-    hit = _lookup_cache.get((source, key))
+def cached_lookup(source: str, key: str | tuple, fn, *, cache=_lookup_cache) -> tuple:
+    config = effective()
+    shared = config.assistant.benchmark_cache_path
+    lookup = (source, key)
+    if shared:
+        hit = cache_get(config, "lookup", json.dumps(lookup))
+    else:
+        hit = cache.get(lookup)
     if hit is not None:
-        return hit
+        return tuple(hit)
     res = fn()
-    if res[0] in ("hit", "no_match"):
-        _lookup_cache.set((source, key), res, ttl_seconds=LOOKUP_CACHE_TTL)
+    if res[0] in ("hit", "no_match", "ok", "miss"):
+        if shared:
+            cache_set(config, "lookup", json.dumps(lookup), res)
+        else:
+            cache.set(lookup, res)
     return res
-
-
-def _disk_cache_enabled(config: Config) -> bool:
-    if os.environ.get("PYTEST_CURRENT_TEST") and config.assistant.db_path == "store/data/sessions.sqlite":
-        return False
-    return True
 
 
 class _ApiCache(SQLiteStore):
@@ -140,11 +147,21 @@ class _ApiCache(SQLiteStore):
         conn.commit()
 
 
+def _cache_target(config: Config, namespace: str, key: str) -> tuple[str, str, bool]:
+    ac = config.assistant
+    if key and ac.benchmark_cache_path and namespace in _SHARED_RESPONSES:
+        return ac.benchmark_cache_path, hashlib.sha256(key.encode()).hexdigest(), True
+    if os.environ.get("PYTEST_CURRENT_TEST") and ac.db_path == "store/data/sessions.sqlite":
+        return "", key, False
+    return ac.db_path, key, False
+
+
 def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
-    if not cache_key or not _disk_cache_enabled(config):
+    path, cache_key, shared = _cache_target(config, namespace, cache_key)
+    if not path or not cache_key:
         return None
     try:
-        with _ApiCache(ROOT / config.assistant.db_path) as cache:
+        with _ApiCache(ROOT / path) as cache:
             conn = cache.connect()
             row = conn.execute(
                 "SELECT value, expires_at FROM api_cache WHERE namespace=? AND cache_key=?",
@@ -162,6 +179,8 @@ def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
                 return None
             return json.loads(raw_val)
     except (sqlite3.Error, json.JSONDecodeError):
+        if shared:
+            raise
         return None
 
 
@@ -172,13 +191,16 @@ def cache_set(
     value: Any,
     ttl_seconds: Optional[float] = None,
 ) -> None:
-    if not cache_key or not _disk_cache_enabled(config):
+    path, cache_key, shared = _cache_target(config, namespace, cache_key)
+    if not path or not cache_key:
         return
+    if shared:
+        ttl_seconds = _BENCHMARK_TTL
     now = time.time()
     exp = (now + ttl_seconds) if (ttl_seconds is not None and ttl_seconds > 0) else None
     try:
         payload = json.dumps(value, ensure_ascii=False)
-        with _ApiCache(ROOT / config.assistant.db_path) as cache:
+        with _ApiCache(ROOT / path) as cache:
             conn = cache.connect()
             conn.execute(
                 """
@@ -187,7 +209,10 @@ def cache_set(
                 """,
                 (namespace, cache_key, payload, now, exp),
             )
-            if conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()[0] > _DISK_CACHE_MAX_ROWS:
+            if shared:
+                conn.execute("CREATE INDEX IF NOT EXISTS api_cache_expiry ON api_cache(expires_at)")
+                conn.execute("DELETE FROM api_cache WHERE expires_at <= ?", (now,))
+            elif conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()[0] > _DISK_CACHE_MAX_ROWS:
                 conn.execute("DELETE FROM api_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
                 conn.execute("""
                     DELETE FROM api_cache WHERE rowid IN (
@@ -196,7 +221,8 @@ def cache_set(
                 """, (_DISK_CACHE_MAX_ROWS,))
             conn.commit()
     except sqlite3.Error:
-        pass
+        if shared:
+            raise
 
 
 def is_demo_settings_locked() -> bool:

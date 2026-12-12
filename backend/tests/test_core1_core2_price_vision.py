@@ -184,6 +184,9 @@ def test_vision_inspect_env_fenced_json_errors_and_cache(monkeypatch):
     assert ok1["status"] == "ok" and ok1["item_detected"] == "iPhone 13"
     assert ok1["visible_defects"] == ["trầy nhẹ viền"]
     assert ok2 is ok1 and len(calls) == 1
+    cfg.assistant.cloud_vision_model = "another-model"
+    assert vi.inspect_product_image(raw, sha, cfg)["model"] == "another-model"
+    assert len(calls) == 2
 
     sha2 = "sha_429"
     monkeypatch.setattr(requests, "post", lambda *a, **kw: Resp(429, {}))

@@ -60,7 +60,7 @@ def urlhaus(url: str, host: str) -> tuple[str, Optional[str]]:
             return "hit", f"host từng có {data.get('url_count')} link mã độc"
         return "no_match", None
 
-    return cached_lookup("urlhaus", url, run)
+    return cached_lookup("urlhaus", (url, host), run)
 
 
 def virustotal(url: str, domain: str) -> tuple[str, Optional[str]]:
@@ -87,7 +87,7 @@ def virustotal(url: str, domain: str) -> tuple[str, Optional[str]]:
         total = sum(int(v) for v in stats.values() if isinstance(v, int))
         return ("hit" if bad else "no_match"), f"{bad}/{total} engine"
 
-    return cached_lookup("virustotal", url, run)
+    return cached_lookup("virustotal", (url, domain), run)
 
 
 def expand_shortlink(url: str, config: Config) -> tuple[str, Optional[str]]:

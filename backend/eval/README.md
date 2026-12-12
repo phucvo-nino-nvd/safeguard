@@ -31,9 +31,15 @@ Install `eval/requirements.txt`, Chromium for Playwright and the Codex CLI (0.17
 | `VLLM_BASE_URL` | OpenAI-compatible vLLM endpoint ending in `/v1` with Chat Completions and Responses support |
 | `VLLM_API_KEY` | Credential for that vLLM instance |
 
-`--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support images, structured output and tool calls. SafeGuard and Codex share the search backend and temporary cache. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
+`--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support images, structured output and tool calls. SafeGuard and Codex share SearXNG and cached search results. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
 
 SafeGuard retains its configured tools. It may visit dataset URLs, so use an isolated environment. Optional offline brand retrieval requires its own local assets. TypeSafe, OCR and reputation services need separate credentials and may incur charges. Check tool availability and spending limits before running. The runner does not enforce a dollar cap.
+
+#### External API cache
+
+Server runs reuse successful lookups for seven days across tasks, models and restarts. The private SQLite cache at `eval/runs/.cache/external.sqlite` covers web search, Jina Reader, URL reputation, geocoding, Places, reverse image search, Datalab OCR and TypeSafe. TypeSafe reuse requires the same classifier, evidence, task and questions. Sessions, PhishAgent assessments and final verdicts stay separate.
+
+Cache keys are hashed. Responses can contain sensitive text, so keep the cache private. For a fresh comparison, move the whole `eval/runs/` directory aside after stopping all runs. Later runs may be faster because of cache hits. Report this when comparing latency.
 
 ### Static mode
 
