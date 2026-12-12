@@ -239,8 +239,10 @@ investigation limit, and retry count.
 | Capability | Configuration |
 | --- | --- |
 | Screenshot OCR and text locations | `DATALAB_API_KEY` with cloud OCR enabled |
-| URL reputation | `SAFE_BROWSING_API_KEY`, `URLHAUS_AUTH_KEY`, or `VIRUSTOTAL_API_KEY` |
-| Reverse image search | `GOOGLE_VISION_API_KEY` |
+| Google Safe Browsing | `SAFE_BROWSING_API_KEY` |
+| URLhaus | `URLHAUS_AUTH_KEY` |
+| VirusTotal | `VIRUSTOTAL_API_KEY` |
+| Reverse image search through Google Cloud Vision | `GOOGLE_VISION_API_KEY` |
 | Business and address lookup through Google Places | `GOOGLE_PLACE_API_KEY` |
 | PhishAgent page capture and search | `SEARXNG_URL` or `TAVILY_API_KEY`, web search enabled, Playwright, and Chromium |
 
@@ -251,10 +253,10 @@ backend/.venv/bin/python -m pip install playwright
 backend/.venv/bin/python -m playwright install chromium
 ```
 
-For offline retrieval, install the CLIP dependencies listed in [requirements.txt](requirements.txt)
-and use the [brand index builder](backend/phases/extractor/tools/phish_agent/build_bkb.py)
-to populate `backend/common/data/phish_agent/bkb.jsonl`. Logo detection also needs Detectron2,
-its configuration, and model weights. The repository does not include the index or weights.
+For offline retrieval, install the CLIP dependencies listed in [requirements.txt](requirements.txt).
+Download the [precomputed brand index from Hugging Face](https://huggingface.co/datasets/ninovo/safeguard)
+to skip embedding the reference catalog, or [build your own catalog](backend/phases/extractor/tools/phish_agent/build_bkb.py).
+Logo detection also needs Detectron2, its configuration, and model weights.
 [PhishAgentConfig](backend/common/config.py) defines their paths.
 
 ## Deployment
@@ -269,12 +271,23 @@ and manual feed refreshes on a public demo.
 
 ## Tech stack
 
+The [optional integrations](#optional-integrations) section lists the keys and setup steps
+for external checks. Each URL reputation service can be enabled independently.
+
 | Layer | Technology |
 | --- | --- |
 | Frontend | Next.js 15 App Router, React 18, TypeScript, Clerk |
 | Backend | Python, FastAPI, Uvicorn, Pydantic |
-| Investigation | LangGraph, LangChain, OpenRouter, TypeSafe |
-| Evidence processing | OpenCV, Datalab OCR, Beautiful Soup, Playwright, SearXNG, Tavily |
+| Investigation and scam classification | LangGraph, LangChain, TypeSafe |
+| Model providers | OpenRouter, OpenAI, self-hosted vLLM |
+| Screenshots, QR codes and reverse image search | OpenCV, Datalab OCR, Google Cloud Vision Web Detection |
+| Web search and page capture | DuckDuckGo, SearXNG, Tavily, Jina Reader, Beautiful Soup, Playwright, Chromium |
+| Brand retrieval and logo detection | CLIP, PyTorch, Hugging Face Transformers, Detectron2 |
+| URL reputation | Google Safe Browsing, URLhaus, VirusTotal |
+| Domain and certificate checks | DNS, RDAP, TLS, Certificate Transparency via crt.sh |
+| Default threat feeds | OpenPhish, Phishing.Database, Phishunt, Chống Lừa Đảo |
+| Domain popularity | Tranco |
+| Address and business verification | OpenStreetMap Nominatim, Google Places API |
 | Storage | SQLite, local media files |
 
 ## Repository layout
