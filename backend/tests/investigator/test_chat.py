@@ -489,7 +489,12 @@ def test_image_evidence_keeps_boxes_and_serves_the_image(tmp, monkeypatch):
         img = api.get(f"/assistant/session/{sid}/evidence/{att['id']}/image")
         assert img.status_code == 200 and img.headers["content-type"] == "image/png" and img.content == png
         assert api.get(f"/assistant/session/{sid}/evidence/nope/image").status_code == 404
+        transcript = api.get(f"/assistant/session/{sid}/evidence/{att['id']}/text")
+        assert transcript.status_code == 200 and transcript.text == att["text"]
+        assert transcript.headers["content-type"].startswith("text/plain")
+        assert api.get(f"/assistant/session/another-case/evidence/{att['id']}/text").status_code == 404
         assert api.delete(f"/assistant/session/{sid}/evidence/{att['id']}").status_code == 200
+        assert api.get(f"/assistant/session/{sid}/evidence/{att['id']}/text").status_code == 404
         assert api.get(f"/assistant/session/{sid}").json()["attachments"] == []
         assert not list(store_main.MEDIA_DIR.iterdir())
         assert api.delete(f"/assistant/session/{sid}/evidence/{att['id']}").status_code == 404

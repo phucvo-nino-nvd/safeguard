@@ -58,6 +58,7 @@
 .md h3 { font-size: 18px; font-weight: 600; margin-top: 22px; }
 .md h4 { font-size: 16px; font-weight: 600; margin-top: 18px; }
 .md strong { font-weight: 600; color: var(--fg); }
+.md a { color: var(--info); text-underline-offset: 3px; }
 .md ul, .md ol { padding-left: 24px; }
 .md li + li { margin-top: 4px; }
 .md li ul { margin: 4px 0 0; }

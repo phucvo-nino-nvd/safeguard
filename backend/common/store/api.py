@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 
 from common.store import main as store_main
 from common.store.main import SessionStore, open_session_store
@@ -70,6 +70,15 @@ def delete_evidence(session_id: str, attachment_id: str) -> JSONResponse:
         if not store.delete_attachment(session_id, attachment_id):
             raise HTTPException(status_code=404, detail="unknown evidence")
         return JSONResponse({"deleted": attachment_id})
+
+
+@router.get("/assistant/session/{session_id}/evidence/{attachment_id}/text", response_class=PlainTextResponse)
+def evidence_transcript(session_id: str, attachment_id: str) -> PlainTextResponse:
+    with open_session_store() as store:
+        text = store.get_attachment_text(session_id, attachment_id)
+    if not text:
+        raise HTTPException(status_code=404, detail="no text for this evidence")
+    return PlainTextResponse(text, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @router.get("/assistant/session/{session_id}/evidence/{attachment_id}/image")

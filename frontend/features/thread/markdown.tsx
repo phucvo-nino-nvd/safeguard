@@ -1,13 +1,16 @@
 import { Fragment } from 'react';
 import { parse, type Inline } from './md';
+import { citationParts, type Sources } from './citations';
 import s from './thread.module.css';
 
-const span = (xs: Inline[]) =>
-	xs.map((x, i) =>
-		x.t === 'br' ? <br key={i} /> : x.t === 'b' ? <strong key={i}>{x.v}</strong> : x.t === 'i' ? <em key={i}>{x.v}</em> : x.t === 'code' ? <code key={i}>{x.v}</code> : <Fragment key={i}>{x.v}</Fragment>,
-	);
-
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, sources }: { text: string; sources: Sources }) {
+	const span = (xs: Inline[]) => xs.map((x, i) => {
+		if (x.t === 'br') return <br key={i} />;
+		const content = citationParts(x.v, sources).map((part, j) => typeof part === 'string' ? part :
+			<a key={j} href={part.href} target="_blank" rel="noopener noreferrer">{part.label}</a>);
+		const Tag = x.t === 'b' ? 'strong' : x.t === 'i' ? 'em' : x.t === 'code' ? 'code' : Fragment;
+		return <Tag key={i}>{content}</Tag>;
+	});
 	return (
 		<div className={s.md}>
 			{parse(text).map((b, i) => {

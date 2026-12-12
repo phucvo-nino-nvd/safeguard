@@ -41,6 +41,7 @@ export function inline(s: string): Inline[] {
 		else if (m[3]) out.push({ t: 'code', v: m[3] });
 		else if (m[4]) out.push({ t: 'i', v: m[4] });
 		else if (m[7]) out.push({ t: 'br', v: '' });
+		else if (/^[a-f\d]{16}$/i.test(m[5])) out.push({ t: 'text', v: m[0] });
 		else out.push({ t: 'text', v: `${m[5]} (${m[6]})` });
 		last = m.index + m[0].length;
 	}

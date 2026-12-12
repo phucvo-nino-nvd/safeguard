@@ -233,6 +233,11 @@ class SessionStore(SQLiteStore):
                  "image": bool(r[4]), "boxes": json.loads(r[7]).get("ocr_boxes", []) if r[7] else []}
                 for r in rows]
 
+    def get_attachment_text(self, sid: str, attachment_id: str) -> Optional[str]:
+        row = self.connect().execute("SELECT text FROM attachments WHERE session_id=? AND id=?",
+                                     (sid, attachment_id)).fetchone()
+        return row[0] if row else None
+
     def get_artifact_json(self, sid: str, artifact_id: str) -> Optional[str]:
         r = self.connect().execute(
             "SELECT artifact FROM attachments WHERE session_id=? AND artifact_id=? AND artifact IS NOT NULL "

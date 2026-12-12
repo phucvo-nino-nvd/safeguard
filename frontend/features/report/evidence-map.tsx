@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useToast } from '@/components/toast';
-import { assess, confirmProduct, evidenceImageUrl, type Assessment, type Attachment } from '@/shared/api/client';
+import { assess, confirmProduct, evidenceFileUrl, type Assessment, type Attachment } from '@/shared/api/client';
 import { evidenceMarks } from './highlight';
 import { RiskHighlight } from './risk-highlight';
 import { Screenshot } from './screenshot';
@@ -34,9 +34,9 @@ export function EvidenceMap({ caseId, a, attachments, onChange }: { caseId: stri
 				return (
 					<section key={att.id} className={s.evRow} aria-label={`Bằng chứng ${i + 1}`}>
 						{att.image && att.boxes?.length ? (
-							<Screenshot src={evidenceImageUrl(caseId, att.id)} boxes={att.boxes} marks={own} />
+								<Screenshot src={evidenceFileUrl(caseId, att.id, 'image')} boxes={att.boxes} marks={own} />
 						) : att.image ? (
-							<img className={s.raw} src={evidenceImageUrl(caseId, att.id)} alt={att.filename || 'Ảnh bằng chứng'} />
+								<img className={s.raw} src={evidenceFileUrl(caseId, att.id, 'image')} alt={att.filename || 'Ảnh bằng chứng'} />
 						) : att.text && att.kind !== 'url' && (own.length || att.kind === 'audio') ? (
 							<div className={s.chat}><Transcript text={att.text} marks={own} /></div>
 						) : (

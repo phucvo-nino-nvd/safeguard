@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icon';
 import { Art } from '@/features/pipeline/logo';
 import { useToast } from '@/components/toast';
@@ -11,11 +11,12 @@ import { EvidenceMap } from '@/features/report/evidence-map';
 import { Dock, Header, Stage, useShell } from '@/features/shell/shell';
 import { URLISH, cx, errorText } from '@/lib/format';
 import {
-	addEvidence, assess, assessStream, deleteEvidence, extract, getCase, loadCase, peekAssessError, peekCase, streamChat,
+	addEvidence, assess, assessStream, deleteEvidence, evidenceFileUrl, extract, getCase, loadCase, peekAssessError, peekCase, streamChat,
 	type Assessment, type Attachment, type CaseDetail, type ChatEvent,
 } from '@/shared/api/client';
 import { peekHandoff, takeHandoff } from './handoff';
 import { Markdown } from './markdown';
+import { citationSources, copyWithCitations } from './citations';
 import { ActivityLog } from './activity-log';
 import { recordActivity, savedActivity, type Activity, type Outcome, type Recorder } from './activity';
 import { savedReply } from './md';
@@ -63,6 +64,7 @@ export function Thread({ caseId }: { caseId: string }) {
 	const toast = useToast();
 	const [items, setItems] = useState<Item[] | null>(null);
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
+	const sources = useMemo(() => citationSources(attachments, (id, format) => evidenceFileUrl(caseId, id, format)), [attachments, caseId]);
 	const [failed, setFailed] = useState('');
 	const [assessErr, setAssessErr] = useState('');
 	const mutated = useRef(false);
@@ -588,7 +590,7 @@ export function Thread({ caseId }: { caseId: string }) {
 							);
 						return (
 							<div key={it.id} className={s.bot}>
-								{it.text && <Markdown text={it.text} />}
+								{it.text && <Markdown text={it.done ? it.text : it.text.replace(/\[[a-f\d]{0,16}$/i, '')} sources={sources} />}
 								{it.stopped && <div className={s.status}>Đã dừng.</div>}
 								{it.error && (
 									<div className={s.errbox}>
@@ -603,7 +605,7 @@ export function Thread({ caseId }: { caseId: string }) {
 								)}
 								{it.done && it.text && (
 									<div className={s.acts}>
-										<button type="button" aria-label="Sao chép" title="Sao chép" onClick={() => copy(it.text)}>
+										<button type="button" aria-label="Sao chép" title="Sao chép" onClick={() => copy(copyWithCitations(it.text, sources, window.location.href))}>
 											<Icon name="copy" />
 										</button>
 										{it.ask && it.turn != null && it.id === lastBot && (
