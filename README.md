@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="frontend/public/favicon.svg" width="88" height="88" alt="SafeGuard">
+  <img src="frontend/public/logo.png" width="85" height="85" alt="">
   <h1>SafeGuard</h1>
 </div>
 
@@ -78,6 +78,11 @@ deposit request and the payment instructions may appear in different messages.
 
 #### PhishAgent
 
+SafeGuard adapts the brand and domain checks from Cao et al.,
+[PhishAgent: A Robust Multimodal Agent for Phishing Webpage Detection](https://arxiv.org/abs/2408.10738),
+published at the 39th AAAI Conference on Artificial Intelligence
+([**AAAI 2025**](https://ojs.aaai.org/index.php/AAAI/article/download/35003/37158#page=1)).
+
 [![PhishAgent identifies the target brand, searches for the domain and brand separately, and checks for impersonation](docs/figures/extractor/tools/phish_agent/phish_agent.svg)](docs/figures/extractor/tools/phish_agent/phish_agent.pdf)
 
 [PhishAgent](backend/phases/extractor/tools/phish_agent/agent.py) is an optional tool inside
@@ -103,6 +108,11 @@ finding to its source. The [evidence map](frontend/features/report/evidence-map.
 those links to highlight the relevant parts of the conversation.
 
 ### Investigator
+
+The Investigator adapts the iterative evidence gathering and verification process from Braun et al.,
+[DEFAME: Dynamic Evidence-based FAct-checking with Multimodal Experts](https://proceedings.mlr.press/v267/braun25b.html),
+published at the 42nd International Conference on Machine Learning
+([**ICML 2025**](https://raw.githubusercontent.com/mlresearch/v267/main/assets/braun25b/braun25b.pdf)).
 
 [![The Investigator chooses tools, evaluates their results, verifies supporting quotes, and returns a verdict](docs/figures/investigator/investigator.svg)](docs/figures/investigator/investigator.pdf)
 
