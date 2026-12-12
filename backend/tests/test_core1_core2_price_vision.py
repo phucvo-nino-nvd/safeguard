@@ -11,7 +11,7 @@ import common.tools.market_price as mp
 import common.tools.vision_inspect as vi
 from api.router import app
 from common.config import Config
-from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
+from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
 from phases.risk_detection.rules import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts

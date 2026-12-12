@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from phases.risk_detection.main import assess_case, rule_steps, transfer_gate
 from common.config import ROOT, Config
-from common.llm.internet import PROVIDERS
+from common.llm import PROVIDERS
 from phases.investigator.context import (DEVELOP_PROMPT, JUDGE_PROMPT, PLAN_PROMPT, SUMMARIZE_PROMPT,
                                          VERDICT_CLASSES, VERDICT_PROMPT)
 from phases.investigator.schema import AgentJudgment, AgentVerdict, CaseContext, CaseState
@@ -350,7 +350,7 @@ def ensure_extracted(store: SessionStore, session_id: str, config: Config) -> No
     evidence = session_evidence(store, session_id)
     versions = store.get_facts(session_id)
     if evidence and (not versions or set(versions[-1]["facts"].get("based_on") or []) != set(evidence)):
-        from common.llm.main import LlmClient
+        from common.llm import LlmClient
         extract_session(store, session_id, LlmClient(config), config.assistant.extract_model or config.assistant.model)
 
 

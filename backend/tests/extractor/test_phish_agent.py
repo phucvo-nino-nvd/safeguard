@@ -7,7 +7,7 @@ from phases.extractor.tools.phish_agent import agent as A
 from phases.extractor.tools.phish_agent import offline as O
 from phases.extractor.tools.phish_agent import online as N
 from phases.extractor.tools.phish_agent import preprocess as P
-from phases.extractor.tools.phish_agent.main import detect
+from phases.extractor.tools.phish_agent.agent import detect
 from phases.extractor.tools.phish_agent.preprocess import Webpage
 
 
@@ -29,7 +29,7 @@ def _setup(monkeypatch, *, tbe, ibe="Not identifiable", tbc=None, recheck="(1) X
 
     def search(query, config):
         calls["queries"].append(query)
-        return [dict(x) for x in results.get(query, [])], "tavily"
+        return [dict(x) for x in results.get(query, [])]
 
     monkeypatch.setattr(A, "_ask", ask)
     monkeypatch.setattr(N, "search", search)
@@ -40,6 +40,29 @@ def _setup(monkeypatch, *, tbe, ibe="Not identifiable", tbc=None, recheck="(1) X
 
 def _page(url, html="<html><title>Login</title></html>", shot=b"png"):
     return Webpage(url=url, html=html, screenshot=shot)
+
+
+def test_phish_agent_preserves_public_url_and_routes_screenshot(monkeypatch):
+    from types import SimpleNamespace
+
+    cfg = Config()
+    cfg.assistant.backend = "openrouter"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    sent = []
+
+    def post(url, **kwargs):
+        sent.append(kwargs["json"])
+        return SimpleNamespace(raise_for_status=lambda: None,
+                               json=lambda: {"choices": [{"message": {"content": "Example"}}]})
+
+    monkeypatch.setattr("common.llm.http_post", post)
+    url = "https://shop.example/item/123456789012?ref=brand"
+    assert A.text_brand_extractor(url, "Shop", "", cfg) == "Example"
+    assert url in sent[0]["messages"][-1]["content"]
+    assert sent[0]["model"] == cfg.phish_agent.llm_model
+    assert A.image_brand_extractor(b"png", cfg) == "Example"
+    assert sent[1]["messages"][-1]["content"][1]["image_url"]["url"] == "data:image/png;base64,cG5n"
+    assert sent[1]["model"] == cfg.phish_agent.mllm_model
 
 
 def test_known_domain_is_benign_at_the_domain_checker(monkeypatch):

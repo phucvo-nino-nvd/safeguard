@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 from typing import Optional
+from urllib.parse import urlsplit
 
 from common.config import Config
-from common.llm.internet import InternetClient
+from common.llm import LlmClient
+from common.tools.web_live import WebLiveAnalyzer
 from phases.extractor.tools.phish_agent import offline, online
 from phases.extractor.tools.phish_agent.preprocess import Webpage, preprocess
 
@@ -55,11 +58,8 @@ def union(*parts: list[dict]) -> list[dict]:
 def _ask(config: Config, model: str, prompt: str, *, system: Optional[str], image: Optional[bytes] = None) -> str:
     messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
     images = [base64.b64encode(image).decode()] if image else None
-    client = InternetClient(config)
-    if not client.available():
-        raise RuntimeError("no LLM API key")
-    res = client.chat(messages, images, None, model_override=model, max_tokens=64,
-                      temperature=config.phish_agent.temperature)
+    res = LlmClient(config).chat_unmasked(messages, images=images, model=model, max_tokens=64,
+                                          temperature=config.phish_agent.temperature)
     if res.error:
         raise RuntimeError(res.error)
     return (res.content or "").strip()
@@ -139,18 +139,25 @@ def run(page: Webpage, config: Config) -> dict:
         if not _identifiable(target):
             return verdict(False, "MBE", None)
 
-    r_domain, r_brand, engine = online.online_knowledge(pre.domain, target, config)
-    r_onl = union(r_domain, r_brand)
-    trace.append({"step": "online", "engine": engine, "domain_query": pre.domain, "brand_query": target,
-                  "results": len(r_onl)})
-    if domain_checker(pre.domain, r_onl, r_offl):
-        trace.append({"step": "DC", "match": True})
-        return verdict(False, "DC", target)
-    trace.append({"step": "DC", "match": False})
-    if target_brand_checker(target, r_onl, r_offl, config):
-        trace.append({"step": "TBC", "found": True})
-        return verdict(True, "TBC", target)
-    trace.append({"step": "TBC", "found": False})
+    r_domain = online.search(pre.domain, config)
+
+    def check_brand(brand: str) -> Optional[dict]:
+        results = union(r_domain, online.search(brand, config))
+        trace.append({"step": "online", "engine": "tavily" if pre.domain else "none",
+                      "domain_query": pre.domain, "brand_query": brand, "results": len(results)})
+        match = domain_checker(pre.domain, results, r_offl)
+        trace.append({"step": "DC", "match": match})
+        if match:
+            return verdict(False, "DC", brand)
+        found = target_brand_checker(brand, results, r_offl, config)
+        trace.append({"step": "TBC", "found": found})
+        if found:
+            return verdict(True, "TBC", brand)
+        return None
+
+    decision = check_brand(target)
+    if decision is not None:
+        return decision
     if ibe_called:
         return verdict(False, "TBC", target)
 
@@ -158,14 +165,55 @@ def run(page: Webpage, config: Config) -> dict:
     trace.append({"step": "Recheck", "brand": new, "same_old": same_old})
     if same_old or not _identifiable(new):
         return verdict(False, "Recheck", target)
-    r_brand_new, _ = online.search(new, config)
-    r_onl_new = union(r_domain, r_brand_new)
-    trace.append({"step": "online", "engine": engine, "domain_query": pre.domain, "brand_query": new,
-                  "results": len(r_onl_new)})
-    if domain_checker(pre.domain, r_onl_new, r_offl):
-        trace.append({"step": "DC", "match": True})
-        return verdict(False, "DC", new)
-    trace.append({"step": "DC", "match": False})
-    found = target_brand_checker(new, r_onl_new, r_offl, config)
-    trace.append({"step": "TBC", "found": found})
-    return verdict(found, "TBC", new)
+    return check_brand(new) or verdict(False, "TBC", new)
+
+
+def _public(url: str) -> bool:
+    parts = urlsplit(url)
+    if parts.scheme in ("data", "blob", "about"):
+        return True
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and \
+        WebLiveAnalyzer()._safe_resolve(parts.hostname) is not None
+
+
+def capture(url: str, config: Config) -> Optional[Webpage]:
+    if not _public(url):
+        return None
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None
+    pc = config.phish_agent
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": pc.viewport_width, "height": pc.viewport_height})
+                page.route("**/*", lambda route: route.continue_() if _public(route.request.url) else route.abort())
+                page.goto(url, timeout=pc.page_timeout_ms, wait_until="load")
+                return Webpage(url=page.url, html=page.content(), screenshot=page.screenshot())
+            finally:
+                browser.close()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def detect(page: Webpage, config: Config) -> dict:
+    try:
+        out = run(page, config)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "tool_error", "detail": f"{type(exc).__name__}: {exc}"[:300]}
+    return {"status": "hit" if out["phishing"] else "ok", **out}
+
+
+def detect_url(url: str, config: Config) -> dict:
+    if not config.phish_agent.enabled:
+        return {"status": "not_checked", "detail": "PhishAgent đang tắt"}
+    if not config.assistant.allow_web_search:
+        return {"status": "not_checked", "detail": "tìm web đang tắt"}
+    if not os.environ.get("TAVILY_API_KEY"):
+        return {"status": "not_checked", "detail": "PhishAgent cần tìm web (TAVILY_API_KEY)"}
+    page = capture(url, config)
+    if page is None:
+        return {"status": "not_checked", "detail": "không mở được trang bằng trình duyệt"}
+    return detect(page, config)

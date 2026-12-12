@@ -4,8 +4,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-from pathlib import Path
-from typing import Optional, Sequence, Union
+from typing import Optional, Sequence
 
 from common.config import Config
 from common.runtime import drain_steps
@@ -14,12 +13,13 @@ from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, E
 from common.schema import Finding, Severity
 from common import config as settings
 from common.textutils import norm_quote
+from phases.risk_detection.iocs import extract_iocs
 from phases.risk_detection.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
 from common.tools.market_price import check_market_price
 from common.tools.bank_account import bank_account_reputation
 from common.tools.scam_judge import judge_scams
 from common.schema import TransactionFacts
-from phases.extractor.main import fresh_nodes, parse_bytes, parse_file
+from phases.extractor.main import fresh_nodes, parse_bytes
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
 from common.store.main import SessionStore
@@ -43,26 +43,12 @@ _FAMILY = {
 def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
     config = config or settings.effective()
     findings, status = detect(artifact, config)
-    return AnalysisResult(findings=findings, analyzer_status=status, iocs=_extract_iocs(artifact, findings))
-
-
-def analyze_file(
-    path: Union[str, Path], config: Optional[Config] = None
-) -> tuple[EmailArtifact, AnalysisResult]:
-    artifact = parse_file(path)
-    return artifact, analyze_artifact(artifact, config)
+    return AnalysisResult(findings=findings, analyzer_status=status, iocs=extract_iocs(artifact, findings))
 
 
 def analyze_bytes(raw: bytes, config: Optional[Config] = None) -> tuple[EmailArtifact, AnalysisResult]:
     artifact = parse_bytes(raw)
     return artifact, analyze_artifact(artifact, config)
-
-
-def _extract_iocs(artifact: EmailArtifact, findings: list[Finding]):
-    from phases.risk_detection.iocs import extract_iocs
-
-    seen = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
-    return extract_iocs(artifact, seen)
 
 
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
@@ -123,7 +109,7 @@ def hydrate_unread_urls(store: SessionStore, session_id: str, config: Config) ->
 
 def _reextract(store: SessionStore, session_id: str, config: Config, only: set[str]) -> None:
     from phases.extractor.main import extract_session
-    from common.llm.main import LlmClient
+    from common.llm import LlmClient
     if not store.get_facts(session_id):
         return
     extract_session(store, session_id, LlmClient(config), config.assistant.model, only)

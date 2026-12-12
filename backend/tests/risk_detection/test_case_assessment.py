@@ -171,7 +171,7 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
 
 
 def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
-    from phases.risk_detection.analyzers import threat_intel as ti
+    from phases.risk_detection import threat_intel as ti
 
     pages = {
         "0707011995 lừa đảo": [{"title": "Cảnh báo lừa đảo: 0707.011.995 Jee Agency", "url": "https://x.vn/a", "snippet": ""},
@@ -208,11 +208,10 @@ def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
 
 
 def test_short_link_is_expanded_without_visiting_and_landing_is_checked_online(tmp_path, monkeypatch):
-    from common.tools import live_intel
-    import common.tools.url_reputation as url_reputation
+    from common.tools import url_reputation
 
     calls = []
-    monkeypatch.setattr(live_intel, "expand_shortlink", lambda url, cfg: calls.append(url) or ("no_match", "https://shopee-hoantien.top/x"))
+    monkeypatch.setattr(url_reputation, "expand_shortlink", lambda url, cfg: calls.append(url) or ("no_match", "https://shopee-hoantien.top/x"))
     monkeypatch.setattr(url_reputation, "safe_browsing",
                         lambda url: ("hit", "social_engineering") if "shopee-hoantien" in url else ("no_match", None))
     monkeypatch.setattr(url_reputation, "urlhaus", lambda url, host: ("not_checked", "thiếu URLHAUS_AUTH_KEY"))
@@ -232,7 +231,7 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
     import requests
 
     import common.domains as domains
-    from common.tools import live_intel
+    from common.tools import url_reputation
 
     asked = []
 
@@ -241,7 +240,7 @@ def test_expand_shortlink_never_contacts_the_destination(monkeypatch):
 
     monkeypatch.setattr(domains, "host_is_internal", lambda h: False)
     monkeypatch.setattr(requests, "head", lambda url, **k: asked.append(url) or R())
-    assert live_intel.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
+    assert url_reputation.expand_shortlink("https://bit.ly/x", Config()) == ("no_match", "https://evil.example/claim?id=victim42")
     assert asked == ["https://bit.ly/x"]
 
 
@@ -273,7 +272,7 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
 
 def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
     import common.tools.maps as maps
-    from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
+    from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
     from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
     monkeypatch.setattr(maps, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))

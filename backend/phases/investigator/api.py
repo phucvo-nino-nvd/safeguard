@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from common import config as settings
-from common.llm.internet import PROVIDERS
+from common.llm import PROVIDERS
 from common.runtime import is_demo_settings_locked
 from common.store.api import session_event_stream
 from common.store.main import SessionStore, get_result, open_session_store

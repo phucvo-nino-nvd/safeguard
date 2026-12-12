@@ -9,8 +9,7 @@ from common.schema import CaseAssessment
 from common.config import Config
 from phases.investigator.context import CASE_REPLY_PROMPT, EXPLAIN_PROMPT, TITLE_PROMPT
 from common.schema import ChatResult
-from common.llm.internet import PROVIDERS
-from common.llm.main import LlmClient
+from common.llm import PROVIDERS, LlmClient
 from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
 from phases.investigator.main import case_steps
@@ -165,30 +164,27 @@ class Assistant:
         yield {"type": "status", "stage": "answering"}
         yield from self._stream_answer(session_id, messages, max_retries=self.config.assistant.investigator_max_retries)
 
-    def _stream_round(self, messages: list[dict], tools: list[dict]):
-        result = ChatResult()
-        for kind, payload in self.client.stream(messages, tools=tools):
-            if kind == "token":
-                yield {"type": "token", "text": payload}
-            elif kind == "done":
-                result = payload
-            elif kind == "error":
-                return ChatResult(error=payload)
-        return result
-
-    def _stream_answer(self, session_id: str, messages: list[dict], *, max_retries: int = 0) -> Iterator[dict]:
+    def _stream_round(self, messages: list[dict], tools: Optional[list[dict]] = None, *, max_retries: int = 0):
         parts: list[str] = []
-        result: Optional[ChatResult] = None
-        for kind, payload in self.client.stream(messages, max_retries=max_retries):
+        result = ChatResult()
+        for kind, payload in self.client.stream(messages, tools=tools, max_retries=max_retries):
             if kind == "token":
                 parts.append(payload)
                 yield {"type": "token", "text": payload}
             elif kind == "done":
                 result = payload
             elif kind == "error":
-                yield {"type": "error", "error": payload}
-                return
-        content = (result.content if result else "") or "".join(parts)
+                return ChatResult(error=payload)
+        if not result.content and parts:
+            result.content = "".join(parts)
+        return result
+
+    def _stream_answer(self, session_id: str, messages: list[dict], *, max_retries: int = 0) -> Iterator[dict]:
+        result = yield from self._stream_round(messages, max_retries=max_retries)
+        if result.error:
+            yield {"type": "error", "error": result.error}
+            return
+        content = result.content
         if not content.strip():
             yield {"type": "error", "error": "Agent chưa trả về nội dung."}
             return

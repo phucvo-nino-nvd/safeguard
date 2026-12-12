@@ -19,10 +19,13 @@ def _permitted(tool: Tool, config: Config) -> bool:
     return tool.permission is None or bool(getattr(ac, tool.permission))
 
 
+def _available_tools(config: Config) -> list[Tool]:
+    return [t for t in REGISTRY.values() if t.name in config.assistant.allowed_tools and _permitted(t, config)]
+
+
 def enabled_tools(config: Config) -> list[dict]:
-    ac = config.assistant
     return [{"name": t.name, "description": t.description, "parameters": t.parameters}
-            for t in REGISTRY.values() if t.name in ac.allowed_tools and _permitted(t, config)]
+            for t in _available_tools(config)]
 
 
 def call_tool(name: str, arguments: dict, config: Config, resolver: Resolver = None) -> dict:
@@ -44,7 +47,6 @@ def _agent_call(name: str, config: Config, **kwargs) -> dict:
 
 
 def make_tools(config: Config) -> list[BaseTool]:
-    ac = config.assistant
     return [StructuredTool.from_function(func=functools.partial(_agent_call, t.name, config), name=t.name,
                                          description=t.description, args_schema=t.parameters)
-            for t in REGISTRY.values() if t.name in ac.allowed_tools and _permitted(t, config)]
+            for t in _available_tools(config)]

@@ -19,7 +19,7 @@ from common.threat_feeds import (
 from common import config as settings
 from common.config import Config
 import common.tools.maps as maps
-from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
+from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
 from phases.risk_detection.rules import _detect_channel_trust, detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts

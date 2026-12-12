@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from common.runtime import cache_get, cache_set
 from common.config import Config
 from common.schema import SourceType
-from phases.extractor.tools.phish_agent.main import detect_url
+from phases.extractor.tools.phish_agent.agent import detect_url
 
 
 PROBE_VERSION = 8
@@ -60,7 +60,7 @@ def _garbled(text: str) -> bool:
 
 
 def _review(url: str, text: str, config: Config) -> Optional[dict]:
-    from common.llm.main import LlmClient
+    from common.llm import LlmClient
 
     client = LlmClient(config)
     if hasattr(client, "available") and not client.available():

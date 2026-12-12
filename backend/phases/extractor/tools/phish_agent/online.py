@@ -21,20 +21,14 @@ def _tavily(query: str, k: int, config: Config) -> list[dict]:
     return items
 
 
-def search(query: str, config: Config) -> tuple[list[dict], str]:
+def search(query: str, config: Config) -> list[dict]:
     k = config.phish_agent.search_k
     if not query:
-        return [], "none"
+        return []
     if not os.environ.get("TAVILY_API_KEY"):
         raise RuntimeError("PhishAgent needs web search: set TAVILY_API_KEY")
     raw = _tavily(query, k, config)
-    return [{"title": x["title"], "snippet": x["snippet"], "domain": urlparse(x["url"]).netloc} for x in raw], "tavily"
-
-
-def online_knowledge(domain: str, brand: str, config: Config) -> tuple[list[dict], list[dict], str]:
-    r_domain, engine = search(domain, config)
-    r_brand, _ = search(brand, config)
-    return r_domain, r_brand, engine
+    return [{"title": x["title"], "snippet": x["snippet"], "domain": urlparse(x["url"]).netloc} for x in raw]
 
 
 def format_items(items: list[dict]) -> str:

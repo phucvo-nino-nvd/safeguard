@@ -143,7 +143,7 @@ def test_assess_case_times_out_slow_bank_lookup_emits_tool_error(tmp_path, monke
 
 def test_format_client_error_diagnostics():
     import requests
-    from common.llm.main import _format_client_error
+    from common.llm import _format_client_error
 
     resp_404 = SimpleNamespace(
         status_code=404,

@@ -33,7 +33,7 @@ def _t_check_url_reputation(args: dict, config: Config, resolver: Resolver) -> d
 
 
 def _t_expand_short_link(args: dict, config: Config, resolver: Resolver) -> dict:
-    from common.tools.live_intel import expand_shortlink
+    from common.tools.url_reputation import expand_shortlink
 
     status, detail = expand_shortlink((args.get("url") or "").strip(), config)
     if status == "no_match":

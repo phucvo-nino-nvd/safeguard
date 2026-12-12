@@ -45,6 +45,29 @@ def _temp_settings(tmp_path, name: str = "app", **assistant_overrides):
         S.reload()
 
 
+def test_cache_expiration_and_eviction_share_the_session_db(tmp_path, monkeypatch):
+    from common import runtime
+    from common.store.main import SessionStore
+
+    cfg = load_config()
+    cfg.assistant.db_path = str(tmp_path / "sessions.sqlite")
+    monkeypatch.setattr(runtime, "_DISK_CACHE_MAX_ROWS", 2)
+    with SessionStore(cfg) as store:
+        sid = store.create_session()["id"]
+        runtime.cache_set(cfg, "ocr", "a", "old")
+        runtime.cache_set(cfg, "lookup", "a", "temporary", ttl_seconds=10)
+        assert runtime.cache_get(cfg, "lookup", "a") == "temporary"
+        now = runtime.time.time()
+        monkeypatch.setattr(runtime.time, "time", lambda: now + 11)
+        runtime.cache_set(cfg, "ocr", "b", "second")
+        assert runtime.cache_get(cfg, "lookup", "a") is None
+        assert runtime.cache_get(cfg, "ocr", "a") == "old"
+        runtime.cache_set(cfg, "ocr", "c", "third")
+        assert runtime.cache_get(cfg, "ocr", "a") is None
+        assert runtime.cache_get(cfg, "ocr", "b") == "second"
+        assert store.get_session(sid) is not None
+
+
 def test_ocr_and_audio_sha256_persistent_cache(tmp_path, monkeypatch):
     from phases.extractor.preprocess import audio as intake_audio
     from phases.extractor.preprocess import intake as intake_main

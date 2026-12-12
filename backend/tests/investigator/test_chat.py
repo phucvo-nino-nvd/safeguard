@@ -99,7 +99,7 @@ def test_openai_stream_assembles_tool_calls(monkeypatch):
 
     import requests
 
-    from common.llm.main import LlmClient
+    from common.llm import LlmClient
 
     deltas = [{"content": "Để mình "}, {"content": "tra."},
               {"tool_calls": [{"index": 0, "id": "c1", "function": {"name": "web_search", "arguments": ""}}]},
@@ -176,8 +176,9 @@ def test_local_tools_always_permitted(tmp):
 
 def _analyzed_fixture():
     from pathlib import Path
-    from phases.risk_detection.main import analyze_file
-    return analyze_file(Path(__file__).parents[1] / "fixtures" / "spoofed_paypal.eml", load_config())
+    from phases.risk_detection.main import analyze_bytes
+    path = Path(__file__).parents[1] / "fixtures" / "spoofed_paypal.eml"
+    return analyze_bytes(path.read_bytes(), load_config())
 
 
 def test_analyze_content_artifact_id_beats_kind(tmp):
@@ -418,7 +419,7 @@ def test_case_evidence_upload_works_without_the_assistant(tmp):
 def test_openrouter_needs_key_and_sends_openai_wire_format(monkeypatch):
     import requests
     from common.config import load_config
-    from common.llm.main import LlmClient
+    from common.llm import LlmClient
 
     sent = []
 
@@ -625,11 +626,11 @@ def test_case_chat_answers_current_question_using_verified_evidence(tmp, monkeyp
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_reply_retries_before_emitting_text_only(tmp, monkeypatch, interrupted):
     import requests
-    from common.llm.main import LlmClient
+    from common.llm import LlmClient
 
     client = LlmClient(_cfg(tmp, backend="openai"))
     monkeypatch.setattr(client, "available", lambda: True)
-    monkeypatch.setattr("common.llm.main.time.sleep", lambda _: None)
+    monkeypatch.setattr("common.llm.time.sleep", lambda _: None)
     calls = []
 
     def stream(*args, **kwargs):
@@ -641,7 +642,7 @@ def test_reply_retries_before_emitting_text_only(tmp, monkeypatch, interrupted):
         yield "token", "đã xong"
         yield "done", ChatResult(content="đã xong")
 
-    monkeypatch.setattr(client.provider, "stream", stream)
+    monkeypatch.setattr(client, "_stream_chunks", stream)
     events = list(client.stream([{"role": "user", "content": "hỏi"}], max_retries=2))
     if interrupted:
         assert len(calls) == 1 and [kind for kind, _ in events] == ["token", "error"]

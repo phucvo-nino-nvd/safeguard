@@ -6,13 +6,13 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
-from pathlib import Path
 from typing import Any, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
 
 from common.config import ROOT, Config
+from common.store.sqlite import SQLiteStore
 
 
 _ORIG_GET = requests.get
@@ -22,8 +22,6 @@ _ORIG_HEAD = requests.head
 _SESSION_LOCK = threading.Lock()
 _SHARED_SESSION: Optional[requests.Session] = None
 
-_CACHE_INIT_LOCK = threading.Lock()
-_INITIALIZED_CACHE_DBS: set[str] = set()
 _DISK_CACHE_MAX_ROWS = 2000
 
 
@@ -124,63 +122,47 @@ def _disk_cache_enabled(config: Config) -> bool:
     return True
 
 
-def _cache_db_path(config: Config) -> Path:
-    p = Path(config.assistant.db_path)
-    return p if p.is_absolute() else (ROOT / p)
+class _ApiCache(SQLiteStore):
+    _init_lock = threading.Lock()
+    _initialized: set[str] = set()
 
-
-def _open_api_cache_conn(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=5.0, check_same_thread=False)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA busy_timeout=5000")
-    key = str(db_path.resolve())
-    with _CACHE_INIT_LOCK:
-        if key not in _INITIALIZED_CACHE_DBS:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS api_cache (
-                    namespace  TEXT NOT NULL,
-                    cache_key  TEXT NOT NULL,
-                    value      TEXT NOT NULL,
-                    created    REAL NOT NULL,
-                    expires_at REAL,
-                    PRIMARY KEY (namespace, cache_key)
-                )
-                """
+    def _ensure_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS api_cache (
+                namespace  TEXT NOT NULL,
+                cache_key  TEXT NOT NULL,
+                value      TEXT NOT NULL,
+                created    REAL NOT NULL,
+                expires_at REAL,
+                PRIMARY KEY (namespace, cache_key)
             )
-            conn.commit()
-            _INITIALIZED_CACHE_DBS.add(key)
-    return conn
+        """)
+        conn.commit()
 
 
 def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
     if not cache_key or not _disk_cache_enabled(config):
         return None
-    conn: Optional[sqlite3.Connection] = None
     try:
-        conn = _open_api_cache_conn(_cache_db_path(config))
-        row = conn.execute(
-            "SELECT value, expires_at FROM api_cache WHERE namespace=? AND cache_key=?",
-            (namespace, cache_key),
-        ).fetchone()
-        if not row:
-            return None
-        raw_val, exp = row
-        if exp is not None and time.time() >= float(exp):
-            conn.execute(
-                "DELETE FROM api_cache WHERE namespace=? AND cache_key=?",
+        with _ApiCache(ROOT / config.assistant.db_path) as cache:
+            conn = cache.connect()
+            row = conn.execute(
+                "SELECT value, expires_at FROM api_cache WHERE namespace=? AND cache_key=?",
                 (namespace, cache_key),
-            )
-            conn.commit()
-            return None
-        return json.loads(raw_val)
+            ).fetchone()
+            if not row:
+                return None
+            raw_val, exp = row
+            if exp is not None and time.time() >= float(exp):
+                conn.execute(
+                    "DELETE FROM api_cache WHERE namespace=? AND cache_key=?",
+                    (namespace, cache_key),
+                )
+                conn.commit()
+                return None
+            return json.loads(raw_val)
     except (sqlite3.Error, json.JSONDecodeError):
         return None
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def cache_set(
@@ -192,39 +174,29 @@ def cache_set(
 ) -> None:
     if not cache_key or not _disk_cache_enabled(config):
         return
-    conn: Optional[sqlite3.Connection] = None
     now = time.time()
     exp = (now + ttl_seconds) if (ttl_seconds is not None and ttl_seconds > 0) else None
     try:
         payload = json.dumps(value, ensure_ascii=False)
-        conn = _open_api_cache_conn(_cache_db_path(config))
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO api_cache(namespace, cache_key, value, created, expires_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (namespace, cache_key, payload, now, exp),
-        )
-        cnt_row = conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()
-        if cnt_row and cnt_row[0] > _DISK_CACHE_MAX_ROWS:
-            conn.execute("DELETE FROM api_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
-            cnt_row = conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()
-            if cnt_row and cnt_row[0] > _DISK_CACHE_MAX_ROWS:
-                excess = cnt_row[0] - _DISK_CACHE_MAX_ROWS
-                conn.execute(
-                    """
+        with _ApiCache(ROOT / config.assistant.db_path) as cache:
+            conn = cache.connect()
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO api_cache(namespace, cache_key, value, created, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (namespace, cache_key, payload, now, exp),
+            )
+            if conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()[0] > _DISK_CACHE_MAX_ROWS:
+                conn.execute("DELETE FROM api_cache WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+                conn.execute("""
                     DELETE FROM api_cache WHERE rowid IN (
-                        SELECT rowid FROM api_cache ORDER BY created ASC LIMIT ?
+                        SELECT rowid FROM api_cache ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?
                     )
-                    """,
-                    (excess,),
-                )
-        conn.commit()
+                """, (_DISK_CACHE_MAX_ROWS,))
+            conn.commit()
     except sqlite3.Error:
         pass
-    finally:
-        if conn is not None:
-            conn.close()
 
 
 def is_demo_settings_locked() -> bool:

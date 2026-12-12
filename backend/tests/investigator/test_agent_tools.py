@@ -102,14 +102,14 @@ def test_bank_account_offline_then_web(tmp_path, monkeypatch):
 
 
 def test_market_price_and_short_link(tmp_path, monkeypatch):
-    import common.tools.live_intel as li
+    from common.tools import url_reputation
     import common.tools.market_price as mp
 
     monkeypatch.setattr(mp, "web_search", lambda q, c: [
         {"title": f"iPhone 14 cũ {i}", "url": f"https://shop{i}.vn", "snippet": "giá 15.000.000đ"} for i in range(3)])
     out = _tool(_cfg(tmp_path), "check_market_price").invoke({"product": "iPhone 14", "asking_price_vnd": 6000000})
     assert out["status"] == "hit" and out["median_vnd"] == 15000000
-    monkeypatch.setattr(li, "expand_shortlink", lambda url, config: ("no_match", "https://real.example/x"))
+    monkeypatch.setattr(url_reputation, "expand_shortlink", lambda url, config: ("no_match", "https://real.example/x"))
     out = _tool(_cfg(tmp_path), "expand_short_link").invoke({"url": "https://bit.ly/abc"})
     assert out == {"status": "ok", "detail": None, "final_url": "https://real.example/x"}
 

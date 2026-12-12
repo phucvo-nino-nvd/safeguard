@@ -8,8 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from common import config as settings
-from common.llm.internet import PROVIDERS
-from common.llm.main import LlmClient
+from common.llm import PROVIDERS, LlmClient
 from common.schema import AnalysisResult, EmailArtifact, ExtractRequest, FactsVersion, SourceType, TransactionFacts
 from common.store import main as store_main
 from common.store.main import open_session_store

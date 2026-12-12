@@ -193,7 +193,7 @@ def commons_logos(b: dict, logo_dir: Path) -> list[Path]:
 
 
 def detected_logos(b: dict, logo_dir: Path, config: Config) -> list[Path]:
-    from phases.extractor.tools.phish_agent.capture import capture
+    from phases.extractor.tools.phish_agent.agent import capture
     from phases.extractor.tools.phish_agent.preprocess import extract_logo
 
     out = []

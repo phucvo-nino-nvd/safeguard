@@ -13,7 +13,7 @@ from common.tools import vision_inspect
 from phases.extractor import main as extractor_main
 from phases.extractor.preprocess import audio as intake_audio
 from phases.investigator import chat as explainer_main
-from common.llm.internet import InternetClient, wire_messages
+from common.llm import LlmClient, wire_messages
 from tests.mock_llm import MockLlmClient
 from phases.investigator.chat import Assistant, build_memory
 from common.schema import ChatResult
@@ -40,7 +40,7 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
         cloud_vision_model="google/gemini-2.5-flash",
         extract_model="google/gemini-2.5-flash",
     )
-    client = InternetClient(cfg)
+    client = LlmClient(cfg)
     assert client.model_for(["img"]) == "google/gemini-2.5-flash"
     assert client.model_for(None, model_override="google/gemini-2.5-flash") == "google/gemini-2.5-flash"
 

@@ -10,8 +10,8 @@ from common.textutils import fold_vi, match_phrases
 from common.tools.base import BaseAnalyzer
 from common.tools.platform_verify import PlatformVerifyAnalyzer
 from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
-from phases.risk_detection.analyzers.threat_intel import ThreatIntelAnalyzer
-from phases.risk_detection.analyzers.url_analyzer import UrlAnalyzer
+from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
+from phases.risk_detection.url_analyzer import UrlAnalyzer
 from common.tools.web_live import WebLiveAnalyzer
 from common.schema import Check, Finding, Severity
 from common.schema import Fact, TransactionFacts

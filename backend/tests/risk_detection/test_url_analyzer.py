@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from phases.risk_detection.analyzers.url_analyzer import UrlAnalyzer
+from phases.risk_detection.url_analyzer import UrlAnalyzer
 from common.config import Config
 from common.schema import Severity
 from common.schema import UrlItem, EmailArtifact

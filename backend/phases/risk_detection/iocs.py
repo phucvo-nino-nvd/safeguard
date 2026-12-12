@@ -3,12 +3,12 @@ from __future__ import annotations
 from typing import Optional
 
 from common.domains import domain_of_email, is_ip, registered_domain
-from common.schema import IOC
-from common.schema import EmailArtifact
+from common.schema import EmailArtifact, Finding, IOC
 from common.textutils import defang
 
 
-def extract_iocs(artifact: EmailArtifact, reputation: Optional[dict[str, str]] = None) -> list[IOC]:
+def extract_iocs(artifact: EmailArtifact, findings: list[Finding]) -> list[IOC]:
+    reputation = next((f.evidence.get("reputation") for f in findings if f.id == "INTEL_LOOKUPS"), None)
     out: list[IOC] = []
     seen: set[tuple[str, str]] = set()
 
