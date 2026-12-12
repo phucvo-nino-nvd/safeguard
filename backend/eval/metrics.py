@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import random
+import statistics
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Sequence
 
 HERE = Path(__file__).parent
+SYSTEMS = ("codex", "safeguard")
 FLAGGED = {"HIGH_RISK", "SUSPICIOUS"}
 RANK = {"LOW_RISK": 0, "VERIFICATION_REQUIRED": 1, "SUSPICIOUS": 2, "HIGH_RISK": 3}
 
@@ -56,6 +59,56 @@ def auc_ci(y: list[int], s: list[float], n: int = 2000) -> tuple[float, float]:
         aucs.append(roc_auc([y[i] for i in idx], [s[i] for i in idx]))
     aucs.sort()
     return aucs[int(0.025 * n)], aucs[int(0.975 * n)]
+
+
+def f1_interval(y, flags):
+    """Resample the same labeled examples for both systems, preserving class counts."""
+    rng = random.Random(7)
+    groups = [[], []]
+    for label, sg, codex in zip(y, flags["safeguard"], flags["codex"]):
+        groups[label].append((sg, codex))
+    deltas = []
+    for _ in range(2000):
+        neg, pos = (Counter(rng.choices(g, k=len(g))) for g in groups)
+        scores = []
+        for i in (0, 1):
+            tp = sum(n for p, n in pos.items() if p[i])
+            fp = sum(n for p, n in neg.items() if p[i])
+            scores.append(2 * tp / (len(groups[1]) + tp + fp))
+        deltas.append(scores[0] - scores[1])
+    deltas.sort()
+    return [deltas[50], deltas[1950]]
+
+
+def paired_report(cases, results):
+    paired = [c for c in cases if all(results.get((s, c["id"]), {}).get("verdict") in RANK for s in SYSTEMS)]
+    report = {"total": len(cases), "paired": len(paired), "positive": sum(c["y"] for c in paired)}
+    y = [c["y"] for c in paired]
+    correct = {}
+    predictions = {}
+    for system in SYSTEMS:
+        rows = [results[system, c["id"]] for c in paired]
+        verdicts = [r["verdict"] for r in rows]
+        flags = [v in FLAGGED for v in verdicts]
+        predictions[system] = flags
+        correct[system] = {c["id"] for c, flag in zip(paired, flags) if flag == c["y"]}
+        tp, fp, tn, fn = confusion_counts(y, flags)
+        scores = {}
+        if len(set(y)) == 2:
+            scores = precision_recall_f1(tp, fp, tn, fn)
+            scores.update(fpr=fp / (fp + tn), auc=roc_auc(y, [RANK[v] for v in verdicts]))
+        report[system] = {
+            "errors": sum(bool(results.get((system, c["id"]), {}).get("error")) for c in cases),
+            "review": verdicts.count("VERIFICATION_REQUIRED"),
+            "tp": tp, "fp": fp, "tn": tn, "fn": fn, **scores,
+            "median_seconds": statistics.median(r["seconds"] for r in rows) if rows else None,
+        }
+    for system, other in (SYSTEMS, SYSTEMS[::-1]):
+        report[system]["only_correct"] = len(correct[system] - correct[other])
+    if len(set(y)) == 2:
+        report["f1_delta"] = report["safeguard"]["f1"] - report["codex"]["f1"]
+        report["f1_delta_ci95"] = f1_interval(y, predictions)
+    return report
 
 
 def main(split: str = "test") -> None:

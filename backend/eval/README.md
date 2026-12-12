@@ -1,0 +1,51 @@
+# Vietnamese benchmarks
+
+Run from `backend/` with the project virtual environment active. Preparation uses curl and verifies the source files by SHA-256. Generated datasets and predictions stay local.
+
+```sh
+python eval/prepare.py
+python eval/benchmark.py scam --server --summary
+python eval/benchmark.py phishing --server --summary
+```
+
+| Task | Dataset | Positive | Negative |
+| --- | --- | ---: | ---: |
+| Vietnamese Scam Detection | [VI Fraud Bench v2](https://www.kaggle.com/datasets/ngovanhh/vi-fraud-bench-vi/versions/2), three external sets | 772 | 827 |
+| Vietnamese Phishing Detection | [PhishVN v5](https://data.mendeley.com/datasets/b97hxbxtpd/5), official test split, Tín Nhiệm Mạng sources | 486 | 2,584 |
+
+Scam examples include generated dialogues. The 1,700 external rows yield 1,599 unique texts after lowercasing and collapsing whitespace for matching. The runner keeps the original text and reports each source separately. Near duplicates may remain. Check upstream terms before sharing the data.
+
+PhishVN is credited to Thai Nguyen Vu and the upstream sources NCSC Tín Nhiệm Mạng, Chống Lừa Đảo and Tranco ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Preparation drops publisher-listed duplicates and retains only the three Tín Nhiệm Mạng sources. It standardizes schemes to HTTPS because the original scheme reveals collection source.
+
+## Compare SafeGuard with Codex
+
+Both harnesses receive the same cases in content-hash order. Labels and source names are withheld. Predictions require an explicit `--limit N` or `--full` on a paired task. Use `--summary` to read saved results. Running without a task selects the legacy transaction benchmark.
+
+### Server mode
+
+Install `eval/requirements.txt`, Chromium for Playwright and the Codex CLI (0.174.0). Set these variables before starting Python.
+
+| Variable | Purpose |
+| --- | --- |
+| `SEARXNG_URL` | Base URL of a SearXNG instance with JSON search enabled |
+| `VLLM_BASE_URL` | OpenAI-compatible vLLM endpoint ending in `/v1` with Chat Completions and Responses support |
+| `VLLM_API_KEY` | Credential for that vLLM instance |
+
+`--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support images, structured output and tool calls. SafeGuard and Codex share the search backend and temporary cache. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
+
+SafeGuard retains its configured tools. It may visit dataset URLs, so use an isolated environment. Optional offline brand retrieval requires its own local assets. TypeSafe, OCR and reputation services need separate credentials and may incur charges. Check tool availability and spending limits before running. The runner does not enforce a dollar cap.
+
+### Static mode
+
+Omitting `--server` selects the OpenAI API with `OPENAI_API_KEY` and `gpt-6-luna` by default. Predictions incur charges. Codex has no web access. SafeGuard uses the extractor, rules, local domain checks and investigator with the secondary classifier, live web and threat feeds disabled. Phishing measures URL strings only. Use the same mode and `--model` for prediction and reporting.
+
+## Read results
+
+Rerun the command to retry errors and skip completed predictions. `--limit` selects the first N cases. `--summary` includes all saved predictions for the model and dataset. Use a clean run directory after changing prompts or code.
+
+- `runs/<mode>/<model>/<task>-<dataset hash>/predictions.jsonl` stores each attempt. The latest attempt per system and case is used.
+- `report.json` scores completed pairs only. Report paired coverage, errors, F1, recall, false positive rate and median latency together.
+- HIGH_RISK and SUSPICIOUS count as alerts. VERIFICATION_REQUIRED and LOW_RISK count as no alert. The review count tracks VERIFICATION_REQUIRED separately.
+- `f1_delta` is SafeGuard F1 minus Codex F1. Its 95% interval uses 2,000 paired bootstrap resamples stratified by class. An interval spanning zero leaves the direction uncertain. Similar templates may make this interval too narrow.
+
+The historical transaction benchmark still uses `cases.jsonl` and `results.jsonl`. Inspect it with `python eval/benchmark.py --summary` and `python eval/metrics.py`.
