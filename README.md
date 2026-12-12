@@ -131,7 +131,7 @@ to the buyer's question, citing the evidence and explaining what remains uncerta
 | Role | Code | Method | Output |
 | --- | --- | --- | --- |
 | Extractor | [`extractor`](backend/phases/extractor/) | Parsers, OCR, language models, TypeSafe | Transaction facts, supporting quotes, and scam signals |
-| PhishAgent | [`extractor/tools/phish_agent`](backend/phases/extractor/tools/phish_agent/) | Text and vision models, Tavily, optional CLIP retrieval | Target brand and domain check |
+| PhishAgent | [`extractor/tools/phish_agent`](backend/phases/extractor/tools/phish_agent/) | Text and vision models, SearXNG or Tavily, optional CLIP retrieval | Target brand and domain check |
 | Risk Detection | [`risk_detection`](backend/phases/risk_detection/) | Rules, threat feeds, and external lookups | Findings linked to evidence |
 | Investigator | [`investigator`](backend/phases/investigator/) | LangGraph, tools, and quote verification | Case verdict and cited reply |
 
@@ -242,7 +242,7 @@ investigation limit, and retry count.
 | URL reputation | `SAFE_BROWSING_API_KEY`, `URLHAUS_AUTH_KEY`, or `VIRUSTOTAL_API_KEY` |
 | Reverse image search | `GOOGLE_VISION_API_KEY` |
 | Business and address lookup through Google Places | `GOOGLE_PLACE_API_KEY` |
-| PhishAgent page capture and search | `TAVILY_API_KEY`, web search enabled, Playwright, and Chromium |
+| PhishAgent page capture and search | `SEARXNG_URL` or `TAVILY_API_KEY`, web search enabled, Playwright, and Chromium |
 
 To enable PhishAgent page capture, run these commands from the repository root.
 
@@ -274,7 +274,7 @@ and manual feed refreshes on a public demo.
 | Frontend | Next.js 15 App Router, React 18, TypeScript, Clerk |
 | Backend | Python, FastAPI, Uvicorn, Pydantic |
 | Investigation | LangGraph, LangChain, OpenRouter, TypeSafe |
-| Evidence processing | OpenCV, Datalab OCR, Beautiful Soup, Playwright, Tavily |
+| Evidence processing | OpenCV, Datalab OCR, Beautiful Soup, Playwright, SearXNG, Tavily |
 | Storage | SQLite, local media files |
 
 ## Repository layout

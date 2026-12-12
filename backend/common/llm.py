@@ -17,6 +17,8 @@ PROVIDERS = {
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY"),
     "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
 }
+if os.getenv("VLLM_BASE_URL"):
+    PROVIDERS["vllm"] = (os.environ["VLLM_BASE_URL"].rstrip("/"), "VLLM_API_KEY")
 _NO_KEY = "LLM API key missing: set OPENROUTER_API_KEY or OPENAI_API_KEY"
 
 

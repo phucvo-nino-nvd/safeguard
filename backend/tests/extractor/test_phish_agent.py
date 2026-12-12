@@ -199,3 +199,41 @@ def test_prompt_templates_keep_the_paper_placeholders():
 @pytest.mark.parametrize("answer, expected", [("“PayPal”.", "PayPal"), ("Not identifiable", "Not identifiable")])
 def test_brand_answers_are_cleaned(answer, expected):
     assert A._brand(answer) == expected
+
+
+def test_shared_searxng_without_tavily(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from common.config import load_config
+    from common.tools import websearch
+
+    monkeypatch.setenv("SEARXNG_URL", "http://127.0.0.1:18888/")
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("SCOP3_ALLOW_LOCAL_SEARXNG", raising=False)
+    cfg = load_config()
+    cfg.assistant.db_path = str(tmp_path / "db.sqlite")
+    cfg.assistant.allow_web_search = cfg.phish_agent.enabled = True
+    url = "https://www.example.com"
+    calls = []
+    payload = {"results": [{"url": url, "title": "Example"}]}
+
+    def get(endpoint, **kwargs):
+        assert not kwargs["allow_redirects"]
+        calls.append(endpoint)
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+
+    monkeypatch.setattr(websearch, "http_get", get)
+    monkeypatch.setattr(A, "capture", lambda *args: _page(url, shot=None))
+    monkeypatch.setattr(O, "retrieve", lambda *args: [])
+    monkeypatch.setattr(A, "text_brand_extractor", lambda *args: "Example")
+    result = A.detect_url(url, cfg)
+    assert result["decided_by"] == "DC"
+    assert any(step.get("engine") == "searxng" for step in result["trace"])
+    assert websearch.web_search("Example", cfg, limit=cfg.phish_agent.search_k)[0]["url"] == url
+    assert len(calls) == 2
+    payload.update(results=[], unresponsive_engines=[["bing", "timeout"]])
+    with pytest.raises(RuntimeError):
+        N.search("Offline", cfg)
+    cfg.assistant.searxng_url = "http://127.0.0.1:9000"
+    with pytest.raises(RuntimeError):
+        N.search("Wrong port", cfg)
+    assert len(calls) == 3

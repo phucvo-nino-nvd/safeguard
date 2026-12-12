@@ -154,7 +154,8 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
 
 
 def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
-    key = f"v{PROBE_VERSION}:{node['kind']}:{node['value']}"
+    ac = config.assistant
+    key = f"v{PROBE_VERSION}:{ac.web_search_provider}:{ac.searxng_url}:{node['kind']}:{node['value']}"
     cached = cache_get(config, "probe", key)
     if isinstance(cached, dict):
         return cached["result"], [tuple(c) for c in cached["children"]]

@@ -17,20 +17,22 @@ _SNIPPET_RE = re.compile(r'result__snippet[^>]*>(.*?)</a>', re.IGNORECASE | re.D
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
-def web_search(query: str, config: Config) -> list[dict]:
+def web_search(query: str, config: Config, *, limit: int | None = None, strict: bool = False) -> list[dict]:
     ac = config.assistant
     q_norm = " ".join((query or "").split())
-    limit = ac.max_search_results
+    limit = ac.max_search_results if limit is None else limit
     if not q_norm:
         return []
     cache_key = f"{ac.web_search_provider}:{ac.searxng_url}:{limit}:{q_norm.lower()}"
     cached = cache_get(config, "web_search", cache_key)
     if isinstance(cached, list):
         return cached[:limit]
-    if ac.web_search_provider == "searxng" and ac.searxng_url:
+    if ac.web_search_provider == "searxng":
         results, ok = _searxng_raw(q_norm, config, limit)
     else:
         results, ok = _duckduckgo_raw(q_norm, config, limit)
+    if not ok and strict:
+        raise RuntimeError(f"{ac.web_search_provider} search unavailable")
     if ok:
         ttl = 1800.0 if results else 180.0
         cache_set(config, "web_search", cache_key, results, ttl_seconds=ttl)
@@ -53,19 +55,25 @@ def _searxng_host_allowed(host: Optional[str]) -> bool:
 
 def _searxng_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:
     base = config.assistant.searxng_url.rstrip("/")
-    host = urlsplit(base if "://" in base else "http://" + base).hostname
-    if not _searxng_host_allowed(host):
-        return [], False
-    url = f"{base}/search?{urlencode({'q': query, 'format': 'json'})}"
     try:
+        parsed = urlsplit(base)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+            return [], False
+        # Only the exact operator-configured endpoint may bypass private-host filtering.
+        if base != os.getenv("SEARXNG_URL", "").rstrip("/") and not _searxng_host_allowed(parsed.hostname):
+            return [], False
+        url = f"{base}/search?{urlencode({'q': query, 'format': 'json'})}"
         r = http_get(url, timeout=config.web_live.request_timeout, allow_redirects=False,
                      headers={"User-Agent": config.web_live.user_agent})
         r.raise_for_status()
-        results = r.json().get("results") or []
+        payload = r.json()
+        results = payload["results"]
+        if not isinstance(results, list) or (not results and payload.get("unresponsive_engines")):
+            return [], False
+        return [{"title": i.get("title") or "", "url": i["url"], "snippet": i.get("content") or ""}
+                for i in results[:limit]], True
     except Exception:  # noqa: BLE001
         return [], False
-    return [{"title": i.get("title", ""), "url": i.get("url", ""), "snippet": i.get("content", "")}
-            for i in results[:limit]], True
 
 
 def _duckduckgo_raw(query: str, config: Config, limit: int) -> tuple[list[dict], bool]:

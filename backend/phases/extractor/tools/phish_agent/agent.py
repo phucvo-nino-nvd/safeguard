@@ -143,7 +143,7 @@ def run(page: Webpage, config: Config) -> dict:
 
     def check_brand(brand: str) -> Optional[dict]:
         results = union(r_domain, online.search(brand, config))
-        trace.append({"step": "online", "engine": "tavily" if pre.domain else "none",
+        trace.append({"step": "online", "engine": online.engine(config),
                       "domain_query": pre.domain, "brand_query": brand, "results": len(results)})
         match = domain_checker(pre.domain, results, r_offl)
         trace.append({"step": "DC", "match": match})
@@ -211,7 +211,9 @@ def detect_url(url: str, config: Config) -> dict:
         return {"status": "not_checked", "detail": "PhishAgent đang tắt"}
     if not config.assistant.allow_web_search:
         return {"status": "not_checked", "detail": "tìm web đang tắt"}
-    if not os.environ.get("TAVILY_API_KEY"):
+    if online.engine(config) == "searxng" and not config.assistant.searxng_url:
+        return {"status": "not_checked", "detail": "PhishAgent cần SEARXNG_URL"}
+    if online.engine(config) == "tavily" and not os.environ.get("TAVILY_API_KEY"):
         return {"status": "not_checked", "detail": "PhishAgent cần tìm web (TAVILY_API_KEY)"}
     page = capture(url, config)
     if page is None:

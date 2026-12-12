@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from common.runtime import TTLCache, http_post, prepare_vision_image
 from common.config import Config
+from common.llm import PROVIDERS
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
 
@@ -48,9 +49,13 @@ def _parse_json_reply(content: str) -> ProductVisionReport:
 
 
 def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
-    key = os.environ.get("OPENROUTER_API_KEY")
+    provider = "vllm" if config.assistant.backend == "vllm" else "openrouter"
+    if provider not in PROVIDERS:
+        return {"status": "not_checked", "detail": "thiếu VLLM_BASE_URL"}
+    base, key_name = PROVIDERS[provider]
+    key = os.environ.get(key_name)
     if not key:
-        return {"status": "not_checked", "detail": "thiếu OPENROUTER_API_KEY"}
+        return {"status": "not_checked", "detail": f"thiếu {key_name}"}
 
     if sha256:
         hit = _cache.get(sha256)
@@ -78,7 +83,7 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
 
     try:
         r = http_post(
-            "https://openrouter.ai/api/v1/chat/completions",
+            f"{base}/chat/completions",
             headers={
                 "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
@@ -89,12 +94,12 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
         if r.status_code in (401, 403):
             return {
                 "status": "tool_error",
-                "detail": f"OpenRouter từ chối API key (HTTP {r.status_code})",
+                "detail": f"{provider} từ chối API key (HTTP {r.status_code})",
             }
         if r.status_code == 429:
             return {
                 "status": "tool_error",
-                "detail": "OpenRouter giới hạn tần suất (HTTP 429)",
+                "detail": f"{provider} giới hạn tần suất (HTTP 429)",
             }
         r.raise_for_status()
         raw_content = r.json()["choices"][0]["message"]["content"]

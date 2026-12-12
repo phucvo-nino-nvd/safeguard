@@ -173,6 +173,8 @@ def load_config() -> Config:
     for env, field in _ENV_MODELS.items():
         if os.getenv(env):
             assistant[field] = os.environ[env]
+    if url := os.getenv("SEARXNG_URL"):
+        assistant.update(web_search_provider="searxng", searxng_url=url.rstrip("/"))
     return Config.model_validate({**data, "assistant": assistant})
 
 

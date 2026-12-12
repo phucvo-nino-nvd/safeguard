@@ -5,6 +5,11 @@ from urllib.parse import urlparse
 
 from common.config import Config
 from common.runtime import cache_get, cache_set, http_post
+from common.tools.websearch import web_search
+
+
+def engine(config: Config) -> str:
+    return "searxng" if config.assistant.web_search_provider == "searxng" else "tavily"
 
 
 def _tavily(query: str, k: int, config: Config) -> list[dict]:
@@ -25,9 +30,12 @@ def search(query: str, config: Config) -> list[dict]:
     k = config.phish_agent.search_k
     if not query:
         return []
-    if not os.environ.get("TAVILY_API_KEY"):
-        raise RuntimeError("PhishAgent needs web search: set TAVILY_API_KEY")
-    raw = _tavily(query, k, config)
+    if engine(config) == "searxng":
+        raw = web_search(query, config, limit=k, strict=True)
+    else:
+        if not os.environ.get("TAVILY_API_KEY"):
+            raise RuntimeError("PhishAgent needs web search: set TAVILY_API_KEY")
+        raw = _tavily(query, k, config)
     return [{"title": x["title"], "snippet": x["snippet"], "domain": urlparse(x["url"]).netloc} for x in raw]
 
 
