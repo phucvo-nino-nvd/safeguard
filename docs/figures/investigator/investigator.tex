@@ -1,0 +1,93 @@
+% Build with pdflatex investigator.tex
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{tgheros}
+\usepackage{fontawesome5}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\definecolor{module}{HTML}{E0E4E9}
+\definecolor{core}{HTML}{FBE9E2}
+\definecolor{stage}{HTML}{AC4031}
+\definecolor{edge}{HTML}{873021}
+\definecolor{low}{HTML}{00895B}
+\definecolor{suspicious}{HTML}{B86200}
+\definecolor{high}{HTML}{CE1636}
+\begin{document}
+\begin{tikzpicture}[
+  x=1pt,y=1pt, font=\sffamily\fontsize{10}{12}\selectfont,
+  every node/.style={align=center,inner sep=0pt},
+  io/.style={draw,rounded corners=7pt,line width=.9pt,dash pattern=on 4pt off 2.5pt},
+  box/.style={fill=module,rounded corners=4pt,minimum height=31pt},
+  ai/.style={circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=18pt},
+  operation/.style={ellipse,fill=stage,draw=edge,text=white,line width=.65pt,
+               minimum width=82pt,minimum height=47pt},
+  flow/.style={-{Stealth[length=4.6pt,width=4.2pt]},line width=.82pt},
+  optional/.style={flow,dash pattern=on 3.2pt off 2.7pt},
+  reference/.style={flow,draw=blue!55!teal,densely dotted,line width=1.1pt},
+  note/.style={font=\sffamily\fontsize{9}{11}\selectfont}
+]
+% load_case and rule_signals assemble the case for the planner.
+\node[io,minimum width=80pt,minimum height=74pt] (input) at (40,0)
+  {Evidence\\[4pt]Rule findings\\[4pt]Prior checks};
+\node[above=5pt] at (input.north) {Case inputs};
+\node[box,minimum width=83pt,minimum height=40pt] (load) at (143,0)
+  {Load case\\and signals};
+\draw[flow] (input)--(load);
+\node[box,minimum width=128pt,minimum height=40pt] (memory) at (130,95)
+  {Session memory\\[2pt]\footnotesize Prior analysis and tool calls};
+
+\fill[core,rounded corners=9pt] (201,-36) rectangle (733,44);
+\node[note] at (466,35) {Investigator core};
+\node[operation] (plan) at (254,0) {Plan\\actions};
+\node[box,minimum width=83pt,minimum height=39pt] (tools) at (360,0)
+  {Run selected\\tools};
+\node[operation] (summary) at (466,0) {Summarize\\results};
+\node[operation] (develop) at (572,0) {Develop\\analysis};
+\node[operation] (judge) at (678,0) {Judge\\risk};
+\draw[reference] (memory.east) to[out=0,in=90] (plan.112);
+\foreach \block in {plan,summary,develop,judge}
+  \node[ai] at ([xshift=-3pt,yshift=4pt]\block.north west) {\faRobot};
+\draw[flow] (load)--(plan);
+\draw[flow] (plan)--(tools);
+\draw[flow] (tools)--(summary);
+\draw[flow] (summary)--(develop);
+\draw[flow] (develop)--(judge);
+
+% Only a round with new actions can return NOT_ENOUGH_INFO.
+\draw[optional,rounded corners=23pt] (plan.north)--(254,88)-|(judge.north);
+\node[note] at (466,101) {No new tool calls $\rightarrow$ final judgment};
+\draw[optional,rounded corners=23pt] (judge.south)--(678,-114)-|(plan.south);
+\node[note] at (466,-126) {More evidence needed after tool use $\cdot$ Up to 6 rounds};
+\node[box,minimum width=188pt,minimum height=38pt] (registry) at (466,-75)
+  {Available tools\\[2pt]\footnotesize Web, URLs, accounts, prices, VietQR, places};
+\draw[reference] (registry.west) to[out=180,in=-90] (tools.south);
+
+% verify is deterministic. Only reasons with matching quotations survive.
+\node[box,minimum width=98pt,minimum height=45pt] (verify) at (800,0)
+  {Verify quotes\\and enforce\\risk thresholds};
+\draw[flow] (judge)--(verify);
+\node[box,minimum width=186pt,minimum height=46pt] (floors) at (819,92)
+  {Minimum risk levels\\[2pt]\footnotesize Critical rule $\rightarrow$ High risk\\\footnotesize Reputation hit $\rightarrow$ At least suspicious};
+\draw[reference] (floors.south) to[out=-90,in=90] (verify.north);
+\node[rounded corners=7pt,fill=black!4,minimum width=139pt,minimum height=84pt] (out) at (940,0) {};
+\foreach \y/\shadecolor/\symbolname/\verdict in {
+  30/low/\faCheckCircle/Low risk,
+  15/suspicious/\faExclamationCircle/Suspicious,
+  0/high/\faTimesCircle/High risk,
+  -15/black!75/\faQuestionCircle/Verification required}{
+  \node[text=\shadecolor] at (885,\y) {\large\symbolname};
+  \node[anchor=west,text=\shadecolor] at (896,\y) {\bfseries\verdict};
+}
+\draw[black!18] (879,-25)--(1001,-25);
+\node[note] at (940,-33) {Cited reasons $\cdot$ Tools used};
+\node[above=5pt] at (out.north) {Verified result};
+\draw[flow] (verify)--(out);
+\node[box,minimum width=154pt,minimum height=38pt] (gate) at (919,-100)
+  {Transfer guidance\\[2pt]\footnotesize Stop, use caution or verify and cap};
+\draw[optional] (out.south) to[out=-90,in=90] (gate.north);
+\node[note,anchor=east] at (880,-54) {Transfer signals present};
+
+\draw[flow] (12,-76)--(43,-76) node[right=6pt,note] {Main flow};
+\draw[optional] (12,-94)--(43,-94) node[right=6pt,note] {Conditional flow};
+\draw[reference] (12,-112)--(43,-112) node[right=6pt,note,text=black] {Reference data};
+\end{tikzpicture}
+\end{document}

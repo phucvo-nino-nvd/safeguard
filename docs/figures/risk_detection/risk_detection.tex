@@ -1,0 +1,75 @@
+% Build with pdflatex risk_detection.tex
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{tgheros}
+\usepackage{fontawesome5}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\definecolor{module}{HTML}{BDEBD3}
+\definecolor{core}{HTML}{ECE4FF}
+\definecolor{stage}{HTML}{C5ACFA}
+\definecolor{edge}{HTML}{7650BA}
+\begin{document}
+\begin{tikzpicture}[
+  x=1pt,y=1pt, font=\sffamily\fontsize{10}{12}\selectfont,
+  every node/.style={align=center,inner sep=0pt},
+  io/.style={draw,rounded corners=7pt,line width=.9pt,dash pattern=on 4pt off 2.5pt},
+  box/.style={fill=module,rounded corners=4pt,minimum height=31pt},
+  operation/.style={ellipse,fill=stage,draw=edge,line width=.65pt,
+               minimum width=70pt,minimum height=44pt},
+  flow/.style={-{Stealth[length=4.6pt,width=4.2pt]},line width=.82pt},
+  optional/.style={flow,dash pattern=on 3.2pt off 2.7pt},
+  note/.style={font=\sffamily\fontsize{9}{11}\selectfont}
+]
+% Per-item results may already exist from ingestion.
+\node[io,minimum width=85pt,minimum height=82pt] (input) at (43,0)
+  {Evidence\\[5pt]Extracted facts\\[5pt]Scam signals};
+\node[above=5pt] at (input.north) {Case inputs};
+\node[box,minimum width=121pt,minimum height=60pt] (checks) at (167,0)
+  {Evidence checks\\[3pt]\footnotesize URLs and scam patterns\\\footnotesize Platform and web checks\\\footnotesize Threat intelligence};
+\draw[flow] (input)--(checks);
+\node[box,minimum width=110pt,minimum height=38pt] (cached) at (103,98)
+  {Cached evidence\\results};
+\draw[optional] (cached.south) to[out=-90,in=90] (checks.north);
+\node[note,anchor=west] at (157,68) {If still valid};
+
+\fill[core,rounded corners=9pt] (246,-34) rectangle (600,42);
+\node[note,anchor=east] at (591,33) {Risk detection core};
+\node[operation] (rules) at (294,0) {Apply case\\rules};
+\node[operation] (combine) at (380,0) {Combine\\findings};
+\node[operation] (dedup) at (466,0) {Remove\\duplicates};
+\node[operation] (locate) at (552,0) {Link to\\sources};
+\draw[flow] (checks)--(rules);
+\draw[flow] (rules)--(combine);
+\draw[flow] (combine)--(dedup);
+\draw[flow] (dedup)--(locate);
+
+% The account and price checks share one deadline.
+\node[box,minimum width=106pt,minimum height=38pt] (bank) at (309,98)
+  {Bank account\\reputation};
+\node[box,minimum width=106pt,minimum height=38pt] (price) at (451,98)
+  {Market price\\comparison};
+\draw[optional] (bank.south) to[out=-90,in=125] (combine.125);
+\draw[optional] (price.south) to[out=-90,in=55] (combine.55);
+\node[note] at (380,68) {Parallel\\lookups};
+
+\node[box,minimum width=145pt,minimum height=46pt] (facts) at (174,-74.5)
+  {Transaction data\\[2pt]\footnotesize Deposits, VietQR, seller claims\\\footnotesize Scam signals $\geq 0.70$};
+\draw[flow] (input.south) to[out=-90,in=180] (facts.west);
+\draw[flow] (facts.east) to[out=0,in=-90] (rules.south);
+\node[box,minimum width=118pt,minimum height=39pt] (web) at (492,-78)
+  {Web exploration results\\[2pt]\footnotesize Linked pages and images};
+\draw[optional] (web.west) to[out=180,in=-90] (combine.south);
+
+\node[io,minimum width=96pt,minimum height=82pt] (out) at (669,0)
+  {Risk findings\\[4pt]Source quotes\\[4pt]Check results\\[4pt]Missing facts};
+\node[above=5pt] at (out.north) {Case assessment};
+\draw[flow] (locate)--(out);
+\node[box,minimum width=96pt,minimum height=39pt] (agent) at (669,-78) {Investigator};
+\node[circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=20pt]
+  at ([xshift=3pt,yshift=-3pt]agent.north west) {\faRobot};
+\draw[flow] (out)--(agent);
+
+\draw[flow] (592,107)--(623,107) node[right=6pt,note] {Main flow};
+\draw[optional] (592,90)--(623,90) node[right=6pt,note] {Conditional flow};
+\end{tikzpicture}
+\end{document}

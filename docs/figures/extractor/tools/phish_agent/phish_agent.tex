@@ -1,0 +1,97 @@
+% Build with pdflatex phish_agent.tex
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{tgheros}
+\usepackage{fontawesome5}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\definecolor{module}{HTML}{BADCF8}
+\definecolor{core}{HTML}{FFE4EB}
+\definecolor{stage}{HTML}{FFAFC3}
+\definecolor{edge}{HTML}{C94F76}
+\begin{document}
+\begin{tikzpicture}[
+  x=1pt,y=1pt, font=\sffamily\fontsize{10}{12}\selectfont,
+  every node/.style={align=center,inner sep=0pt},
+  io/.style={draw,rounded corners=7pt,line width=.9pt,dash pattern=on 4pt off 2.5pt},
+  box/.style={fill=module,rounded corners=4pt,minimum height=31pt},
+  ai/.style={circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=18pt},
+  operation/.style={ellipse,fill=stage,draw=edge,line width=.65pt,
+               minimum width=91pt,minimum height=49pt},
+  flow/.style={-{Stealth[length=4.6pt,width=4.2pt]},line width=.82pt},
+  optional/.style={flow,dash pattern=on 3.2pt off 2.7pt},
+  reference/.style={flow,draw=blue!55!teal,densely dotted,line width=1.1pt},
+  note/.style={font=\sffamily\fontsize{9}{11}\selectfont}
+]
+% agent.run() starts after a successful page capture.
+\node[io,minimum width=66pt,minimum height=65pt] (page) at (33,0)
+  {URL\\[3pt]HTML\\[3pt]Screenshot};
+\node[above=5pt] at (page.north) {Captured page};
+\node[box,minimum width=100pt,minimum height=45pt] (pre) at (140,0)
+  {Preprocessing\\[2pt]\footnotesize Text and domain\\\footnotesize Logo if available};
+\draw[flow] (page)--(pre);
+
+\fill[core,rounded corners=9pt] (210,-36) rectangle (714,44);
+\node[note] at (401,33) {PhishAgent core};
+\node[operation] (text) at (265,0) {Brand from\\URL and text\\\footnotesize TBE};
+\node[box,minimum width=102pt,minimum height=40pt] (search) at (401,0)
+  {Tavily search\\[2pt]\footnotesize Domain + brand};
+\node[operation] (domain) at (535,0) {Domain\\match?\\\footnotesize DC};
+\node[operation] (brand) at (658,0) {Brand\\mentioned?\\\footnotesize TBC};
+\node[io,minimum width=75pt,minimum height=37pt] (hit) at (788,0)
+  {Phishing\\\footnotesize hit};
+\draw[flow] (pre)--(text);
+\draw[flow] (text)--(search) node[midway,above=4pt,note] {Brand};
+\draw[flow] (search)--(domain);
+\draw[flow] (domain)--(brand) node[midway,above=4pt,note] {No};
+\draw[flow] (brand)--(hit) node[midway,above=4pt,note] {Yes};
+
+% Offline entries inform the text model and both verification steps.
+\node[box,minimum width=142pt,minimum height=48pt] (kb) at (71,103)
+  {Legitimate brands (offline)\\[2pt]\footnotesize Names, aliases, logos\\\footnotesize and official domains};
+\node[box,minimum width=137pt,minimum height=48pt] (clip) at (248,103)
+  {CLIP retrieval\\[2pt]\footnotesize Match page text and optional\\\footnotesize logo to brand records};
+\node[ai] at ([xshift=3pt,yshift=-3pt]clip.north west) {\faRobot};
+\draw[reference] (kb)--(clip);
+\draw[optional] (pre.north) to[out=90,in=-90] (clip.210);
+\draw[reference] (clip.305) to[out=-90,in=90] (text.north);
+\node[note,anchor=west] at (274,60) {Up to 5 candidates};
+\draw[reference,rounded corners=14pt] (clip.east) -| (brand.north);
+\draw[reference] (535,103)--(domain.north);
+\fill[blue!55!teal] (535,103) circle (1.7pt);
+\node[note] at (421,114) {Top matching brand records};
+\node[note,anchor=east] at (529,67) {Official domains};
+\node[note,anchor=east] at (652,67) {Names, aliases\\and domains};
+\draw[flow] (716,121)--(743,121) node[right=5pt,note] {Main flow};
+\draw[optional] (716,103)--(743,103) node[right=5pt,note] {Conditional flow};
+\draw[reference] (716,85)--(743,85) node[right=5pt,note,text=black] {Reference data};
+
+% Image-based identification is a fallback, not a second text query.
+\node[operation] (image) at (265,-100) {Brand from\\screenshot\\\footnotesize IBE};
+\node[io,minimum width=68pt,minimum height=37pt] (none) at (120,-100)
+  {No flag\\\footnotesize ok};
+\draw[optional] (text)--(image) node[midway,left=5pt,note] {No brand};
+\draw[optional] (image)--(none) node[midway,above=4pt,note] {No brand};
+\draw[optional] (image.east) to[out=0,in=-90] (search.220);
+\node[note] at (334,-75) {Brand};
+
+\node[io,minimum width=68pt,minimum height=37pt] (known) at (535,-100)
+  {No flag\\\footnotesize ok};
+\draw[flow] (domain)--(known) node[midway,right=5pt,note] {Yes};
+
+% Only the initial text-based pass can trigger a screenshot recheck.
+\node[operation] (retry) at (658,-100) {Recheck\\screenshot};
+\node[io,minimum width=68pt,minimum height=37pt] (miss) at (788,-100)
+  {No flag\\\footnotesize ok};
+\coordinate (split) at (658,-48);
+\draw[line width=.82pt] (brand.south)--(split) node[midway,right=5pt,note] {No};
+\fill (split) circle (1.6pt);
+\draw[optional] (split)--(retry.north) node[midway,left=5pt,note] {First text pass};
+\draw[optional,rounded corners=12pt] (split)-|(miss.north);
+\node[note] at (738,-39) {IBE or second pass};
+\draw[optional] (retry)--(miss) node[midway,above=4pt,note] {Same or\\unknown};
+\draw[optional,rounded corners=20pt] (retry.south)--(658,-151)-|(search.320);
+\node[note] at (541,-140) {Retry once with new brand and prior domain results};
+\foreach \block in {text,image,brand,retry}
+  \node[ai] at ([xshift=-3pt,yshift=5pt]\block.north west) {\faRobot};
+\end{tikzpicture}
+\end{document}

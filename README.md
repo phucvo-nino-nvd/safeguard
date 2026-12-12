@@ -1,146 +1,299 @@
-# SafeGuard v2 — Lá chắn AI Phòng chống Lừa đảo Chuyển khoản Trước Bước Thanh toán
+<div align="center">
+  <img src="frontend/public/favicon.svg" width="88" height="88" alt="SafeGuard">
+  <h1>SafeGuard</h1>
+</div>
 
-[![License](https://img.shields.io/badge/License-Apache--2.0-22d3ee?style=flat-square)](LICENSE)
+<p align="center">
+  <b>A Vietnamese-language assistant for checking a transaction before sending money.</b>
+  SafeGuard reads the conversation, checks the seller's claims against the available evidence,
+  and shows which messages, links, or parts of a screenshot support its assessment.
+</p>
 
-> **SafeGuard v2** là trợ lý điều tra và cổng phòng vệ trước khi chuyển tiền (**Pre-Transfer Risk Gate**) giúp người dùng cá nhân tự bảo vệ mình trong **60 giây quyết định** trước các bẫy cọc, lừa đảo đặt phòng, giả danh cuộc gọi hối chuyển khoản và thao túng tâm lý qua VietQR, ảnh chụp chat, tin rao bán và file ghi âm.
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.12%2B-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white" alt="Python 3.12+">
+  <img src="https://img.shields.io/badge/api-FastAPI-009688?style=flat-square&amp;logo=fastapi&amp;logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/web-Next.js%2015-000000?style=flat-square&amp;logo=next.js&amp;logoColor=white" alt="Next.js 15">
+  <img src="https://img.shields.io/badge/auth-Clerk-6C47FF?style=flat-square&amp;logo=clerk&amp;logoColor=white" alt="Clerk">
+  <img src="https://img.shields.io/badge/llm-OpenRouter-6467F2?style=flat-square" alt="OpenRouter">
+  <img src="https://img.shields.io/badge/agent-LangGraph-1C3C3C?style=flat-square&amp;logo=langgraph&amp;logoColor=white" alt="LangGraph">
+</p>
 
----
+## Workflow
 
-## 1. Bài toán & Triết lý Kiến trúc: *"Agent kết luận — Luật giữ khuôn"*
+[![SafeGuard workflow from a user request through extraction, risk detection, and investigation to a cited reply](docs/figures/overview.svg)](docs/figures/overview.pdf)
 
-Các hình thức lừa đảo chuyển khoản hiện đại (bẫy cọc hàng giá rẻ, giả mạo resort/khách sạn, giả danh shipper/cơ quan chức năng) hoạt động theo cơ chế **"cướp trong sự đồng thuận"**: kẻ gian dùng áp lực thời gian và cô lập kênh giao dịch để đẩy nạn nhân tự tay bấm chuyển tiền trước khi kịp kiểm chứng.
 
-SafeGuard v2 giải quyết triệt để vấn đề **AI ảo giác (hallucination)** và **báo oan (false positive)** bằng 3 nguyên tắc thiết kế cứng:
+## Overview and Core Value Proposition
 
-1. **Agent điều tra là nguồn kết luận duy nhất, luật deterministic giữ khuôn:**
-   - SafeGuard là harness lấy **agent investigator (LangGraph)** làm lõi: agent đọc toàn bộ bằng chứng, tự chọn tool để tra tiếp (link, số tài khoản, địa chỉ, giá thị trường…) rồi đưa ra một trong bốn mức kết luận kèm lý do có trích dẫn, không chấm điểm số.
-   - Luật trong `phases/risk_detection` **không tự chấm điểm**: chúng tạo finding có trích dẫn (đòi cọc trước, lệch tiền VietQR, link độc hại…) làm tín hiệu cho agent, và bước `verify` giữ mức sàn — có finding *critical* thì không thấp hơn `HIGH_RISK`, tool tra cứu báo trúng thì không thấp hơn `SUSPICIOUS`, lý do nào không trích được nguyên văn thì bị loại.
-   - Mọi `ManipulationCue` thuộc **6 chiến thuật thao túng tâm lý** (`artificial_scarcity`, `time_pressure`, `channel_isolation`, `authority_spoof`, `unverified_upfront`, `cross_evidence_contradiction`) do AI trích xuất đều phải vượt qua bộ kiểm chứng nguyên văn (**grounding verification**) trên văn bản gốc và tự động loại bỏ lời nói của chính người mua (`[right]`).
-   - Agent kết luận 1 trong 4 mức:
-     - `HIGH_RISK` (Rủi ro cao — Banner `STOP — DỪNG CHUYỂN TIỀN`)
-     - `SUSPICIOUS` (Đáng ngờ — Banner `CAUTION`)
-     - `VERIFICATION_REQUIRED` (Cần kiểm chứng thêm — Banner `CAUTION`)
-     - `LOW_RISK` (Rủi ro thấp — Banner `VERIFY_AND_CAP`, vẫn khuyến nghị kiểm chứng đối chiếu)
-   - Khi agent không chạy được (thiếu API key, lỗi mạng), thẻ chỉ hiện các dấu hiệu tra được và ghi rõ **chưa có kết luận** — không có kết luận dự phòng bằng luật.
-2. **Tuyệt đối không có nhãn "An toàn tuyệt đối":** Ngay cả khi kết luận là rủi ro thấp (ví dụ cửa hàng uy tín), hệ thống không bao giờ khẳng định "An toàn 100%" mà luôn cung cấp checklist kiểm tra thực tế để người dùng không chủ quan.
-3. **Bảo vệ quyền riêng tư theo thiết kế (Privacy-by-Design):** Tích hợp bộ che giấu dữ liệu nhạy cảm **PII Masker** (`backend/common/masking.py`), và nút **Tìm kiếm web** (🌐 trong ô chat, giống ChatGPT/Claude) quyết định trợ lý có được tra cứu bên ngoài hay không.
+A buyer finds a phone on a familiar marketplace. The seller asks for a 500,000 VND deposit
+within ten minutes to hold it. The buyer can inspect the phone tomorrow. Even if the listing
+is on the marketplace's official domain, who will receive the deposit, and what protection
+does the buyer have if the seller disappears?
 
----
+SafeGuard treats the listing, the seller's messages, and the payment QR code as evidence in
+one case. It can compare the amount in the chat with the amount encoded in the QR code,
+check the recipient account against available reports, and point out where the seller set
+the deadline. The buyer can inspect the original wording behind each finding.
 
-## 2. Kiến trúc Hệ thống End-to-End
+The case stays open in the conversation. A follow-up question can reuse the saved assessment.
+When the buyer adds a new message or payment request, SafeGuard updates the facts and
+reassesses the transaction.
 
-```mermaid
-flowchart TD
-    A["1. Đa phương thức đầu vào (Text, URL, Ảnh chat/Group FB, Ảnh sản phẩm, Ảnh VietQR, Audio/Mic)"] --> B["2. Intake & Tiền xử lý (OpenCV, VietQR EMVCo TLV, Audio STT <=15MB, PII Masker)"]
-    B --> C1["OCR: Datalab"]
-    B --> C2["Detectors: VietQR ~45 BIN, Market Price DuckDuckGo, Vision Inspect VLM"]
-    B --> C3["Lookups: Threat Intel 2 tầng SQLite + Web Search, Channel Profile FB"]
-    C1 --> X["3. Explore: dò đệ quy link & ảnh (độ sâu 2, tối đa 20 node) khi bật Tìm kiếm web"]
-    X --> D["4. Grounded AI Extractor (6 chiến thuật Social Engineering + Lọc [right] + Grounding)"]
-    C2 --> D
-    C3 --> D
-    D --> G["5. Risk detection: finding có trích dẫn, tra STK & giá thị trường (không chấm điểm)"]
-    G --> E["6. Agent investigator (LangGraph + tools) -> HIGH_RISK / SUSPICIOUS / VERIFICATION_REQUIRED / LOW_RISK + lý do"]
-    E --> V["7. Guardrail verify: mức sàn từ finding critical & tool hit, bỏ lý do không trích dẫn được"]
-    V --> F1["Pre-Transfer Gate: STOP / CAUTION / VERIFY_AND_CAP"]
-    V --> F3["Call-Shield 0ms Offline & Hồ sơ 15 phút vàng (/assess/{id}/report)"]
-```
+## Key Features
 
----
+- **Evidence from several sources.** Paste a chat or URL, upload an email or screenshot, or
+  attach a call recording. SafeGuard can read Vietnamese text, transcribe audio, and decode VietQR.
+- **Risk highlights at the source.** Hover over a marked phrase, link, or screenshot region to
+  see which rule it triggered. Follow a citation in the reply to inspect the supporting evidence.
+- **Checks beyond the listing.** Depending on the available tools, SafeGuard can search for
+  earlier uses of a product photo, compare prices, look up a business, and check a site's identity.
+- **Follow-up questions.** Ask what is still uncertain or add evidence to the same case.
+  The fact extractor can reuse earlier facts whose quotes still match the evidence.
 
-## 3. 7 Năng lực Cốt lõi & Tuyến Giao diện Thực tế
+## How one case travels through the system
 
-### 7 Năng lực Cốt lõi (`backend/`)
-1. **Nạp & Giải mã Đa phương thức:** Nhận đồng thời văn bản hội thoại, URL, ảnh chụp chat/tin đăng, ảnh sản phẩm (tag `"Sản phẩm"`), ảnh VietQR và file ghi âm/thu âm trực tiếp (`.mp3`, `.wav`, `.m4a`, `.ogg`, `.webm` `<= 15MB` tại `backend/phases/extractor/preprocess/audio.py`).
-2. **VietQR EMVCo TLV Offline Decoder (`backend/common/vietqr.py`):** Giải mã chuẩn QR thanh toán Việt Nam mà **không cần mạng**, hỗ trợ **~45 BIN ngân hàng & ví điện tử** (Vietcombank, Techcombank, MB Bank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay...), tự động phát hiện **lệch số tiền nhúng trong QR so với lời rao/thỏa thuận**.
-3. **OpenCV + OCR đa tầng & AI Vision Inspect (`vision_inspect.py`):** Tiền xử lý ảnh OpenCV, đọc chữ qua Datalab OCR; soi ngoại trang sản phẩm và phát hiện thiếu góc chụp quan trọng (ví dụ tem đáy máy/serial).
-4. **Định giá Thị trường Tự động (`market_price.py`):** Tra cứu giá tham chiếu qua DuckDuckGo có bộ lọc loại bỏ phụ kiện/linh kiện rác để phát hiện bẫy giá rẻ bất thường.
-5. **Threat Intel 2 tầng & Thẩm định Kênh (`threat_intel`, `channel_profile`):** Đối chiếu STK/SĐT/URL/domain trên SQLite local + Web Search; thẩm định độ tin cậy của Group/Profile Facebook qua ảnh chụp (ngày lập nhóm, lịch sử tương tác).
-6. **Phân tích 6 Chiến thuật Thao túng Tâm lý có Grounding:** Tự động bóc tách lời dụ dỗ có bằng chứng trích dẫn nguyên văn và tô sáng trực tiếp trên vùng OCR.
-7. **Phòng vệ Chủ động (Pre-Transfer Gate + Active Copilot + Call-Shield + 15 Phút Vàng):** Chặn chuyển tiền bằng cảnh báo hành động, cung cấp câu hỏi gài bẫy ngược 1-click copy, lá chắn cuộc gọi hối cọc 0ms offline, và quy trình ứng cứu khẩn cấp khi đã lỡ chuyển tiền.
+To try the phone example, paste the seller's message into **Bằng chứng** (Evidence) and
+your question into **Tin nhắn** (Message).
 
-### Các Tuyến Giao diện Thực tế (`frontend/app/(common)/`)
+| Field | Example |
+| --- | --- |
+| Evidences | Chuyển cọc 500.000 đồng trong 10 phút để anh giữ máy nhé. Mai em qua xem máy. |
+| Messages | Mình có nên chuyển khoản trước khi xem máy không? |
 
-| Route / Thành phần | Chức năng trên Giao diện |
-| :--- | :--- |
-| **`/`** | Trang chủ: tạo vụ mới & nạp đa phương tiện (Text, URL, Ảnh chụp chat, Ảnh sản phẩm, Ảnh VietQR, Ghi âm/Mic). |
-| **`/case/[id]`** | Xem vùng đáng ngờ trên ảnh, URL hoặc đoạn hội thoại và hỏi trợ lý về bằng chứng của vụ việc. |
-| **Floating Top-right Button** | Nút nổi **"Đang bị gọi hối cọc!"** trên mọi trang (`CallShieldDrawer` chạy **0ms offline**): 3 câu hỏi kiểm chứng đọc ngay khi nghe máy + 3 câu thoái thác cúp máy trong 10 giây + CTA ghi âm. |
-| **`/privacy`** | Công tắc: Tìm kiếm web (tìm/đọc trang, tra link, STK, giá, địa điểm, ảnh trùng), Cloud OCR (Datalab), Ghi nhớ hội thoại (SQLite). |
-| **`/settings`** | Chọn nhà cung cấp LLM (OpenRouter/OpenAI), mô hình chính và mô hình vision. |
+New evidence goes through three phases. A question without case evidence can go straight
+to the Investigator's chat assistant, as can a follow-up when the saved assessment is current.
 
----
+### Extractor
 
-## 4. Hướng dẫn Cài đặt & Chạy
+[![The Extractor preprocesses evidence, explores links when enabled, verifies quotes, merges facts, and classifies scam patterns](docs/figures/extractor/extractor.svg)](docs/figures/extractor/extractor.pdf)
 
-### Lưu ý quan trọng về Dependencies
-- **File `requirements.txt` ở thư mục gốc** được giữ gọn nhẹ để build Cloud trên **Railway**.
-- Đọc chữ trong ảnh chỉ dùng **Datalab** (cần `DATALAB_API_KEY`).
+[Preprocessing](backend/phases/extractor/preprocess/) turns each input into text and source
+references. The [Extractor](backend/phases/extractor/main.py) records the 500,000 VND deposit
+separately from the price of the phone and keeps the quote that supports it.
 
-### A. Chạy trên Windows (PowerShell)
+If the buyer adds a QR code, `extract_session()` can send just the new evidence to the fact
+extraction model and merge the result with the earlier facts. The
+[scam classifier](backend/common/tools/scam_judge.py) reviews the entire case because the
+deposit request and the payment instructions may appear in different messages.
 
-```powershell
-# 1. Cài đặt Backend (từ thư mục gốc của repo)
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+#### PhishAgent
 
-# 2. Cấu hình biến môi trường: tạo backend\.env từ backend\.env.example (cần OPENROUTER_API_KEY hoặc OPENAI_API_KEY)
-cd backend
-uvicorn api.router:app --reload --port 8765
+[![PhishAgent identifies the target brand, searches for the domain and brand separately, and checks for impersonation](docs/figures/extractor/tools/phish_agent/phish_agent.svg)](docs/figures/extractor/tools/phish_agent/phish_agent.pdf)
 
-# 3. Cài đặt & chạy Frontend (ở terminal PowerShell mới, tại thư mục gốc)
-cd frontend
-npm install
-npm run dev
-```
+[PhishAgent](backend/phases/extractor/tools/phish_agent/agent.py) is an optional tool inside
+[URL exploration](backend/phases/extractor/explore.py). If the buyer adds a listing URL and
+web search is enabled, PhishAgent can identify the brand from the URL and page text. A local
+index of legitimate brands, when available, supplies up to five candidates based on the
+page text and an optional logo. If the text model cannot identify a brand, the vision model
+examines the full screenshot.
 
-### B. Chạy trên macOS / Linux (Bash)
+PhishAgent searches separately for the domain and the brand. A domain match ends the check
+without a flag. If the references mention the brand but the domain is missing, PhishAgent
+flags possible impersonation. An inconclusive check can trigger one screenshot review and
+a new search if the brand changes. The seller's payment request still goes through Risk Detection.
+
+### Risk Detection
+
+[![Risk Detection combines individual checks with transaction rules and links the findings to their sources](docs/figures/risk_detection/risk_detection.svg)](docs/figures/risk_detection/risk_detection.pdf)
+
+[Transaction rules](backend/phases/risk_detection/rules.py) consider the deposit, the
+ten-minute deadline, and the timing of the inspection together. The phase combines these
+findings with available account, price, and URL checks, removes duplicates, and links each
+finding to its source. The [evidence map](frontend/features/report/evidence-map.tsx) uses
+those links to highlight the relevant parts of the conversation.
+
+### Investigator
+
+[![The Investigator chooses tools, evaluates their results, verifies supporting quotes, and returns a verdict](docs/figures/investigator/investigator.svg)](docs/figures/investigator/investigator.pdf)
+
+The [Investigator](backend/phases/investigator/main.py) decides which questions still need
+checking. It can run tools, review their results, and plan another round if the evidence is
+insufficient. The default limit is six rounds. Before returning a verdict, `verify()` checks
+quotes against the evidence and tool results. A critical rule finding sets the verdict to
+**High risk**.
+
+The four outcomes are **Low risk**, **Verification required**, **Suspicious**, and **High risk**.
+The Investigator's chat assistant streams the answer
+to the buyer's question, citing the evidence and explaining what remains uncertain.
+
+## Roles
+
+| Role | Code | Method | Output |
+| --- | --- | --- | --- |
+| Extractor | [`extractor`](backend/phases/extractor/) | Parsers, OCR, language models, TypeSafe | Transaction facts, supporting quotes, and scam signals |
+| PhishAgent | [`extractor/tools/phish_agent`](backend/phases/extractor/tools/phish_agent/) | Text and vision models, Tavily, optional CLIP retrieval | Target brand and domain check |
+| Risk Detection | [`risk_detection`](backend/phases/risk_detection/) | Rules, threat feeds, and external lookups | Findings linked to evidence |
+| Investigator | [`investigator`](backend/phases/investigator/) | LangGraph, tools, and quote verification | Case verdict and cited reply |
+
+## Data stores
+
+By default, the backend keeps its runtime data in `backend/common/store/data/`.
+
+| Store | Kind | Contents |
+| --- | --- | --- |
+| `sessions.sqlite` | SQLite | Conversations, attachments, fact versions, assessments, and shared API cache |
+| `threat_intel.sqlite` | SQLite | Indicators from threat feeds and community reports |
+| `agent_memory.sqlite` | SQLite | LangGraph checkpoints for investigations |
+| `sessions_media/` | Files | Uploaded images referenced by case attachments |
+| `settings.json` | JSON | Settings shared across the deployment |
+
+Deleting a conversation can leave entries in the shared cache and investigation checkpoints.
+The [database schema](docs/db-schema.md) documents the tables and deletion behavior in Vietnamese.
+
+## API
+
+Next.js forwards `/api/*` to FastAPI and attaches a Clerk session token. The table uses
+backend paths. For example, the browser calls `/api/assistant/chat` for `POST /assistant/chat`.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /healthz` | Check the API and SQLite connection. |
+| `GET /assistant/status` | Inspect model availability, permissions, and enabled tools. |
+| `GET/POST /assistant/sessions` | List or create cases. |
+| `GET/PATCH/DELETE /assistant/session/{session_id}` | Read, rename, or delete a case. |
+| `POST /cases/{session_id}/evidence` | Add a file, URL, or text to a case. |
+| `POST /extract`, `GET /extract/{session_id}` | Extract facts or read earlier versions. |
+| `GET /assess/{session_id}` | Retrieve the current assessment or run a new one. |
+| `GET /assess/{session_id}/stream` | Stream progress and the assessment as server-sent events. |
+| `GET /assess/{session_id}/report` | Render the case as an HTML report. |
+| `POST /assistant/chat` | Stream the assistant's reply and activity. |
+| `POST /analyze`, `POST /scan/url`, `POST /scan/image` | Analyze an individual item outside the case workflow. |
+| `GET /feeds/status`, `POST /feeds/update`, `POST /feeds/report` | Inspect feeds, refresh them, or report an indicator. |
+| `GET/PATCH /settings` | Read or update shared settings. |
+
+The standalone `/scan/url` route runs URL analyzers directly. To include PhishAgent, submit
+the URL as case evidence with web search enabled and PhishAgent configured.
+
+## Local development
+
+Use Python 3.12 or newer, Node.js 24 or newer, and npm. FastAPI listens on port 8765 and
+Next.js on port 3000. The commands below use a macOS or Linux shell.
 
 ```bash
-# 1. Cài đặt Backend (từ thư mục gốc của repo)
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+git clone https://github.com/phucvo-nino-nvd/safeguard.git
+cd safeguard
+```
 
+Start each step from the repository root.
+
+**1. Environment**
+
+```bash
+cp backend/.env.example backend/.env
+cp frontend/.env.local.example frontend/.env.local
+```
+
+Set `OPENROUTER_API_KEY` in `backend/.env` for the default models. Add `CLERK_SECRET_KEY`
+to that file and set the same key in `frontend/.env.local`. Set
+`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` in the frontend file using the same Clerk application.
+
+Without the Clerk secret, the local backend accepts unauthenticated requests. Keep it on
+loopback. Use fictional evidence for testing because cloud models and enabled tools can
+receive text, images, audio, and URLs.
+
+**2. Backend**
+
+```bash
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -r requirements.txt
 cd backend
-uvicorn api.router:app --reload --port 8765
+.venv/bin/python -m uvicorn api.router:app --reload --host 127.0.0.1 --port 8765
+```
 
-# 2. Cài đặt & chạy Frontend (terminal mới, tại thư mục gốc)
+**3. Frontend**
+
+In a second terminal, start the web app and open [localhost:3000](http://localhost:3000).
+
+```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
----
+**4. Tests**
 
-## 5. Kiến trúc Triển khai Production & Kiểm thử
+```bash
+(cd backend && CLERK_SECRET_KEY='' .venv/bin/python -m pytest -q)
+(cd frontend && npm test && npm run typecheck)
+```
 
-### Triển khai Vercel + Railway
-- **Frontend (`Next.js 14.2`, `React 18.3`, `TypeScript 5.6`):** Triển khai trên **Vercel** (`https://safeguard-foru.vercel.app/`), sử dụng CSS Modules và font chữ self-hosted tại `public/fonts/` để đảm bảo tải nhanh và ổn định.
-- **Backend (`FastAPI` + `uvicorn` + `sqlite3`):** Triển khai trên **Railway** sử dụng `requirements.txt` ở thư mục gốc.
+The backend test command clears the Clerk secret for that process only. The
+[evaluation directory](backend/eval/) contains example cases, a benchmark runner, and metrics.
 
-### Baseline Chất lượng & Kiểm thử
-- **Backend (`pytest`):** **325+ automated tests** kiểm chứng các detector, VietQR decoder, grounding checker, các mức sàn của `verify` và API endpoints.
-- **Frontend (`node --test`, TypeScript & Build):** **20 frontend unit tests** (`node --test`) + kiểm tra kiểu tĩnh `tsc --noEmit` + `next build`.
-- **Evaluation Harness (`backend/eval/`):** `cases.jsonl` (các ca scam/legit), `benchmark.py` (chạy SafeGuard và Codex, ghi `results.jsonl`), `metrics.py` (AUC, recall, FPR, precision, F1):
-  ```bash
-  cd backend
-  python eval/benchmark.py --systems safeguard,codex --split test
-  python eval/metrics.py test
-  ```
+### Optional integrations
 
----
+Add provider keys to `backend/.env` and restart FastAPI. The
+[configuration file](backend/common/config.yaml) sets the default models, tool permissions,
+investigation limit, and retry count.
 
-## 6. Nguồn mở & Công nghệ
+| Capability | Configuration |
+| --- | --- |
+| Screenshot OCR and text locations | `DATALAB_API_KEY` with cloud OCR enabled |
+| URL reputation | `SAFE_BROWSING_API_KEY`, `URLHAUS_AUTH_KEY`, or `VIRUSTOTAL_API_KEY` |
+| Reverse image search | `GOOGLE_VISION_API_KEY` |
+| Business and address lookup through Google Places | `GOOGLE_PLACE_API_KEY` |
+| PhishAgent page capture and search | `TAVILY_API_KEY`, web search enabled, Playwright, and Chromium |
 
-### 1. Giấy phép & Kế thừa Nguồn mở
-- **Giấy phép dự án:** Phát hành theo **Apache License 2.0** ([`LICENSE`](LICENSE)).
-- **Kế thừa & Tham khảo:** Kế thừa kiến trúc nền tảng phân tích từ dự án mã nguồn mở **Scop3** và tham khảo bộ tri thức/nhận diện lừa đảo tiếng Việt từ **ScamSach** (**MIT License**).
+To enable PhishAgent page capture, run these commands from the repository root.
 
-### 2. Công nghệ & Thư viện Sử dụng
-- **Backend:** `FastAPI`, `uvicorn`, `pydantic`, `requests`, `pyyaml`, `python-multipart`, `python-dotenv`, `opencv-python-headless`, `dnspython`, `tldextract`, `datalab-python-sdk`, `sqlite3`.
-- **Frontend:** `Next.js 14.2`, `React 18.3`, `TypeScript 5.6`, CSS Modules, self-hosted fonts (`public/fonts/`).
+```bash
+backend/.venv/bin/python -m pip install playwright
+backend/.venv/bin/python -m playwright install chromium
+```
 
-### 3. Public Threat Feeds (`backend/common/threat_feeds.py`)
-- **Threat Feeds công khai:** `OpenPhish`, `Phishing.Database`, `Phishunt`, `PhishStats`, `ChongLuaDao-Phishing-Blocklist`, `Tranco Top-1M`, và đặc tả chuẩn **VietQR EMVCo / NAPAS247**.
+For offline retrieval, install the CLIP dependencies listed in [requirements.txt](requirements.txt)
+and use the [brand index builder](backend/phases/extractor/tools/phish_agent/build_bkb.py)
+to populate `backend/common/data/phish_agent/bkb.jsonl`. Logo detection also needs Detectron2,
+its configuration, and model weights. The repository does not include the index or weights.
+[PhishAgentConfig](backend/common/config.py) defines their paths.
+
+## Deployment
+
+[Railway](railway.json) starts the API with [`backend/start.sh`](backend/start.sh) and checks
+`/healthz`. Set `CLERK_SECRET_KEY` on the backend and mount persistent storage at
+`backend/common/store/data/` to retain cases across deployments.
+
+Deploy the frontend as a Next.js app with `API_PROXY_TARGET` set to the backend origin.
+Set `DEMO_LOCK_GLOBAL_SETTINGS=true` on the backend to disable changes to shared settings
+and manual feed refreshes on a public demo.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 15 App Router, React 18, TypeScript, Clerk |
+| Backend | Python, FastAPI, Uvicorn, Pydantic |
+| Investigation | LangGraph, LangChain, OpenRouter, TypeSafe |
+| Evidence processing | OpenCV, Datalab OCR, Beautiful Soup, Playwright, Tavily |
+| Storage | SQLite, local media files |
+
+## Repository layout
+
+```text
+.
+├── backend/
+│   ├── api/                      # FastAPI entry point, authentication, feeds
+│   ├── phases/
+│   │   ├── extractor/            # Preprocessing, web exploration, fact extraction
+│   │   │   └── tools/phish_agent/ # Brand and domain checks
+│   │   ├── risk_detection/       # Analyzers, transaction rules, reports
+│   │   └── investigator/         # Investigation graph, tools, chat
+│   ├── common/                   # Configuration, shared tools, schemas, storage
+│   ├── eval/                     # Benchmark cases and metrics
+│   └── tests/                    # Backend tests
+├── frontend/
+│   ├── app/                      # Pages and layouts
+│   ├── features/                 # Composer, conversation, activity, evidence map
+│   ├── shared/api/               # API client and event streams
+│   └── middleware.ts             # Clerk session handling
+├── docs/
+│   ├── figures/                  # Workflow diagrams and TikZ sources
+│   └── db-schema.md              # SQLite schema
+├── railway.json                  # Backend deployment
+└── requirements.txt              # Python dependencies
+```
+
+## License
+
+SafeGuard is licensed under the [Apache License 2.0](LICENSE). The web app uses
+[Fluent UI System Icons](frontend/LICENSE.fluentui-system-icons) under their own license.

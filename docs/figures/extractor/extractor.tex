@@ -1,0 +1,81 @@
+% Build with pdflatex extractor.tex
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{tgheros}
+\usepackage{fontawesome5}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\definecolor{module}{HTML}{ADE3E6}
+\definecolor{core}{HTML}{FFE596}
+\definecolor{stage}{HTML}{FFB875}
+\definecolor{edge}{HTML}{D76838}
+\begin{document}
+\begin{tikzpicture}[
+  x=1pt,y=1pt, font=\sffamily\fontsize{10}{12}\selectfont,
+  every node/.style={align=center,inner sep=0pt},
+  io/.style={draw,rounded corners=7pt,line width=.9pt,dash pattern=on 4pt off 2.5pt},
+  box/.style={fill=module,rounded corners=4pt,minimum height=31pt},
+  ai/.style={circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=20pt},
+  operation/.style={ellipse,fill=stage,draw=edge,line width=.65pt,
+               minimum width=70pt,minimum height=44pt},
+  flow/.style={-{Stealth[length=4.6pt,width=4.2pt]},line width=.82pt},
+  optional/.style={flow,dash pattern=on 3.2pt off 2.7pt},
+  note/.style={font=\sffamily\fontsize{9}{11}\selectfont}
+]
+% Direct evidence and the optional URL branch meet at the same junction.
+\node[io,minimum width=58pt,minimum height=82pt] (input) at (29,0)
+  {Text\\URL\\Image\\Audio\\Email};
+\node[above=5pt] at (input.north) {Input};
+\node[box,minimum width=101pt,minimum height=48pt] (pre) at (134,0)
+  {Preprocessing\\[2pt]\footnotesize OCR, VietQR, ASR\\\footnotesize Text and URL parsing};
+\node[circle,draw,line width=.8pt,minimum size=12pt] (all) at (214,0) {};
+\draw[line width=.8pt] (all.north)--(all.south) (all.west)--(all.east);
+\draw[flow] (input)--(pre);
+\draw[flow] (pre)--(all);
+
+\node[box,minimum width=118pt,minimum height=38pt] (web) at (214,98)
+  {Web exploration\\[2pt]\footnotesize Depth $\leq 2$, up to 20 probes};
+\node[box,minimum width=109pt,minimum height=38pt] (url) at (77,98)
+  {PhishAgent\\and page review};
+\node[box,minimum width=115pt,minimum height=38pt] (img) at (352,98)
+  {Visual inspection\\Reverse image search};
+\draw[optional] (url)--(web);
+\draw[optional] (img)--(web);
+\draw[optional] (pre.north) to[out=90,in=-90] (web.210);
+\node[note,anchor=east] at (132,52) {URLs with web\\search enabled};
+\draw[optional] (web.south)--(all.north);
+\node[note,anchor=west] at (220,57) {Web evidence};
+
+% extract() validates the model's quotes before merging the previous version.
+\fill[core,rounded corners=9pt] (264,-34) rectangle (604,42);
+\node[note,anchor=east] at (595,33) {Extractor core};
+\node[operation] (extract) at (311,0) {Extract\\facts (LLM)};
+\node[operation] (ground) at (393,0) {Verify\\quotes};
+\node[operation] (merge) at (475,0) {Merge\\facts};
+\node[operation] (norm) at (557,0) {Normalize\\values};
+\draw[flow] (all)--(extract) node[midway,above=5pt,note,xshift=-6pt] {New\\evidence};
+\draw[flow] (extract)--(ground);
+\draw[flow] (ground)--(merge);
+\draw[flow] (merge)--(norm);
+
+\node[io,minimum width=88pt,minimum height=82pt] (out) at (673,0)
+  {Transaction\\facts\\[4pt]Source quotes\\[4pt]Scam signals};
+\node[above=5pt] at (out.north) {Output};
+\draw[flow] (norm)--(out);
+\node[box,minimum width=88pt,minimum height=38pt] (prior) at (475,98) {Previous\\facts};
+\draw[optional] (out.135) .. controls (602,85) and (595,98) .. (prior.east);
+\node[note] at (582,106) {Next extraction};
+\draw[optional] (prior)--(merge);
+
+% judge_scams() uses the entire evidence set, independently of the fresh subset.
+\node[box,minimum width=115pt] (judge) at (434,-82) {Scam classification};
+\foreach \block in {url,img,judge}
+  \node[ai] at ([xshift=3pt,yshift=-3pt]\block.north west) {\faRobot};
+\node[ai] at ([xshift=-2pt,yshift=3pt]extract.north west) {\faRobot};
+\draw[flow] (all.south) .. controls (214,-82) and (270,-82) .. (judge.west);
+\draw[flow] (judge.east) .. controls (610,-82) and (673,-82) .. (out.south);
+\node[note] at (321,-69) {All evidence};
+\node[note] at (558,-69) {Scam signals};
+\draw[flow] (10,-71)--(41,-71) node[right=6pt,note] {Main flow};
+\draw[optional] (10,-88)--(41,-88) node[right=6pt,note] {Conditional flow};
+\end{tikzpicture}
+\end{document}

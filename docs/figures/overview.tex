@@ -1,0 +1,83 @@
+% Build with pdflatex overview.tex
+\documentclass[tikz,border=9pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{tgheros}
+\usepackage{fontawesome5}
+\usetikzlibrary{arrows.meta,shapes.geometric}
+\begin{document}
+\begin{tikzpicture}[
+  x=1pt,y=1pt,font=\sffamily\fontsize{11}{13}\selectfont,
+  every node/.style={align=center,inner sep=0pt},
+  io/.style={draw,rounded corners=7pt,line width=.9pt,dash pattern=on 4pt off 2.5pt,
+             minimum height=86pt,minimum width=101pt},
+  stage/.style={ellipse,minimum width=113pt,minimum height=37pt,line width=.7pt,
+                font=\sffamily\bfseries\fontsize{11}{13}\selectfont},
+  ai/.style={circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=19pt},
+  flow/.style={-{Stealth[length=5pt,width=4.5pt]},line width=.9pt},
+  optional/.style={flow,dash pattern=on 3.2pt off 2.7pt},
+  data/.style={flow,draw=blue!55!teal,densely dotted,line width=1.1pt},
+  note/.style={font=\sffamily\fontsize{10}{12}\selectfont}
+]
+\node[io] (input) at (51,0) {Question\\[4pt]URL or text\\[4pt]Image or audio\\[4pt]Email};
+\node[above=6pt] at (input.north) {User request};
+
+% Use the same colors as each detailed module diagram.
+\foreach \id/\x/\bg/\fg/\edge/\title/\first/\second in {
+  extract/212/FFE596/FFB875/D76838/Extractor/Read the evidence/Extract and merge facts,
+  risk/416/ECE4FF/C5ACFA/7650BA/Risk detection/Apply transaction rules/Check external sources}{
+  \definecolor{panel}{HTML}{\bg}
+  \definecolor{fillcolor}{HTML}{\fg}
+  \definecolor{stroke}{HTML}{\edge}
+  \node[fill=panel,rounded corners=9pt,minimum width=146pt,minimum height=94pt] (\id) at (\x,0) {};
+  \node[stage,fill=fillcolor,draw=stroke] (\id-title) at (\x,15) {\title};
+  \node[note] at (\x,-22) {\first\\[2pt]\second};
+}
+\node[ai] at ([xshift=-3pt,yshift=2pt]extract-title.north west) {\faRobot};
+\draw[flow] (input)--(extract);
+\draw[flow] (extract)--(risk) node[midway,above=5pt,note] {Facts};
+
+% PhishAgent is invoked within URL exploration.
+\definecolor{phish}{HTML}{FFAFC3}
+\definecolor{phishEdge}{HTML}{C94F76}
+\node[stage,fill=phish,draw=phishEdge] (phish) at (212,116) {PhishAgent};
+\node[ai] at ([xshift=-3pt,yshift=2pt]phish.north west) {\faRobot};
+\draw[optional] (phish.222 |- extract.north)--(phish.222);
+\node[note,anchor=east] at (170,73) {URL with web\\search enabled};
+\draw[data] (phish.318)--(phish.318 |- extract.north);
+\node[note,anchor=west] at (253,73) {Brand and\\domain check};
+
+% Both case investigation and the streamed reply belong to the Investigator.
+\definecolor{investigator}{HTML}{FBE9E2}
+\definecolor{brick}{HTML}{AC4031}
+\definecolor{brickEdge}{HTML}{873021}
+\definecolor{support}{HTML}{E0E4E9}
+\node[fill=investigator,rounded corners=9pt,minimum width=324pt,minimum height=94pt] (agent) at (709,0) {};
+\node[below=7pt] at (agent.north) {\textbf{Investigator}};
+\node[stage,fill=brick,draw=brickEdge,text=white,minimum height=49pt] (judge) at (620,-8)
+  {Assess risk\\and verify quotes};
+\node[ai] at ([xshift=-3pt,yshift=3pt]judge.north west) {\faRobot};
+\node[fill=support,rounded corners=6pt,minimum width=111pt,minimum height=49pt] (reply) at (802,-8)
+  {\textbf{Chat assistant}\\[4pt]\small Stream the answer};
+\node[ai] at ([xshift=3pt,yshift=-3pt]reply.north west) {\faRobot};
+\draw[flow] (risk)--(agent) node[midway,above=5pt,note] {Findings};
+\draw[flow] (judge)--(reply) node[midway,above=5pt,note] {Verdict};
+\node[io,minimum width=119pt] (out) at (954,0)
+  {Live activity\\[5pt]Evidence highlights\\[5pt]Reply with citations};
+\node[above=6pt] at (out.north) {Conversation};
+\draw[flow] (reply.east)--(out.west |- reply.east);
+\node[fill=black!9,rounded corners=6pt,minimum width=152pt,minimum height=42pt] (map) at (686,116)
+  {\textbf{Evidence map}\\[3pt]\small Highlight risk at the source};
+\draw[data,rounded corners=21pt] (risk.north)|-(map.west);
+\node[note] at (520,128) {Flagged text, images and links};
+\draw[data,rounded corners=21pt] (map.east)-|(out.138);
+
+\draw[optional,rounded corners=26pt] ([xshift=18pt]input.south)--(69,-97)-|(reply.south);
+\node[note] at (435.5,-84) {Answer directly if the case has no evidence or the saved assessment is still valid};
+\draw[optional,rounded corners=26pt] (out.south)--(954,-144)-|([xshift=-18pt]input.south);
+\node[note] at (493.5,-131) {Ask a follow-up question or add evidence to the same case};
+
+\draw[flow] (4,133)--(33,133) node[right=6pt,note] {Main flow};
+\draw[optional] (4,115)--(33,115) node[right=6pt,note] {Conditional flow};
+\draw[data] (4,97)--(33,97) node[right=6pt,note,text=black] {Reference data};
+\end{tikzpicture}
+\end{document}
