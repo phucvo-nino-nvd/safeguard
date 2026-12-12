@@ -6,7 +6,7 @@ import { checkArt } from '../pipeline/graph.ts';
 export type Outcome = 'done' | 'error' | 'stopped';
 type Action = { label: string; icon: IconName };
 type Step = Action & { target?: string; detail?: string };
-export type Activity = { steps: Step[]; outcome?: Outcome; seconds?: number };
+export type Activity = { steps: Step[]; thinking?: boolean; outcome?: Outcome; seconds?: number };
 
 const STAGES: Record<string, Action> = {
 	extracting: { label: 'Trích dữ kiện từ bằng chứng', icon: 'scan' },
@@ -77,7 +77,7 @@ export function recordActivity(caseId: string, publish: (a: Activity) => void) {
 	const start = Date.now();
 	const steps: Step[] = [];
 	const pending = new Map<string, number[]>();
-	const emit = () => publish({ steps: [...steps] });
+	const emit = () => publish({ steps: [...steps], thinking: steps.at(-1) === STAGES.thinking });
 	const step = (action: Action) => {
 		steps.push(action);
 		emit();

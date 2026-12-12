@@ -59,10 +59,38 @@ function upload(label: Evidence, key: 'file' | 'url' | 'text', value: string | F
 	return { label, form };
 }
 
+function prepareInput(text: string, evidence: string, files: File[]) {
+	const uploads = files.map(f => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
+	let message = text;
+	if (text && URLISH.test(text)) {
+		evidence = [evidence, text].filter(Boolean).join('\n');
+		message = '';
+	} else if (text) {
+		const links = (text.match(/https?:\/\/\S+/gi) ?? []).map(l => l.replace(/[),.;!?]+$/, ''));
+		for (const l of new Set(links)) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
+		if (links.length) message = text.replace(/https?:\/\/\S+/gi, '').trim();
+	}
+	const lines = evidence.split('\n').map(l => l.trim()).filter(Boolean);
+	if (lines.length && lines.every(l => URLISH.test(l))) {
+		for (const l of lines) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
+	} else if (lines.length) {
+		uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', evidence));
+	}
+	return { message, uploads };
+}
+
 export function Thread({ caseId }: { caseId: string }) {
 	const { status, reloadCases } = useShell();
 	const toast = useToast();
-	const [items, setItems] = useState<Item[] | null>(null);
+	const [items, setItems] = useState<Item[] | null>(() => {
+		const pending = peekHandoff(caseId);
+		if (!pending) return null;
+		const { message, uploads } = prepareInput(pending.text, pending.evidence, pending.files);
+		return [
+			{ kind: 'me', id: 0, text: message, evidence: uploads.map(u => u.label) },
+			{ kind: 'activity', id: 1, activity: { steps: [] } },
+		];
+	});
 	const [attachments, setAttachments] = useState<Attachment[]>([]);
 	const sources = useMemo(() => citationSources(attachments, (id, format) => evidenceFileUrl(caseId, id, format)), [attachments, caseId]);
 	const [failed, setFailed] = useState('');
@@ -144,13 +172,14 @@ export function Thread({ caseId }: { caseId: string }) {
 		setFailed('');
 		setAssessErr('');
 		if (handoff) {
-			const t = setTimeout(() => {
-				if (!takeHandoff(caseId)) return;
+			// Let Strict Mode clean up its first effect before consuming the prompt.
+			queueMicrotask(() => {
+				if (!live || !takeHandoff(caseId)) return;
 				ready.current = handoff.ready;
 				show([{ session: handoff.session, messages: [], attachments: [] }, null]);
 				void send(handoff.text, handoff.evidence, handoff.files);
 			});
-			return () => clearTimeout(t);
+			return () => { live = false; };
 		}
 		if (hit) show(hit);
 		else setItems(null);
@@ -181,7 +210,7 @@ export function Thread({ caseId }: { caseId: string }) {
 		if (follow.current) end.current?.scrollIntoView({ block: 'end' });
 	}, [items]);
 
-	async function runExtractAndScore(cid: number, run: Run, signal: AbortSignal, log: Recorder, extractNow = !!statusRef.current?.available): Promise<boolean> {
+	async function runExtractAndScore(cid: number, run: Run, signal: AbortSignal, log: Recorder, extractNow = statusRef.current?.available !== false): Promise<boolean> {
 		const stop = () => {
 			if (run.extract.phase !== 'done') run.extract = { phase: 'done', st: 'off' };
 			patchCheck(cid, { run: snapshotRun(run), running: false, stopped: true });
@@ -274,7 +303,6 @@ export function Thread({ caseId }: { caseId: string }) {
 				});
 			});
 		};
-		log.step({ label: 'Gửi câu hỏi đến trợ lý', icon: 'paper-plane-right-fill' });
 		add({ kind: 'bot', id: bid, text: '', ask: message, turn, done: false });
 		let outcome: Outcome = 'done';
 		let terminal = false;
@@ -315,6 +343,8 @@ export function Thread({ caseId }: { caseId: string }) {
 		};
 		try {
 			await ready.current;
+			signal.throwIfAborted();
+			log.step({ label: 'Gửi câu hỏi đến trợ lý', icon: 'paper-plane-right-fill' });
 			await streamChat(caseId, message, handle, signal, edit);
 			if (!terminal) throw new Error('Mất kết nối trước khi nhận đủ phản hồi.');
 		} catch (e) {
@@ -336,22 +366,13 @@ export function Thread({ caseId }: { caseId: string }) {
 	async function send(text: string, evidence: string, files: File[]) {
 		mutated.current = true;
 		setAssessErr('');
-		const uploads = files.map((f) => upload({ name: f.name, kind: fileKind(f) }, 'file', f));
-		let message = text;
-		if (text && URLISH.test(text)) {
-			evidence = [evidence, text].filter(Boolean).join('\n');
-			message = '';
-		} else if (text) {
-			const links = (text.match(/https?:\/\/\S+/gi) ?? []).map((l) => l.replace(/[),.;!?]+$/, ''));
-			for (const l of new Set(links)) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
-			if (links.length) message = text.replace(/https?:\/\/\S+/gi, '').trim();
-		}
-		const lines = evidence.split('\n').map((l) => l.trim()).filter(Boolean);
-		if (lines.length && lines.every((l) => URLISH.test(l))) for (const l of lines) uploads.push(upload({ name: l, kind: 'url' }, 'url', l));
-		else if (lines.length) uploads.push(upload({ name: 'Đoạn chữ dán vào', kind: 'text' }, 'text', evidence));
-		if (!statusRef.current?.available) message = '';
+		const input = prepareInput(text, evidence, files);
+		const uploads = input.uploads;
+		// The first prompt can arrive before the background status request finishes.
+		const available = statusRef.current?.available !== false;
+		let message = available ? input.message : '';
 		const bubble = message || undefined;
-		if (!message && uploads.length && statusRef.current?.available) message = 'Đánh giá giúp tôi giao dịch này dựa trên các bằng chứng vừa gửi.';
+		if (!message && uploads.length && available) message = 'Đánh giá giúp tôi giao dịch này dựa trên các bằng chứng vừa gửi.';
 		follow.current = true;
 		add({ kind: 'me', id: newId(), text: bubble, evidence: uploads.map((u) => u.label), turn: message ? turns.current : undefined });
 		const ctl = new AbortController();
@@ -481,9 +502,9 @@ export function Thread({ caseId }: { caseId: string }) {
 			</>
 		);
 
-	const bot =items?.slice(Math.max(0, items.findLastIndex((x) => x.kind === 'me'))).findLast((x): x is BotItem => x.kind === 'bot');
+	const bot = items?.slice(Math.max(0, items.findLastIndex((x) => x.kind === 'me'))).findLast((x): x is BotItem => x.kind === 'bot');
 	const lastBot = bot?.id;
-	const offline = !status?.available;
+	const offline = status?.available === false;
 
 	return (
 		<>

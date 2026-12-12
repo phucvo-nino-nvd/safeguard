@@ -1,10 +1,11 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useToast } from '@/components/toast';
 import { Composer } from '@/features/composer/composer';
 import { Header, Stage, useShell } from '@/features/shell/shell';
 import { handOff } from '@/features/thread/handoff';
+import { Thread } from '@/features/thread/thread';
 import { errorText } from '@/lib/format';
 import { createCase } from '@/shared/api/client';
 import s from '@/features/thread/thread.module.css';
@@ -12,9 +13,12 @@ import s from '@/features/thread/thread.module.css';
 const titleOf = (text: string, evidence: string, files: File[]) => (text.split('\n')[0] || evidence.split('\n')[0] || files[0]?.name || 'Vụ mới').slice(0, 60);
 
 export default function HomePage() {
-	const router = useRouter();
+	const path = usePathname();
 	const toast = useToast();
 	const { upsertCase } = useShell();
+	// A newly created case shares this client tree until a full navigation or reload.
+	const caseId = path.match(/^\/case\/([a-f0-9]{16})$/)?.[1];
+	if (caseId) return <Thread key={caseId} caseId={caseId} />;
 
 	const start = (text: string, evidence: string, files: File[]) => {
 		const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
@@ -24,7 +28,7 @@ export default function HomePage() {
 		ready.catch((e) => toast(errorText(e)));
 		handOff({ session, ready, text, evidence, files });
 		upsertCase(session);
-		router.push(`/case/${id}`);
+		window.history.pushState(null, '', `/case/${id}`);
 	};
 
 	return (

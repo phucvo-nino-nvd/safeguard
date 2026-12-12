@@ -19,6 +19,11 @@
 .status { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--dim); }
 .check:empty, .bot:empty { display: none; }
 .activity { min-width: 0; color: var(--muted); font-size: 13px; }
+.thinking { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; color: var(--muted); }
+.thinking svg { color: var(--lit); width: 16px; height: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+	.thinking svg, .activity[data-running] summary span { animation: skelPulse 1.4s ease-in-out infinite; }
+}
 .activity summary { display: flex; align-items: center; gap: 8px; min-height: 32px; width: fit-content; cursor: pointer; list-style: none; border-radius: 4px; }
 .activity summary::-webkit-details-marker { display: none; }
 .activity summary:hover, .activity summary:focus-visible { color: var(--fg); }
