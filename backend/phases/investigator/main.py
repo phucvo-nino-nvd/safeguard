@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Sequence
+from typing import Any
+from uuid import uuid4
 
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -14,19 +15,28 @@ from langgraph.types import RetryPolicy
 from openai import APIConnectionError, APIResponseValidationError, APIStatusError
 from pydantic import BaseModel
 
-from phases.risk_detection.main import assess_case, rule_steps, transfer_gate
 from common.config import ROOT, Config
 from common.llm import PROVIDERS
-from phases.investigator.context import (DEVELOP_PROMPT, JUDGE_PROMPT, PLAN_PROMPT, SUMMARIZE_PROMPT,
-                                         VERDICT_CLASSES, VERDICT_PROMPT)
-from phases.investigator.schema import AgentJudgment, AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
 from common.runtime import drain_steps
-from phases.extractor.main import account_numbers, customer_numbers, extract_session, fence_evidence, is_grounded, session_evidence
-from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact, TransactionFacts
+from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, TransactionFacts
 from common.store.main import SessionStore
-from common.threat_feeds import normalize_phone
-from common.tools.bank_account import mentions_number
+from phases.extractor.main import customer_numbers, extract_session, fence_evidence, fresh_nodes, session_evidence
+from phases.investigator.assessment import local_assessment
+from phases.investigator.context import DECISION_PROMPT, JUDGE_PROMPT, VERDICT_CLASSES, VERDICT_PROMPT
+from phases.investigator.schema import AgentVerdict, CaseContext, CaseState
+from phases.investigator.tools.decision import decision_schema
+from phases.investigator.tools.risk_detection.artifact import (
+    analyze_artifact as analyze_artifact, analyze_bytes as analyze_bytes,
+    analyze_local as analyze_local, analyze_upload as analyze_upload,
+)
+from phases.investigator.tools.risk_detection.results import attach_results
+from phases.investigator.tools.risk_detection.transaction import detect_transaction as detect_transaction
+from phases.investigator.transfer import transfer_gate
+from phases.investigator.verifier import (
+    CHECK_TOOLS, SKIP_IF_CHECKED, _account_target, _call_key, _call_target, _checked_reasons,
+    _has_target, _target_key, direct_results, verify,
+)
 
 
 def make_llm(config: Config):
@@ -83,78 +93,6 @@ def _turn(state: CaseState) -> list[AnyMessage]:
     return state["messages"][state.get("turn_start", 0):]
 
 
-VERDICTS = ("LOW_RISK", "VERIFICATION_REQUIRED", "SUSPICIOUS", "HIGH_RISK")
-HIT_TOOLS = {"check_url_reputation", "lookup_threat_intel", "check_bank_account"}
-CHECK_TOOLS = {"bank_account_reputation": "check_bank_account", "safe_browsing": "check_url_reputation",
-               "urlhaus": "check_url_reputation", "virustotal": "check_url_reputation"}
-SKIP_IF_CHECKED = {"bank_account_reputation", "blacklist", "expand"}
-
-
-def _checked_reasons(verdict: dict, evidence: dict[str, str], lookups: dict[str, str]) -> list[dict]:
-    known = {**evidence, **lookups}
-    reasons = []
-    for r in verdict.get("reasons") or []:
-        source, quote = r.get("evidence_id", ""), r.get("quote", "").strip()
-        # Recover a mistyped ID only from a unique literal passage, never a paraphrase.
-        if source not in known and len(quote.split()) >= 3:
-            matches = [key for key, text in known.items() if quote in text]
-            if len(matches) == 1:
-                source = matches[0]
-        grounded = is_grounded(Fact(value="-", source=source, quote=quote), known)
-        reasons.append({"text": r.get("text", ""), "quote": quote, "evidence_id": source,
-                        "grounded": grounded, "source": "lookup" if source in lookups else "case"})
-    return reasons
-
-
-def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
-           tool_results: list[tuple[str, dict]], lookups: dict[str, str] | None = None) -> dict:
-    v = verdict.get("verdict") if verdict.get("verdict") in VERDICTS else "VERIFICATION_REQUIRED"
-    floors: list[str] = []
-    reasons = _checked_reasons(verdict, evidence, lookups or {})
-    dropped = sum(not r["grounded"] for r in reasons)
-    if dropped:
-        floors.append(f"dropped {dropped} ungrounded reason(s)")
-
-    def raise_to(target: str, why: str) -> None:
-        nonlocal v
-        new_v = max(v, target, key=VERDICTS.index)
-        if new_v != v:
-            floors.append(f"{why}: {v} -> {new_v}")
-            v = new_v
-
-    if dropped == len(reasons) and v in ("HIGH_RISK", "SUSPICIOUS"):
-        floors.append(f"no grounded reason: {v} -> VERIFICATION_REQUIRED")
-        v = "VERIFICATION_REQUIRED"
-    for f in rule_findings:
-        if f["severity"] == "critical":
-            raise_to("HIGH_RISK", f"critical rule {f['id']}")
-    for name, res in tool_results:
-        if name in HIT_TOOLS and res.get("status") == "hit":
-            raise_to("SUSPICIOUS", f"tool hit {name}")
-    if not any((t or "").strip() for t in evidence.values()):
-        raise_to("VERIFICATION_REQUIRED", "no evidence text")
-
-    return {"verdict": v, "reasons": reasons, "floors_applied": floors,
-            "rule_findings": [f["id"] for f in rule_findings]}
-
-
-def _direct_hits(messages: list[AnyMessage], evidence: dict[str, str], customer: list[str]) -> list[tuple[str, dict]]:
-    # Secondary sources can inform the judge, but cannot by themselves force a warning.
-    sources = "\n\n".join(evidence.values())
-    direct = {c["id"] for m in messages if isinstance(m, AIMessage) for c in m.tool_calls
-              if c["name"] in HIT_TOOLS and _has_target(c, sources, customer)}
-    out = []
-    for m in messages:
-        if isinstance(m, ToolMessage) and m.tool_call_id in direct:
-            try:
-                result = json.loads(m.content)
-            except (TypeError, ValueError):
-                continue
-            if isinstance(result, dict) and result.get("status") == "hit":
-                out.append((m.name, result))
-    return out
-
-
 def _flat(value: Any, key: str = "") -> str:
     if isinstance(value, dict):
         return "\n".join(_flat(v, f"{key}.{k}" if key else str(k)) for k, v in value.items())
@@ -172,80 +110,30 @@ def _findings_block(findings: list[dict]) -> str:
     return "Phát hiện của bộ luật (tín hiệu cố định, hãy xét theo ngữ cảnh):\n" + "\n".join(lines)
 
 
-def _checks_block(checks: dict[str, str]) -> str:
-    if not checks:
-        return "Tra cứu tự động: chưa có."
-    return ("Tra cứu tự động đã chạy trước cuộc điều tra. Đừng gọi lại công cụ cho cùng đối tượng, trừ khi trạng thái "
-            "là tool_error hoặc not_checked. no_match không bao giờ là bằng chứng an toàn.\n" + fence_evidence(checks))
-
-
 def _fill(template: str, **values: str) -> str:
     return re.sub(r"\[(DOC|CLASSES|RESULT)\]", lambda m: values[m.group(1).lower()], template)
 
 
-def _classes(final: bool) -> str:
-    return "\n".join(f"* `{k}`: {v}" for k, v in VERDICT_CLASSES.items() if not (final and k == "NOT_ENOUGH_INFO"))
+def _findings(assessment: CaseAssessment) -> list[dict]:
+    return [{"id": r.finding_id, "severity": r.severity, "title": r.title,
+             "signal": r.explanation if r.finding_id.startswith("SCAM_") else "",
+             "quotes": [loc.quote for loc in r.where if loc.quote]} for r in assessment.reasons]
 
 
-def _call_key(call: dict) -> tuple[str, str]:
-    return call["name"], json.dumps(call["args"], sort_keys=True, ensure_ascii=False)
+def _lookup_text(messages: list[AnyMessage]) -> dict[str, str]:
+    results = [m for m in messages if isinstance(m, ToolMessage) and m.name != "check_transaction"]
+    return {f"tool_{n}": f"{m.name}\n{_flat(_loads(m.content))}"[:2000] for n, m in enumerate(results, 1)}
 
 
-def _account_target(value: str) -> str:
-    return re.sub(r"\D", "", value.rsplit("·", 1)[-1])
-
-
-def _target_key(kind: str, value: Any) -> str:
-    value = str(value or "").strip()
-    if kind == "bank_account":
-        value = _account_target(value)
-    elif kind == "phone":
-        value = normalize_phone(value)
-    elif kind == "domain":
-        value = value.lower().rstrip(".")
-    else:
-        value = value.rstrip("/")
-    return f"{kind}|{value}"
-
-
-def _call_target(call: dict) -> str | None:
-    args = call["args"]
-    if call["name"] == "check_bank_account":
-        return _target_key("bank_account", args.get("account_number"))
-    if call["name"] == "lookup_threat_intel" and args.get("kind") in ("bank_account", "phone", "domain"):
-        return _target_key(args["kind"], args.get("value"))
-    if call["name"] == "expand_short_link":
-        return _target_key("link", args.get("url"))
-    return None
-
-
-def _has_target(call: dict, sources: str, customer: Sequence[str] = ()) -> bool:
-    name, args = call["name"], call["args"]
-    if name == "web_search":
-        query = str(args.get("query") or "")
-        return not any(mentions_number(query, p.lstrip("+")) or
-                       (p.startswith("0") and mentions_number(query, "84" + p[1:])) for p in customer)
-    if name == "parse_vietqr":
-        payload = str(args.get("payload") or "").strip()
-        return payload.startswith(("000201", "2|99|")) and payload in sources
-    if name == "check_bank_account" or (name == "lookup_threat_intel" and args.get("kind") in ("phone", "bank_account")):
-        raw = args.get("account_number") if name == "check_bank_account" else args.get("value")
-        digits = re.sub(r"\D", "", str(raw or ""))
-        if name == "check_bank_account" or args.get("kind") == "bank_account":
-            return digits in account_numbers(sources)
-        return normalize_phone(str(raw or "")) not in customer and len(digits) >= 6 and mentions_number(sources, digits)
-    if name == "check_official_domain":
-        target = args.get("domain_or_url")
-    elif name in {"fetch_page", "expand_short_link", "check_url_reputation"}:
-        target = args.get("url")
-    elif name == "lookup_threat_intel" and args.get("kind") in ("url", "domain"):
-        target = args.get("value")
-    else:
-        return True
-    value = re.sub(r"^https?://", "", str(target or "").strip(), flags=re.I).rstrip("/")
-    if "." not in value.split("/", 1)[0] or re.search(r"\s", value):
-        return False
-    return bool(re.search(r"(?<![\w.@/-])(?:https?://)?" + re.escape(value) + r"(?![\w@-]|\.\w)", sources, re.I))
+def _transaction_signals(assessment: CaseAssessment) -> dict:
+    checks = {f"tool_check_{i}": _flat(c.model_dump(exclude={"evidence_ids"}, exclude_defaults=True))[:2000]
+              for i, c in enumerate(assessment.checks, 1)}
+    checked = [_target_key(c.kind, c.target) for c in assessment.checks
+               if c.check in SKIP_IF_CHECKED and c.status in ("hit", "no_match", "ok", "miss")]
+    retry_targets = [("STK: " + _account_target(c.target) if c.kind == "bank_account" else c.target)
+                     for c in assessment.checks if c.kind in ("bank_account", "phone", "link")
+                     and c.status in ("not_checked", "tool_error")]
+    return {"tool_evidence": checks, "checked": checked, "retry_targets": retry_targets}
 
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
@@ -253,18 +141,13 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         from phases.investigator.tools.main import make_tools
         tools = make_tools(config)
     llm = llm or make_llm(config)
-    by_name = {t.name: t for t in tools}
-    planner = llm.bind_tools(tools)
-
+    by_name = {t.name: t for t in tools if t.name != "analyze_content"}
+    transaction = "check_transaction" in config.assistant.allowed_tools
     retry = RetryPolicy(max_attempts=1 + config.assistant.investigator_max_retries, retry_on=_retry_model_error)
-    judge_final = llm.with_structured_output(AgentVerdict, strict=True)
-    judge_step = llm.with_structured_output(AgentJudgment, strict=True)
-
-    def ask(prompt: str) -> list[AnyMessage]:
-        return [SystemMessage(JUDGE_PROMPT), HumanMessage(prompt)]
-
-    def doc(state: CaseState) -> str:
-        return "\n\n".join([state["case"], *(state.get("record") or [])])
+    schema = decision_schema(list(by_name.values()), transaction)
+    choose = llm.with_structured_output(schema, method="json_schema", strict=True)
+    finish = llm.with_structured_output(AgentVerdict, strict=True)
+    classes = "\n".join(f"* `{k}`: {v}" for k, v in VERDICT_CLASSES.items())
 
     def load_case(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         store, sid = runtime.context.store, state["session_id"]
@@ -272,146 +155,119 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         evidence = session_evidence(store, sid)
         versions = store.get_facts(sid)
         facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
-        update = {"evidence": evidence, "customer_phones": sorted(customer_numbers(facts)),
-                  "turn_start": len(state.get("messages") or []), "verdict": None,
-                  "iteration": 0, "acted": False}
-        if state.get("record"):
-            update["record"] = ["## Lượt điều tra mới\nBằng chứng có thể đã được cập nhật kể từ lượt trước."]
-        return update
+        history = state.get("messages") or []
+        lookups = _lookup_text(history)
+        checked = []
+        if config.phish_agent.enabled and config.assistant.allow_web_search:
+            for i, node in enumerate(fresh_nodes(store, sid) or [], 1):
+                phish = node.get("phish") or {}
+                if phish.get("status") in ("ok", "hit"):
+                    checked.append(_target_key("phish_agent", node["value"]))
+                    lookups[f"tool_phish_{i}"] = _flat({"url": node["value"], **phish})[:2000]
+        return {"evidence": evidence, "customer_phones": sorted(customer_numbers(facts)),
+                "turn_start": len(history), "verdict": None, "checked": checked,
+                "tool_evidence": lookups, "retry_targets": [], "iteration": 0, "blocked": False}
 
-    def rule_signals(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
-        assessment = runtime.context.assessment or assess_case(runtime.context.store, state["session_id"], config)
-        findings = [{"id": r.finding_id, "severity": r.severity, "title": r.title,
-                     "signal": r.explanation if r.finding_id.startswith("SCAM_") else "",
-                     "quotes": [loc.quote for loc in r.where if loc.quote]} for r in assessment.reasons]
-        checks = {f"tool_check_{i}": _flat(c.model_dump(exclude={"evidence_ids"}, exclude_defaults=True))[:2000]
-                  for i, c in enumerate(assessment.checks, 1)}
-        case = (f"{fence_evidence(state['evidence']) or '(không có văn bản bằng chứng)'}\n\n"
-                f"{_findings_block(findings)}\n\n{_checks_block(checks)}")
-        hits = [(CHECK_TOOLS[c.check], {"status": "hit"}) for c in assessment.checks
-                if c.status == "hit" and c.check in CHECK_TOOLS]
-        checked = sorted({_target_key(c.kind, c.target) for c in assessment.checks
-                          if c.check in SKIP_IF_CHECKED and c.status in ("hit", "no_match", "ok", "miss")})
-        retry_targets = [("STK: " + _account_target(c.target) if c.kind == "bank_account" else c.target)
-                         for c in assessment.checks if c.kind in ("bank_account", "phone", "link")
-                         and c.status in ("not_checked", "tool_error")]
-        return {"rule_findings": findings, "case": f"## Vụ việc\n{case}", "tool_evidence": checks, "lookup_hits": hits,
-                "checked": checked, "retry_targets": retry_targets}
-
-    def plan(state: CaseState) -> dict:
-        ai = _masked_invoke(planner, ask(_fill(PLAN_PROMPT, doc=doc(state))))
-        done = {_call_key(c) for m in state.get("messages") or [] if isinstance(m, AIMessage) for c in m.tool_calls}
-        checked = set(state.get("checked") or [])
-        lookups = "\n".join(text for key, text in state.get("tool_evidence", {}).items()
-                            if not key.startswith("tool_check_"))
-        sources = "\n\n".join([*state["evidence"].values(), *state["retry_targets"], lookups])
-        calls = []
-        for c in ai.tool_calls:
-            key = _call_key(c)
-            # The case already contains the static analysis of all attachments.
-            if c["name"] == "analyze_content":
-                value = str(c["args"].get("value") or "").strip()
-                if not value or value not in lookups:
-                    continue
-            if (c["name"] in by_name and key not in done and _call_target(c) not in checked
-                    and _has_target(c, sources, state["customer_phones"])):
-                calls.append(c)
-                done.add(key)
-        record = []
-        update: dict = {"iteration": state.get("iteration", 0) + 1, "acted": bool(calls)}
-        if calls:
-            record.append("## Hành động\n" + "\n".join(f"{c['name']}({_call_key(c)[1]})" for c in calls))
-            update["messages"] = [AIMessage(content="", tool_calls=calls)]
-        return {**update, "record": record}
-
-    def route_plan(state: CaseState) -> list[str] | str:
-        if not state.get("acted"):
-            return "judge"
-        return list(dict.fromkeys(c["name"] for c in state["messages"][-1].tool_calls))
-
-    def tool_node(tool: BaseTool):
-        def run(state: CaseState) -> dict:
-            last = next(m for m in reversed(state["messages"]) if isinstance(m, AIMessage))
-            out = []
-            for call in last.tool_calls:
-                if call["name"] != tool.name:
-                    continue
-                try:
-                    res: Any = tool.invoke(call["args"])
-                except Exception as exc:
-                    res = {"status": "tool_error", "detail": str(exc)}
-                out.append(ToolMessage(json.dumps(res, ensure_ascii=False, default=str),
-                                       tool_call_id=call["id"], name=tool.name))
-            return {"messages": out}
-        return run
-
-    def summarize(state: CaseState) -> dict:
-        messages = state["messages"]
-        last_plan = max(i for i, m in enumerate(messages) if isinstance(m, AIMessage))
-        n = sum(isinstance(m, ToolMessage) for m in messages[:last_plan])
-        found, lookups = [], {}
-        for m in messages[last_plan + 1:]:
-            if not isinstance(m, ToolMessage):
-                continue
-            n += 1
-            result = f"{m.name}: {str(m.content)[:6000]}"
-            summary = _masked_invoke(llm, ask(_fill(SUMMARIZE_PROMPT, doc=doc(state), result=result))).text.strip()
-            if summary and summary.upper() != "NONE":
-                tid = f"tool_{n}"
-                lookups[tid] = f"{m.name}\n{_flat(_loads(m.content))}"[:2000]
-                found.append(f"- {m.name}: {summary}\n{fence_evidence({tid: lookups[tid]})}")
-        return {"record": ["## Bằng chứng\n" + ("\n".join(found) or "Không có bằng chứng mới.")],
-                "tool_evidence": lookups}
-
-    def develop(state: CaseState) -> dict:
-        analysis = _masked_invoke(llm, ask(_fill(DEVELOP_PROMPT, doc=doc(state)))).text.strip()
-        return {"record": ["## Phân tích\n" + analysis]}
-
-    def judge(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
-        final = state["iteration"] >= config.assistant.max_iterations or not state.get("acted")
+    def decide(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
+        final = state["iteration"] >= config.assistant.max_iterations or not (by_name or transaction)
         attempt = runtime.execution_info.node_attempt
-        prompt = _fill(VERDICT_PROMPT, classes=_classes(final), doc=doc(state))
+        doc = [fence_evidence(state["evidence"]) or "(không có văn bản bằng chứng)"]
+        if runtime.context.assessment is not None:
+            doc.append(_findings_block(_findings(runtime.context.assessment)))
+        if state["tool_evidence"]:
+            doc.append(fence_evidence(state["tool_evidence"]))
+        prompt = _fill(VERDICT_PROMPT, classes=classes, doc="\n\n".join(doc))
+        if state["blocked"]:
+            prompt += "\nPhép tra đã có kết quả hoặc không có đối tượng phù hợp. Không yêu cầu lại."
         if attempt > 1:
-            prompt += ("\nKiểm tra lại trích dẫn. Chép một cụm ngắn liền mạch từ bằng chứng gốc, "
-                       "giữ cả dấu câu, ký hiệu và đúng id. Không trích từ phần tóm tắt hay phân tích.")
-        j = _masked_invoke(judge_final if final else judge_step, ask(prompt))
-        if not final and j.get("verdict") == "NOT_ENOUGH_INFO":
-            return {"record": ["## Nhận định\nChưa đủ thông tin. Còn thiếu: " + (j.get("missing") or "không nêu rõ")]}
-        if j.get("verdict") in ("HIGH_RISK", "SUSPICIOUS") and attempt < retry.max_attempts and state["evidence"]:
-            reasons = _checked_reasons(j, state["evidence"], state["tool_evidence"])
+            prompt += "\nKiểm tra lại trích dẫn. Chép nguyên văn một cụm liền mạch và đúng id từ bằng chứng."
+        messages = [SystemMessage(JUDGE_PROMPT if final else JUDGE_PROMPT + "\n" + DECISION_PROMPT),
+                    HumanMessage(prompt)]
+        if final:
+            args = _masked_invoke(finish, messages)
+        else:
+            action = _masked_invoke(choose, messages).get("action")
+            if not isinstance(action, dict) or not isinstance(action.get("arguments"), dict) or not action.get("name"):
+                raise ValueError("Invalid investigation decision")
+            args = {k: v for k, v in action["arguments"].items() if v is not None}
+            if action["name"] != "finish":
+                call = {"id": uuid4().hex, "name": action["name"], "args": args}
+                done = {_call_key(c) for m in state["messages"] if isinstance(m, AIMessage)
+                        for c in m.tool_calls if c["name"] != "check_transaction"}
+                sources = "\n\n".join([*state["evidence"].values(), *state["retry_targets"],
+                                        *(v for k, v in state["tool_evidence"].items() if not k.startswith("tool_check_"))])
+                if call["name"] == "check_transaction":
+                    allowed = transaction and not args and runtime.context.assessment is None
+                else:
+                    allowed = (call["name"] in by_name and _call_key(call) not in done
+                               and _call_target(call) not in state["checked"]
+                               and _has_target(call, sources, state["customer_phones"]))
+                update = {"iteration": state["iteration"] + 1, "blocked": not allowed}
+                if allowed:
+                    update["messages"] = [AIMessage(content="", tool_calls=[call])]
+                return update
+        verdict = AgentVerdict.model_validate(args).model_dump()
+        if verdict["verdict"] in ("HIGH_RISK", "SUSPICIOUS") and attempt < retry.max_attempts and state["evidence"]:
+            reasons = _checked_reasons(verdict, state["evidence"], state["tool_evidence"])
             if not any(r["grounded"] for r in reasons):
                 raise ValueError("No verifiable citation for the proposed warning")
-        return {"verdict": {"verdict": j.get("verdict"), "reasons": j.get("reasons") or []}}
+        return {"verdict": verdict}
 
-    def route_judge(state: CaseState) -> str:
-        return "verify" if state.get("verdict") is not None else "plan"
+    def route(state: CaseState) -> str:
+        if state["verdict"] is not None:
+            return "verify"
+        return "decide" if state["blocked"] else "run_tool"
 
-    def verify_node(state: CaseState) -> dict:
-        turn = _turn(state)
-        result = verify(state["verdict"], state["evidence"], state["rule_findings"],
-                        _direct_hits(state["messages"], state["evidence"], state["customer_phones"]) + (state.get("lookup_hits") or []),
-                        state.get("tool_evidence"))
-        called = [c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
-        return {"result": {**result, "tools_called": called, "raw_verdict": state["verdict"].get("verdict")}}
+    def run_tool(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
+        call = state["messages"][-1].tool_calls[0]
+        name = call["name"]
+        update = {}
+        if name == "check_transaction":
+            assessment = local_assessment(runtime.context.store, state["session_id"], config)
+            runtime.context.assessment = assessment
+            update = _transaction_signals(assessment)
+            update["checked"].extend(state["checked"])
+            res = {"status": "ok", "findings": len(assessment.reasons), "checks": len(assessment.checks)}
+        else:
+            try:
+                res = by_name[name].invoke(call["args"])
+            except Exception as exc:
+                res = {"status": "tool_error", "detail": type(exc).__name__}
+        msg = ToolMessage(json.dumps(res, ensure_ascii=False, default=str), tool_call_id=call["id"], name=name)
+        lookups = {**state["tool_evidence"], **update.get("tool_evidence", {})}
+        if name != "check_transaction":
+            lookups.update(_lookup_text([*state["messages"], msg]))
+        return {**update, "messages": [msg], "tool_evidence": lookups}
+
+    def verify_node(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
+        ctx = runtime.context
+        if ctx.assessment is None:
+            ctx.assessment = local_assessment(ctx.store, state["session_id"], config)
+        direct = {a["artifact_id"]: a["text"] for a in ctx.store.get_attachments(state["session_id"]) if a.get("text")}
+        results = direct_results(state["messages"], direct, state["customer_phones"])
+        hits = [(call["name"], res) for call, res, _ in results if res.get("status") == "hit"]
+        hits.extend((CHECK_TOOLS[c.check], {"status": "hit"}) for c in ctx.assessment.checks
+                    if c.status == "hit" and c.check in CHECK_TOOLS)
+        for node in fresh_nodes(ctx.store, state["session_id"]) or []:
+            if (_target_key("phish_agent", node["value"]) in state["checked"]
+                    and (node.get("phish") or {}).get("status") == "hit"
+                    and _has_target({"name": "phish_agent", "args": {"url": node["value"]}}, "\n".join(direct.values()))):
+                hits.append(("phish_agent", node["phish"]))
+        if results:
+            attach_results(ctx.assessment, results)
+        result = verify(state["verdict"], state["evidence"], _findings(ctx.assessment), hits, state["tool_evidence"])
+        called = [c["name"] for m in _turn(state) if isinstance(m, AIMessage) for c in m.tool_calls]
+        return {"result": {**result, "tools_called": called, "raw_verdict": state["verdict"]["verdict"]}}
 
     g = StateGraph(CaseState, context_schema=CaseContext)
     g.add_node("load_case", load_case)
-    g.add_node("rule_signals", rule_signals)
-    g.add_node("plan", plan, retry_policy=retry)
-    g.add_node("summarize", summarize, retry_policy=retry)
-    g.add_node("develop", develop, retry_policy=retry)
-    g.add_node("judge", judge, retry_policy=retry)
+    g.add_node("decide", decide, retry_policy=retry)
+    g.add_node("run_tool", run_tool)
     g.add_node("verify", verify_node)
-    for name, t in by_name.items():
-        g.add_node(name, tool_node(t))
-        g.add_edge(name, "summarize")
     g.add_edge(START, "load_case")
-    g.add_edge("load_case", "rule_signals")
-    g.add_edge("rule_signals", "plan")
-    g.add_conditional_edges("plan", route_plan, [*by_name, "judge"])
-    g.add_edge("summarize", "develop")
-    g.add_edge("develop", "judge")
-    g.add_conditional_edges("judge", route_judge, ["plan", "verify"])
+    g.add_edge("load_case", "decide")
+    g.add_conditional_edges("decide", route, ["decide", "run_tool", "verify"])
+    g.add_edge("run_tool", "decide")
     g.add_edge("verify", END)
     return g.compile(checkpointer=checkpointer)
 
@@ -432,7 +288,7 @@ def ensure_extracted(store: SessionStore, session_id: str, config: Config) -> No
 
 
 def investigate(store: SessionStore, session_id: str, config: Config, *, tools=None, llm=None,
-                assessment: CaseAssessment | None = None):
+                context: CaseContext | None = None):
     from langgraph.checkpoint.sqlite import SqliteSaver
 
     path = ROOT / config.assistant.agent_memory_path
@@ -441,11 +297,11 @@ def investigate(store: SessionStore, session_id: str, config: Config, *, tools=N
     with SqliteSaver.from_conn_string(str(path)) as saver:
         graph = build_graph(config, tools, llm, saver)
         for update in graph.stream({"session_id": session_id},
-                                   {"configurable": {"thread_id": session_id},
+                                   {"configurable": {"thread_id": f"investigator-v2:{session_id}"},
                                     "recursion_limit": 6 * config.assistant.max_iterations + 20},
-                                   context=CaseContext(store, assessment), stream_mode="updates"):
+                                   context=context or CaseContext(store), stream_mode="updates"):
             for node, delta in update.items():
-                if node in {"load_case", "rule_signals", "plan", "summarize", "develop", "judge", "verify"}:
+                if node in {"load_case", "decide", "verify"}:
                     yield {"type": "status", "stage": "investigation_step", "name": node}
                 for m in (delta or {}).get("messages") or []:
                     if isinstance(m, AIMessage):
@@ -485,25 +341,17 @@ def conclude(store: SessionStore, session_id: str, base: CaseAssessment, result:
 
 
 def case_steps(store: SessionStore, session_id: str, config: Config, *, tools=None, llm=None):
-    salt = config.model_dump_json()
+    salt = "investigator-v2:" + config.model_dump_json()
     saved = store.get_assessment(session_id)
     if saved and saved[0] == store.inputs_stamp(session_id, salt):
         return saved[1]
-    try:
-        ensure_extracted(store, session_id, config)
-    except ValueError as exc:
-        yield {"type": "status", "stage": "extract_failed", "detail": str(exc)}
-    steps = rule_steps(store, session_id, config)
-    try:
-        while True:
-            yield {"type": "status", "stage": "assessing", "name": next(steps)}
-    except StopIteration as stop:
-        base = stop.value
+    context = CaseContext(store)
     yield {"type": "status", "stage": "assessing", "name": "investigate"}
     try:
-        result = yield from investigate(store, session_id, config, tools=tools, llm=llm, assessment=base)
+        result = yield from investigate(store, session_id, config, tools=tools, llm=llm, context=context)
     except Exception:  # noqa: BLE001
         result = None
+    base = context.assessment or local_assessment(store, session_id, config)
     data = conclude(store, session_id, base, result).model_dump_json()
     if result:
         store.set_assessment(session_id, store.inputs_stamp(session_id, salt), data)

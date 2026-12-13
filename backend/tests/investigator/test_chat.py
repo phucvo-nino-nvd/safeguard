@@ -176,7 +176,7 @@ def test_local_tools_always_permitted(tmp):
 
 def _analyzed_fixture():
     from pathlib import Path
-    from phases.risk_detection.main import analyze_bytes
+    from phases.investigator.tools.risk_detection.artifact import analyze_bytes
     path = Path(__file__).parents[1] / "fixtures" / "spoofed_paypal.eml"
     return analyze_bytes(path.read_bytes(), load_config())
 
@@ -215,7 +215,7 @@ def test_chat_emits_evidence_and_an_error_when_investigator_is_unavailable(tmp):
         assert "TXN_OTP_REQUEST" in {r["finding_id"] for r in case["reasons"]}
         assert {"type": "status", "stage": "extracting"} in events
         stages = [e["name"] for e in events if e.get("stage") == "assessing"]
-        assert stages == ["detect", "lookup", "rules", "investigate"]
+        assert stages == ["investigate"]
         assert events.index({"type": "status", "stage": "assessing", "name": "investigate"}) < events.index(next(e for e in events if e["type"] == "case"))
         assert events[-1]["type"] == "error" and not any(e["type"] in ("token", "done") for e in events)
         assert len(store.get_facts(sid)) == 1

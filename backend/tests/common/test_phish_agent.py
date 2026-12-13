@@ -3,12 +3,12 @@ import json
 import pytest
 
 from common.config import Config
-from phases.extractor.tools.phish_agent import agent as A
-from phases.extractor.tools.phish_agent import offline as O
-from phases.extractor.tools.phish_agent import online as N
-from phases.extractor.tools.phish_agent import preprocess as P
-from phases.extractor.tools.phish_agent.agent import detect
-from phases.extractor.tools.phish_agent.preprocess import Webpage
+from common.tools.phish_agent import agent as A
+from common.tools.phish_agent import offline as O
+from common.tools.phish_agent import online as N
+from common.tools.phish_agent import preprocess as P
+from common.tools.phish_agent.agent import detect
+from common.tools.phish_agent.preprocess import Webpage
 
 
 def _setup(monkeypatch, *, tbe, ibe="Not identifiable", tbc=None, recheck="(1) X\n(2) Yes", results=None, offl=()):
@@ -236,4 +236,31 @@ def test_shared_searxng_without_tavily(monkeypatch, tmp_path):
     cfg.assistant.searxng_url = "http://127.0.0.1:9000"
     with pytest.raises(RuntimeError):
         N.search("Wrong port", cfg)
+    assert len(calls) == 3
+
+
+def test_extractor_and_investigator_share_only_successful_brand_checks(monkeypatch, tmp_path):
+    from phases.extractor.explore import _probe_url
+    from phases.investigator.tools.main import call_tool
+
+    cfg = Config()
+    cfg.assistant.db_path = str(tmp_path / "session.sqlite")
+    cfg.assistant.allow_web_search = True
+    cfg.assistant.web_search_provider = "tavily"
+    monkeypatch.setenv("TAVILY_API_KEY", "test")
+    monkeypatch.setattr("common.tools.web_live.read_page", lambda *args: None)
+    calls = []
+    url = "https://shop.example/product"
+    monkeypatch.setattr(A, "capture", lambda href, c: calls.append(href) or _page(href))
+    answers = iter([{"status": "tool_error"}, {"status": "hit", "target_brand": "Shop"}, {"status": "ok"}])
+    monkeypatch.setattr(A, "detect", lambda *args: next(answers))
+    assert A.detect_url(url, cfg)["status"] == "tool_error"
+    probe, _ = _probe_url(url, cfg)
+    assert call_tool("phish_agent", {"url": url}, cfg) == probe["phish"] == {"status": "hit", "target_brand": "Shop"}
+    assert calls == [url, url]
+    cfg.phish_agent.enabled = False
+    assert A.detect_url(url, cfg)["status"] == "not_checked"
+    cfg.phish_agent.enabled = True
+    cfg.phish_agent.top_k += 1
+    assert A.detect_url(url, cfg)["status"] == "ok"
     assert len(calls) == 3

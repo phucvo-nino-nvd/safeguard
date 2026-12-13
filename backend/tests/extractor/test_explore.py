@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from phases.extractor import explore as E
-from phases.risk_detection.rules import exploration_checks, exploration_finding
+from phases.investigator.assessment import exploration_checks, exploration_finding
 from common.config import Config
 
 
@@ -66,7 +66,7 @@ def test_garbled_model_text_is_dropped_before_display():
 
 def test_official_platform_pages_are_not_crawled_further(monkeypatch):
     import common.tools.web_live as wl
-    import phases.risk_detection.main as am
+    import phases.investigator.tools.risk_detection.artifact as am
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Agoda", "links": ["https://app.appsflyer.com/x"], "images": []})
     monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
     monkeypatch.setattr(E, "_review", lambda url, text, cfg: None)
@@ -151,7 +151,7 @@ def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatc
 
 def test_a_page_phishagent_flags_is_a_hit_with_its_target_brand(monkeypatch):
     import common.tools.web_live as wl
-    import phases.risk_detection.main as am
+    import phases.investigator.tools.risk_detection.artifact as am
     monkeypatch.setattr(wl, "read_page", lambda url, cfg: {"text": "Đăng nhập MoMo", "links": [], "images": []})
     monkeypatch.setattr(am, "analyze_artifact", lambda art, cfg: type("R", (), {"score": 0.0, "findings": []})())
     monkeypatch.setattr(E, "_review", lambda url, text, cfg: None)

@@ -5,12 +5,13 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
+from phases.investigator.transfer import transfer_gate
 import phases.extractor.main as ex
 import phases.extractor.preprocess.intake as im
 from api.router import app
 from common.config import Config
-from phases.risk_detection.rules import detect_transaction
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import Fact, TransactionFacts
 from phases.extractor.preprocess.audio import MAX_AUDIO_BYTES, ingest_audio, transcribe_audio
@@ -147,7 +148,7 @@ def test_ingest_audio_and_end_to_end_evidence_assess(tmp_path, monkeypatch):
 
         assessment = am.assess_case(st2, sid, cfg)
         assert any(f.finding_id == "TXN_EVADES_VERIFICATION" for f in assessment.reasons)
-        assert am.transfer_gate(st2, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons]) is not None
+        assert transfer_gate(st2, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons]) is not None
     finally:
         st2.close()
 

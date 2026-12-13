@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
 from api.router import app
 from common.config import Config
 from common.schema import Fact, TransactionFacts
@@ -85,7 +85,7 @@ def test_stream_endpoint_reports_stages_then_the_case(tmp_path, monkeypatch):
     api = TestClient(app)
     events = lambda: [_json.loads(x[6:]) for x in api.get(f"/assess/{sid}/stream").text.split("\n\n") if x.startswith("data: {")]
     first = events()
-    assert [e["name"] for e in first if e.get("stage") == "assessing"] == ["detect", "lookup", "rules", "investigate"]
+    assert [e["name"] for e in first if e.get("stage") == "assessing"] == ["investigate"]
     assert first[-1]["type"] == "case" and first[-1]["assessment"]["verdict"] is None
     assert api.get("/assess/nope/stream").status_code == 404
 
@@ -100,23 +100,6 @@ def test_reasons_carry_locations_and_per_evidence_scores(tmp_path):
     assert top.where[0].quote == "gửi mình mã OTP"
     assert [e.evidence_id for e in a.evidence] == ["e1"]
     assert all(r.severity != "info" for r in a.reasons)
-
-
-def test_report_marks_the_suspicious_words_and_escapes_seller_text(tmp_path, monkeypatch):
-    facts = TransactionFacts(seller_requests=[F("gửi OTP", "gui minh ma OTP")], based_on=["e1"])
-    text = "[left] <script>alert(1)</script>\n[left] Gửi mình mã OTP nhé\n[right] ok"
-    cfg, st, sid = _case(tmp_path, facts, texts=(text,))
-    st.close()
-
-    monkeypatch.setattr("common.config.effective", lambda: cfg)
-    r = TestClient(app).get(f"/assess/{sid}/report")
-    assert r.status_code == 200 and "script-src" not in r.headers["content-security-policy"]
-    assert "default-src 'none'" in r.headers["content-security-policy"]
-    html = r.text
-    assert "<script>" not in html and "&lt;script&gt;" in html
-    assert 'class="b left"' in html and 'class="b right"' in html
-    assert ">Gửi mình mã OTP</mark>" in html
-    assert "Chưa có kết luận" in html
 
 
 def test_restart_reanalyses_from_the_stored_structured_artifact(tmp_path):
@@ -178,7 +161,7 @@ def test_otp_warning_keeps_its_context_even_when_extraction_omits_it(tmp_path):
 
 
 def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
-    from phases.risk_detection import threat_intel as ti
+    from phases.investigator.tools.risk_detection import threat_intel as ti
 
     pages = {
         "0707011995 lừa đảo": [{"title": "Cảnh báo lừa đảo: 0707.011.995 Jee Agency", "url": "https://x.vn/a", "snippet": ""},
@@ -208,7 +191,7 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
 
 def test_upload_waits_for_contact_roles_and_reuses_filtered_checks(tmp_path, monkeypatch):
     from phases.extractor.preprocess.intake import ingest_text
-    from phases.risk_detection import threat_intel
+    from phases.investigator.tools.risk_detection import threat_intel
 
     cfg, st, sid = _case(tmp_path, texts=())
     cfg.assistant.allow_web_search = True
@@ -219,7 +202,8 @@ def test_upload_waits_for_contact_roles_and_reuses_filtered_checks(tmp_path, mon
     own = "Số của tôi là 0912 345 678"
     text = f"{own}\nLiên hệ shop 0976543210"
     art = ingest_text(text)
-    initial = am.analyze_upload(art, cfg)
+    from phases.investigator.tools.risk_detection.artifact import analyze_upload
+    initial = analyze_upload(art, cfg)
     assert not searched and len(art.phones) == 2
     st.add_attachment(sid, "e1", "chat", "text", text=text, artifact_json=art.model_dump_json(),
                       result_json=initial.model_dump_json())
@@ -308,7 +292,7 @@ def test_address_checks_are_gathered_and_a_different_province_is_flagged():
 
 def test_shop_reviews_at_the_address_are_read_and_complaints_flagged(monkeypatch):
     import common.tools.maps as maps
-    from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
+    from phases.investigator.tools.risk_detection.threat_intel import ThreatIntelAnalyzer
     from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType
     monkeypatch.setattr(maps, "geocode", lambda p: ("ok", "Thủ Đức", "Thành phố Hồ Chí Minh", "VN-SG"))
@@ -471,7 +455,7 @@ def test_assessment_reports_its_stages_in_order(tmp_path, monkeypatch):
         assert stop.value.verdict is None
     assert seen == ["detect", "lookup", "rules"]
     names = [e["name"] for e in ig.case_steps(st, sid, cfg) if e.get("stage") == "assessing"]
-    assert names == ["detect", "lookup", "rules", "investigate"]
+    assert names == ["investigate"]
     assert list(ig.case_steps(st, sid, cfg)) == []
 
 

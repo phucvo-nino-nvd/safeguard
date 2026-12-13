@@ -68,7 +68,16 @@ def _t_check_official_domain(args: dict, config: Config, resolver: Resolver) -> 
     }
 
 
+def _phish_agent(args: dict, config: Config, resolver: Resolver) -> dict:
+    from common.tools.phish_agent.agent import detect_url
+
+    return detect_url(args["url"].strip(), config)
+
+
 TOOLS = [
+    Tool("phish_agent", "allow_web_search",
+         "Kiểm tra URL có giả mạo thương hiệu hay không bằng PhishAgent. Chỉ dùng URL HTTP(S) có trong bằng chứng.",
+         params({"url": {"type": "string"}}, ["url"]), _phish_agent),
     Tool("check_url_reputation", "allow_web_search",
          "Kiểm tra một URL đầy đủ với Google Safe Browsing, URLhaus và VirusTotal. Dùng cho mọi link người bán "
          "gửi. Trả về status theo từng nguồn; status 'hit' nếu có nguồn gắn cờ lừa đảo/mã độc, "

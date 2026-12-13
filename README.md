@@ -20,7 +20,7 @@
 
 ## Workflow
 
-[![SafeGuard workflow from a user request through extraction, risk detection, and investigation to a cited reply](docs/figures/overview.svg)](docs/figures/overview.pdf)
+[![SafeGuard workflow from a user request through extraction and investigation to a cited reply](docs/figures/overview.svg)](docs/figures/overview.pdf)
 
 
 ## Overview and Core Value Proposition
@@ -60,7 +60,7 @@ your question into **Tin nhắn** (Message).
 | Evidences | Chuyển cọc 500.000 đồng trong 10 phút để anh giữ máy nhé. Mai em qua xem máy. |
 | Messages | Mình có nên chuyển khoản trước khi xem máy không? |
 
-New evidence goes through three phases. A question without case evidence can go straight
+New evidence goes through the Extractor and then the Investigator. A question without case evidence can go straight
 to the Investigator's chat assistant, as can a follow-up when the saved assessment is current.
 
 ### Extractor
@@ -86,10 +86,10 @@ SafeGuard adapts the brand and domain checks from Cao et al.,
 published at the 39th AAAI Conference on Artificial Intelligence
 ([**AAAI 2025**](https://ojs.aaai.org/index.php/AAAI/article/download/35003/37158#page=1)).
 
-[![PhishAgent identifies the target brand, searches for the domain and brand separately, and checks for impersonation](docs/figures/extractor/tools/phish_agent/phish_agent.svg)](docs/figures/extractor/tools/phish_agent/phish_agent.pdf)
+[![PhishAgent identifies the target brand, searches for the domain and brand separately, and checks for impersonation](docs/figures/common/tools/phish_agent/phish_agent.svg)](docs/figures/common/tools/phish_agent/phish_agent.pdf)
 
-[PhishAgent](backend/phases/extractor/tools/phish_agent/agent.py) is an optional tool inside
-[URL exploration](backend/phases/extractor/explore.py). If the buyer adds a listing URL and
+[PhishAgent](backend/common/tools/phish_agent/agent.py) is shared by the [Extractor](backend/phases/extractor/explore.py)
+and the [Investigator](backend/phases/investigator/tools/links.py). They reuse completed brand checks for the same URL and configuration. If the buyer adds a listing URL and
 web search is enabled, PhishAgent can identify the brand from the URL and page text. A local
 index of legitimate brands, when available, supplies up to five candidates based on the
 page text and an optional logo. If the text model cannot identify a brand, the vision model
@@ -98,17 +98,7 @@ examines the full screenshot.
 PhishAgent searches separately for the domain and the brand. A domain match ends the check
 without a flag. If the references mention the brand but the domain is missing, PhishAgent
 flags possible impersonation. An inconclusive check can trigger one screenshot review and
-a new search if the brand changes. The seller's payment request still goes through Risk Detection.
-
-### Risk Detection
-
-[![Risk Detection combines individual checks with transaction rules and links the findings to their sources](docs/figures/risk_detection/risk_detection.svg)](docs/figures/risk_detection/risk_detection.pdf)
-
-[Transaction rules](backend/phases/risk_detection/rules.py) consider the deposit, the
-ten-minute deadline, and the timing of the inspection together. The phase combines these
-findings with available account, price, and URL checks, removes duplicates, and links each
-finding to its source. The [evidence map](frontend/features/report/evidence-map.tsx) uses
-those links to highlight the relevant parts of the conversation.
+a new search if the brand changes.
 
 ### Investigator
 
@@ -119,25 +109,37 @@ published at the 42nd International Conference on Machine Learning
 
 [![The Investigator chooses tools, evaluates their results, verifies supporting quotes, and returns a verdict](docs/figures/investigator/investigator.svg)](docs/figures/investigator/investigator.pdf)
 
-The [Investigator](backend/phases/investigator/main.py) decides what needs verification.
-It can run tools and plan another round if the evidence is insufficient. The default limit
-is six rounds. In the same call that produces the verdict, the judge considers who asked
-for what, compares the original evidence with automated checks, and weighs alternative
-explanations. Before returning a verdict, `verify()` checks
-quotes against the evidence and tool results. A critical rule finding sets the verdict to
-**High risk**.
+The [Investigator](backend/phases/investigator/main.py) reads the masked evidence and any
+available tool results. In one model call it can propose a verdict with quotes or select
+one check that could change the answer. Each result goes back to the same decision step.
+After six tool decisions by default, the model must give a verdict.
+
+The [verifier](backend/phases/investigator/verifier.py) checks each quote against the
+evidence or a tool result. Local rules also run at verification if the Investigator has
+not requested them yet. A critical finding sets the verdict to **High risk**.
 
 The four outcomes are **Low risk**, **Verification required**, **Suspicious**, and **High risk**.
 The Investigator's chat assistant streams the answer
 to the buyer's question, citing the evidence and explaining what remains uncertain.
+
+#### Risk detection tools
+
+[![Local checks link transaction findings to evidence and feed verification](docs/figures/investigator/tools/risk_detection/risk_detection.svg)](docs/figures/investigator/tools/risk_detection/risk_detection.pdf)
+
+The Investigator can request `check_transaction` to inspect [transaction rules](backend/phases/investigator/tools/risk_detection/transaction.py),
+channel history, scam signals and product photos together. For example, a request to pay
+a deposit within ten minutes matters when the buyer can only inspect the phone tomorrow.
+Bank account, market price and URL reputation lookups are independent tool calls.
+The [assessment](backend/phases/investigator/assessment.py) links findings to their sources
+so the [evidence map](frontend/features/report/evidence-map.tsx) can highlight the original words.
 
 ## Roles
 
 | Role | Code | Method | Output |
 | --- | --- | --- | --- |
 | Extractor | [`extractor`](backend/phases/extractor/) | Parsers, OCR, language models, TypeSafe | Transaction facts, supporting quotes, and scam signals |
-| PhishAgent | [`extractor/tools/phish_agent`](backend/phases/extractor/tools/phish_agent/) | Text and vision models, SearXNG or Tavily, optional CLIP retrieval | Target brand and domain check |
-| Risk Detection | [`risk_detection`](backend/phases/risk_detection/) | Rules, threat feeds, and external lookups | Findings linked to evidence |
+| PhishAgent | [`common/tools/phish_agent`](backend/common/tools/phish_agent/) | Text and vision models, SearXNG or Tavily, optional CLIP retrieval | Target brand and domain check |
+| Risk detection tools | [`risk_detection`](backend/phases/investigator/tools/risk_detection/) | Rules, threat feeds, and external lookups | Findings linked to evidence |
 | Investigator | [`investigator`](backend/phases/investigator/) | LangGraph, tools, and quote verification | Case verdict and cited reply |
 
 ## Data stores
@@ -170,7 +172,6 @@ backend paths. For example, the browser calls `/api/assistant/chat` for `POST /a
 | `POST /extract`, `GET /extract/{session_id}` | Extract facts or read earlier versions. |
 | `GET /assess/{session_id}` | Retrieve the current assessment or run a new one. |
 | `GET /assess/{session_id}/stream` | Stream progress and the assessment as server-sent events. |
-| `GET /assess/{session_id}/report` | Render the case as an HTML report. |
 | `POST /assistant/chat` | Stream the assistant's reply and activity. |
 | `POST /analyze`, `POST /scan/url`, `POST /scan/image` | Analyze an individual item outside the case workflow. |
 | `GET /feeds/status`, `POST /feeds/update`, `POST /feeds/report` | Inspect feeds, refresh them, or report an indicator. |
@@ -260,7 +261,7 @@ backend/.venv/bin/python -m playwright install chromium
 
 For offline retrieval, install the CLIP dependencies listed in [requirements.txt](requirements.txt).
 Download the [precomputed brand index from Hugging Face](https://huggingface.co/datasets/ninovo/safeguard)
-to skip embedding the reference catalog, or [build your own catalog](backend/phases/extractor/tools/phish_agent/build_bkb.py).
+to skip embedding the reference catalog, or [build your own catalog](backend/common/tools/phish_agent/build_bkb.py).
 Logo detection also needs Detectron2, its configuration, and model weights.
 [PhishAgentConfig](backend/common/config.py) defines their paths.
 
@@ -303,10 +304,10 @@ for external checks. Each URL reputation service can be enabled independently.
 │   ├── api/                      # FastAPI entry point, authentication, feeds
 │   ├── phases/
 │   │   ├── extractor/            # Preprocessing, web exploration, fact extraction
-│   │   │   └── tools/phish_agent/ # Brand and domain checks
-│   │   ├── risk_detection/       # Analyzers, transaction rules, reports
 │   │   └── investigator/         # Investigation graph, tools, chat
+│   │       └── tools/risk_detection/ # Evidence and transaction checks
 │   ├── common/                   # Configuration, shared tools, schemas, storage
+│   │   └── tools/phish_agent/    # Shared brand and domain checks
 │   ├── eval/                     # Benchmark cases and metrics
 │   └── tests/                    # Backend tests
 ├── frontend/

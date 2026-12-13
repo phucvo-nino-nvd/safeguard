@@ -25,7 +25,7 @@
   {Evidence\\[5pt]Extracted facts\\[5pt]Scam signals};
 \node[above=5pt] at (input.north) {Case inputs};
 \node[box,minimum width=121pt,minimum height=60pt] (checks) at (167,0)
-  {Evidence checks\\[3pt]\footnotesize URLs and scam patterns\\\footnotesize Platform and web checks\\\footnotesize Threat intelligence};
+  {Evidence checks\\[3pt]\footnotesize URLs and scam patterns\\\footnotesize Official domain checks\\\footnotesize Local threat feeds};
 \draw[flow] (input)--(checks);
 \node[box,minimum width=110pt,minimum height=38pt] (cached) at (103,98)
   {Cached evidence\\results};
@@ -33,7 +33,7 @@
 \node[note,anchor=west] at (157,68) {If still valid};
 
 \fill[core,rounded corners=9pt] (246,-34) rectangle (600,42);
-\node[note,anchor=east] at (591,33) {Risk detection core};
+\node[note,anchor=east] at (591,33) {Local risk checks};
 \node[operation] (rules) at (294,0) {Apply case\\rules};
 \node[operation] (combine) at (380,0) {Combine\\findings};
 \node[operation] (dedup) at (466,0) {Remove\\duplicates};
@@ -43,15 +43,9 @@
 \draw[flow] (combine)--(dedup);
 \draw[flow] (dedup)--(locate);
 
-% The account and price checks share one deadline.
-\node[box,minimum width=106pt,minimum height=38pt] (bank) at (309,98)
-  {Bank account\\reputation};
-\node[box,minimum width=106pt,minimum height=38pt] (price) at (451,98)
-  {Market price\\comparison};
-\draw[optional] (bank.south) to[out=-90,in=125] (combine.125);
-\draw[optional] (price.south) to[out=-90,in=55] (combine.55);
-\node[note] at (380,68) {Parallel\\lookups};
-
+\node[box,minimum width=189pt,minimum height=38pt] (request) at (385,98)
+  {Investigator requests a local check\\[2pt]\footnotesize Or verifier needs the findings};
+\draw[optional] (request.south) to[out=-90,in=90] (rules.north);
 \node[box,minimum width=145pt,minimum height=46pt] (facts) at (174,-74.5)
   {Transaction data\\[2pt]\footnotesize Deposits, VietQR, seller claims\\\footnotesize Scam signals $\geq 0.70$};
 \draw[flow] (input.south) to[out=-90,in=180] (facts.west);
@@ -64,7 +58,7 @@
   {Risk findings\\[4pt]Source quotes\\[4pt]Check results\\[4pt]Missing facts};
 \node[above=5pt] at (out.north) {Case assessment};
 \draw[flow] (locate)--(out);
-\node[box,minimum width=96pt,minimum height=39pt] (agent) at (669,-78) {Investigator};
+\node[box,minimum width=112pt,minimum height=39pt] (agent) at (669,-78) {Investigator};
 \node[circle,fill=black!82!blue,text=white,draw=white,line width=1.2pt,minimum size=20pt]
   at ([xshift=3pt,yshift=-3pt]agent.north west) {\faRobot};
 \draw[flow] (out)--(agent);

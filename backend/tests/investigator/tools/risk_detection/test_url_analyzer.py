@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from phases.risk_detection.url_analyzer import UrlAnalyzer
+from phases.investigator.tools.risk_detection.url_analyzer import UrlAnalyzer
 from common.config import Config
 from common.schema import Severity
 from common.schema import UrlItem, EmailArtifact
 from phases.extractor.preprocess.parser import parse_file
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[3] / "fixtures"
 
 
 def _analyze(fixture: str) -> list:

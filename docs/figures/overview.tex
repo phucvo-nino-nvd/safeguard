@@ -21,54 +21,57 @@
 \node[io] (input) at (51,0) {Question\\[4pt]URL or text\\[4pt]Image or audio\\[4pt]Email};
 \node[above=6pt] at (input.north) {User request};
 
-% Use the same colors as each detailed module diagram.
-\foreach \id/\x/\bg/\fg/\edge/\title/\first/\second in {
-  extract/212/FFE596/FFB875/D76838/Extractor/Read the evidence/Extract and merge facts,
-  risk/416/ECE4FF/C5ACFA/7650BA/Risk detection/Apply transaction rules/Check external sources}{
-  \definecolor{panel}{HTML}{\bg}
-  \definecolor{fillcolor}{HTML}{\fg}
-  \definecolor{stroke}{HTML}{\edge}
-  \node[fill=panel,rounded corners=9pt,minimum width=146pt,minimum height=94pt] (\id) at (\x,0) {};
-  \node[stage,fill=fillcolor,draw=stroke] (\id-title) at (\x,15) {\title};
-  \node[note] at (\x,-22) {\first\\[2pt]\second};
-}
+
+\definecolor{extractor}{HTML}{FFE596}
+\definecolor{orange}{HTML}{FFB875}
+\definecolor{orangeEdge}{HTML}{D76838}
+\node[fill=extractor,rounded corners=9pt,minimum width=146pt,minimum height=94pt] (extract) at (212,0) {};
+\node[stage,fill=orange,draw=orangeEdge] (extract-title) at (212,15) {Extractor};
+\node[note] at (212,-22) {Read the evidence\\[2pt]Extract and merge facts};
 \node[ai] at ([xshift=-3pt,yshift=2pt]extract-title.north west) {\faRobot};
 \draw[flow] (input)--(extract);
-\draw[flow] (extract)--(risk) node[midway,above=5pt,note] {Facts};
 
-% PhishAgent is invoked within URL exploration.
-\definecolor{phish}{HTML}{FFAFC3}
-\definecolor{phishEdge}{HTML}{C94F76}
-\node[stage,fill=phish,draw=phishEdge] (phish) at (212,116) {PhishAgent};
-\node[ai] at ([xshift=-3pt,yshift=2pt]phish.north west) {\faRobot};
-\draw[optional] (phish.222 |- extract.north)--(phish.222);
-\node[note,anchor=east] at (170,73) {URL with web\\search enabled};
-\draw[data] (phish.318)--(phish.318 |- extract.north);
-\node[note,anchor=west] at (253,73) {Brand and\\domain check};
-
-% Both case investigation and the streamed reply belong to the Investigator.
 \definecolor{investigator}{HTML}{FBE9E2}
 \definecolor{brick}{HTML}{AC4031}
 \definecolor{brickEdge}{HTML}{873021}
 \definecolor{support}{HTML}{E0E4E9}
-\node[fill=investigator,rounded corners=9pt,minimum width=324pt,minimum height=94pt] (agent) at (709,0) {};
-\node[below=7pt] at (agent.north) {\textbf{Investigator}};
-\node[stage,fill=brick,draw=brickEdge,text=white,minimum height=49pt] (judge) at (620,-8)
-  {Assess risk\\and verify quotes};
+\node[fill=investigator,rounded corners=9pt,minimum width=515pt,minimum height=94pt] (agent) at (613,0) {};
+\node[below=6pt] at (agent.north) {\textbf{Investigator}};
+\node[stage,fill=brick,draw=brickEdge,text=white,minimum height=49pt] (judge) at (438,-8)
+  {Read evidence\\and decide};
 \node[ai] at ([xshift=-3pt,yshift=3pt]judge.north west) {\faRobot};
+\node[fill=support,rounded corners=6pt,minimum width=110pt,minimum height=49pt] (verify) at (620,-8)
+  {\textbf{Verify}\\[4pt]\small Quotes and risk levels};
 \node[fill=support,rounded corners=6pt,minimum width=111pt,minimum height=49pt] (reply) at (802,-8)
   {\textbf{Chat assistant}\\[4pt]\small Stream the answer};
 \node[ai] at ([xshift=3pt,yshift=-3pt]reply.north west) {\faRobot};
-\draw[flow] (risk)--(agent) node[midway,above=5pt,note] {Findings};
-\draw[flow] (judge)--(reply) node[midway,above=5pt,note] {Verdict};
+\draw[flow] (extract.east |- judge.west)--(judge.west) node[midway,above=5pt,note] {Case};
+\draw[flow] (judge)--(verify) node[midway,above=5pt,note] {Finish};
+\draw[flow] (verify)--(reply) node[midway,above=5pt,note] {Verdict};
 \node[io,minimum width=119pt] (out) at (954,0)
   {Live activity\\[5pt]Evidence highlights\\[5pt]Reply with citations};
 \node[above=6pt] at (out.north) {Conversation};
 \draw[flow] (reply.east)--(out.west |- reply.east);
-\node[fill=black!9,rounded corners=6pt,minimum width=152pt,minimum height=42pt] (map) at (686,116)
+
+\definecolor{phish}{HTML}{FFAFC3}
+\definecolor{phishEdge}{HTML}{C94F76}
+\node[stage,fill=phish,draw=phishEdge] (phish) at (212,118) {PhishAgent};
+\node[ai] at ([xshift=-3pt,yshift=2pt]phish.north west) {\faRobot};
+\draw[optional] (phish.222 |- extract.north)--(phish.222);
+\draw[data] (phish.318)--(phish.318 |- extract.north);
+\node[note,anchor=east] at (170,73) {Check URL};
+\node[note,anchor=west] at (253,73) {Brand match};
+\definecolor{risk}{HTML}{ECE4FF}
+\node[fill=risk,rounded corners=7pt,minimum width=201pt,minimum height=48pt] (tools) at (461,118)
+ {\textbf{Risk checks and other tools}\\[4pt]\small Transaction, URL, account, price, web};
+\draw[optional] (tools.west)--(phish.east) node[midway,above=5pt,note] {Shared tool};
+\draw[optional] (judge.118)--(judge.118 |- tools.south);
+\draw[data] (judge.62 |- tools.south)--(judge.62);
+\node[note,anchor=east] at (414,69) {If needed};
+\node[note,anchor=west] at (462,69) {Tool result};
+\node[fill=black!9,rounded corners=6pt,minimum width=152pt,minimum height=42pt] (map) at (758,118)
   {\textbf{Evidence map}\\[3pt]\small Highlight risk at the source};
-\draw[data,rounded corners=21pt] (risk.north)|-(map.west);
-\node[note] at (520,128) {Flagged text, images and links};
+\draw[data,rounded corners=16pt] (verify.152)--(verify.152 |- map.west)--(map.west);
 \draw[data,rounded corners=21pt] (map.east)-|(out.138);
 
 \draw[optional,rounded corners=26pt] ([xshift=18pt]input.south)--(69,-97)-|(reply.south);

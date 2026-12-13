@@ -25,50 +25,11 @@ JUDGE_PROMPT = (
     "khối kết quả tra cứu `tool_…`, và ghi id của khối đó. Viết lý do bằng tiếng Việt."
 )
 
-PLAN_PROMPT = (
-    "# Hướng dẫn\n"
-    "Nếu bằng chứng đã đủ hoặc không có đối tượng cụ thể để tra, kết thúc ngay và không gọi công cụ. "
-    "Nếu cần đối chiếu, chỉ tra thông tin có thể thay đổi đánh giá. Không tự tạo URL, tên miền, số tài khoản "
-    "hay mã QR. Không phân tích lại nội dung đã được kiểm tra.\n"
-    "Chỉ tra người hoặc tổ chức cần xác minh. Không tìm thông tin riêng của khách hàng. Chỉ tra tài khoản "
-    "khi có chỉ dẫn nhận tiền hoặc nhãn tài khoản rõ ràng.\n"
-    "* Các hành động khả dụng là các công cụ được cung cấp cho bạn. Lúc này không có hành động nào khác.\n"
-    "* Mỗi hành động là một lời gọi công cụ, đúng tham số như mô tả của công cụ.\n"
-    "* Gọi các công cụ cần thiết cùng lúc.\n"
-    "* Đề xuất càng ít hành động càng tốt, nhưng đủ những gì cần. Không đề xuất hành động giống hoặc đã dùng trước đó.\n"
-    "* Nếu không còn hành động nào có thể đổi kết luận, đừng gọi công cụ nào.\n\n"
-    "# Hồ sơ\n[DOC]\n\n# Hành động của bạn"
-)
-
-SUMMARIZE_PROMPT = (
-    "# Hướng dẫn\n"
-    "Để tìm bằng chứng cho Vụ việc, bạn vừa chạy một công cụ và nhận được Kết quả công cụ. "
-    "**Nhiệm vụ của bạn lúc này là tóm tắt Kết quả công cụ.** Cần đưa vào:\n"
-    "* thông tin có thể hữu ích cho việc đánh giá Vụ việc (xem Hồ sơ)\n"
-    "* nếu có: nguồn, thời gian, tác giả hoặc bên công bố của kết quả.\n\n"
-    "Không đưa vào:\n"
-    "* quảng cáo\n"
-    "* bất kỳ thông tin nào không liên quan tới Hồ sơ hay Vụ việc\n\n"
-    "Quy tắc thêm:\n"
-    "* Không thêm thông tin nào ngoài thông tin trong Kết quả công cụ.\n"
-    "* Nếu Kết quả công cụ không chứa thông tin nào liên quan, chỉ in đúng một từ viết hoa: \"NONE\".\n"
-    "* Giữ đúng nghĩa của trạng thái tra cứu: no_match không bao giờ là bằng chứng an toàn; not_checked và "
-    "tool_error nghĩa là chưa tra được.\n"
-    "* Cố lọc ra thông tin liên quan kể cả khi kết quả viết bằng ngôn ngữ khác. Viết bằng tiếng Việt.\n\n"
-    "# Hồ sơ\n[DOC]\n\n# Kết quả công cụ\n[RESULT]\n\n# Tóm tắt của bạn"
-)
-
-DEVELOP_PROMPT = (
-    "# Hướng dẫn\n"
-    "Bạn vừa thu được Bằng chứng mới. Giờ **hãy phân tích mức rủi ro của Vụ việc dựa trên bằng chứng**. "
-    "Luôn tuân theo các quy tắc sau:\n"
-    "* Tập trung phát triển nhận định mới. Không lặp lại phần lớn nội dung trong Hồ sơ. Không nhắc lại Vụ việc.\n"
-    "* Tóm tắt ngắn bằng chứng ủng hộ và phản bác dấu hiệu lừa đảo.\n"
-    "* Nếu thấy chưa đủ thông tin để đánh giá, nói rõ còn thiếu chính xác thông tin gì.\n"
-    "* Nếu dẫn nguồn web, luôn ghi URL dưới dạng liên kết Markdown.\n"
-    "* **Chỉ dùng thông tin từ bằng chứng đã ghi trong Hồ sơ**: không chèn thông tin mà bằng chứng không ngụ ý. "
-    "Có thể dùng hiểu biết thông thường.\n\n"
-    "# Hồ sơ\n[DOC]\n\n# Phân tích của bạn"
+DECISION_PROMPT = (
+    "Đọc ngữ cảnh gốc. Chọn finish ngay nếu đủ bằng chứng hoặc không còn phép tra cứu hữu ích. "
+    "Nếu cần, chọn một công cụ có thể thay đổi đánh giá. Không tự tạo URL, tên miền, số tài khoản hay mã QR. "
+    "Không tìm thông tin riêng của khách hàng. Chỉ tra tài khoản khi có chỉ dẫn nhận tiền hoặc nhãn tài khoản rõ ràng. "
+    "Không lặp lại phép tra. no_match không chứng minh an toàn, tool_error và not_checked nghĩa là chưa tra được."
 )
 
 VERDICT_PROMPT = (
@@ -91,7 +52,6 @@ VERDICT_CLASSES = {
     "SUSPICIOUS": "có dấu hiệu gian dối hoặc thao túng cụ thể dù chưa xác nhận được toàn bộ sự việc.",
     "VERIFICATION_REQUIRED": "có điểm mơ hồ mà chỉ người dùng có thể làm rõ và chưa thấy thủ đoạn cụ thể.",
     "LOW_RISK": "nội dung phù hợp với hoạt động bình thường, chưa thấy dấu hiệu cảnh báo.",
-    "NOT_ENOUGH_INFO": "còn một phép tra cứu cụ thể chưa làm có thể phân định kết luận. Ghi điều cần tra vào 'missing'.",
 }
 
 EXPLAIN_PROMPT = (

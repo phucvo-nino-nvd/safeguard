@@ -269,6 +269,7 @@ class FactsVersion(BaseModel):
 
 
 class AnalysisResult(Model):
+    local_only: bool = False
 
     findings: list[Finding] = Field(default_factory=list)
     iocs: list[IOC] = Field(default_factory=list, description="Residual indicators for the appendix")

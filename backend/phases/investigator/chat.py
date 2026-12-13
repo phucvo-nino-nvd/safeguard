@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Iterator, Optional
 
-from phases.risk_detection.main import hydrate_unread_urls
+from phases.investigator.assessment import hydrate_unread_urls
 from common.schema import CaseAssessment
 
 from common.config import Config
@@ -14,6 +14,7 @@ from phases.extractor.main import extract_session, session_evidence
 from common.store.main import SessionStore
 from phases.investigator.main import case_steps
 from phases.investigator.tools.main import call_tool, enabled_tools
+from phases.investigator.verifier import _has_target
 
 
 def build_memory(store: SessionStore, sid: str) -> list[dict]:
@@ -129,7 +130,10 @@ class Assistant:
                 name, arguments = call.get("name"), call.get("arguments", {})
                 yield {"type": "status", "stage": "tool", "name": name}
                 yield {"type": "tool_call", "name": name, "arguments": arguments, "call_id": call.get("id")}
-                tool_result = call_tool(name, arguments, config, self._resolver)
+                if name == "phish_agent" and not _has_target({"name": name, "args": arguments}, user_msg):
+                    tool_result = {"status": "not_checked", "detail": "Cần URL có trong tin nhắn"}
+                else:
+                    tool_result = call_tool(name, arguments, config, self._resolver)
                 yield {"type": "tool_result", "name": name, "result": tool_result, "call_id": call.get("id")}
                 content_str = json.dumps(tool_result)[:4000]
                 store.add_message(session_id, "tool", content_str, tool_name=name)

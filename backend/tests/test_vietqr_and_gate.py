@@ -3,11 +3,12 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 import pytest
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
+from phases.investigator.transfer import transfer_gate
 from api.router import app
 from common.schema import CaseVerdict
 from common.config import Config, load_config
-from phases.risk_detection.rules import detect_transaction
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
 from common.schema import Severity
 from common.schema import Fact, TransactionFacts
 from phases.extractor.preprocess import intake as intake_main
@@ -217,7 +218,7 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "none", facts=facts_none)
     a_none = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_none.reasons]) is None
+    assert transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_none.reasons]) is None
     st.close()
 
     qr_ok = parse_vietqr(build_vietqr("970436", "0123456789", receiver_name="NGUYEN VAN AN"))
@@ -233,13 +234,13 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "low", facts=facts_low, qr_payloads=[qr_ok])
     a_low = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_low.reasons]).action == "verify_and_cap"
+    assert transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_low.reasons]).action == "verify_and_cap"
     assert any(c.kind == "vietqr" and c.check == "vietqr" and c.status == "ok" for c in a_low.checks)
     st.close()
 
     cfg, st, sid = _setup_case(tmp_path / "caution", facts=None, qr_payloads=[qr_ok])
     a_caution = am.assess_case(st, sid, cfg)
-    assert am.transfer_gate(st, sid, CaseVerdict.VERIFICATION_REQUIRED, [r.finding_id for r in a_caution.reasons]).action == "caution"
+    assert transfer_gate(st, sid, CaseVerdict.VERIFICATION_REQUIRED, [r.finding_id for r in a_caution.reasons]).action == "caution"
     st.close()
 
     qr_bad = parse_vietqr(build_vietqr("970422", "99887766", amount_vnd=5_000_000))
@@ -256,51 +257,10 @@ def test_transfer_gate_actions_and_vietqr_checks(tmp_path):
     )
     cfg, st, sid = _setup_case(tmp_path / "stop", facts=facts_bad, qr_payloads=[qr_bad])
     a_stop = am.assess_case(st, sid, cfg)
-    gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_stop.reasons])
+    gate = transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a_stop.reasons])
     assert gate.action == "stop" and gate.qr_amount_vnd == 5_000_000
     assert any(c.kind == "vietqr" and c.status == "hit" for c in a_stop.checks)
     st.close()
-
-
-def test_report_includes_dossier_15min_and_escapes_xss(tmp_path, monkeypatch):
-    xss_qr = {
-        "standard": "vietqr",
-        "bank_bin": "970436",
-        "bank_name": "<script>alert('bank')</script>",
-        "account_number": "0123456789<script>1</script>",
-        "receiver_name": "<b>BAD</b>",
-        "amount_vnd": 3_000_000,
-        "currency": "VND",
-        "purpose": "Coc<script>x</script>",
-        "dynamic": True,
-        "crc_valid": True,
-    }
-    facts = TransactionFacts(
-        product=F("iPhone"),
-        asking_price=F("10tr"),
-        asking_price_vnd=10_000_000,
-        deposit=F("500k", "cọc 500k"),
-        deposit_vnd=500_000,
-        seller_name=F("Seller <script>xss</script>"),
-        seller_contacts=[F("0912345678")],
-        based_on=["e1"],
-    )
-    cfg, st, sid = _setup_case(tmp_path, facts=facts, qr_payloads=[xss_qr])
-    st.close()
-
-    monkeypatch.setattr("common.config.effective", lambda: cfg)
-    resp = TestClient(app).get(f"/assess/{sid}/report")
-    assert resp.status_code == 200
-    csp = resp.headers["content-security-policy"]
-    assert "default-src 'none'" in csp and "script-src" not in csp
-    html = resp.text
-    assert "Hồ sơ định danh giao dịch" in html
-    assert "15 phút" in html
-    assert "1900 5454 41" in html
-    assert "canhbao.ncsc.gov.vn" in html
-    assert "3.000.000 đ" in html
-    assert "<script>" not in html
-    assert "&lt;script&gt;alert(&#x27;bank&#x27;)&lt;/script&gt;" in html
 
 
 def test_datalab_tokens_reads_temp_file_without_handle_lock(monkeypatch):

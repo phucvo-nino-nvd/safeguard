@@ -5,7 +5,8 @@ import time
 from types import SimpleNamespace
 
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
+from phases.investigator.tools.risk_detection import payment
 from common.config import Config
 from common.schema import Fact, TransactionFacts
 from common.store.main import SessionStore
@@ -53,9 +54,9 @@ def test_assess_case_runs_lookups_in_parallel(tmp_path, monkeypatch):
             time.sleep(0.05)
             return [], []
 
-        monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 2.0)
-        monkeypatch.setattr(am, "bank_account_reputation", slow_bank)
-        monkeypatch.setattr(am, "check_market_price", slow_price)
+        monkeypatch.setattr(payment, "_LIVE_LOOKUP_TIMEOUT", 2.0)
+        monkeypatch.setattr(payment, "bank_account_reputation", slow_bank)
+        monkeypatch.setattr(payment, "check_market_price", slow_price)
 
         t0 = time.monotonic()
         am.assess_case(store, sid, cfg)
@@ -86,9 +87,9 @@ def test_assess_case_times_out_slow_market_price_without_blocking(tmp_path, monk
             release.wait(timeout=2.0)
             return [], []
 
-        monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 0.05)
-        monkeypatch.setattr(am, "bank_account_reputation", fast_bank)
-        monkeypatch.setattr(am, "check_market_price", hung_price)
+        monkeypatch.setattr(payment, "_LIVE_LOOKUP_TIMEOUT", 0.05)
+        monkeypatch.setattr(payment, "bank_account_reputation", fast_bank)
+        monkeypatch.setattr(payment, "check_market_price", hung_price)
 
         t0 = time.monotonic()
         res = am.assess_case(store, sid, cfg)
@@ -122,9 +123,9 @@ def test_assess_case_times_out_slow_bank_lookup_emits_tool_error(tmp_path, monke
             release.wait(timeout=2.0)
             return [], []
 
-        monkeypatch.setattr(am, "_LIVE_LOOKUP_TIMEOUT", 0.05)
-        monkeypatch.setattr(am, "bank_account_reputation", hung_bank)
-        monkeypatch.setattr(am, "check_market_price", lambda f, c: ([], []))
+        monkeypatch.setattr(payment, "_LIVE_LOOKUP_TIMEOUT", 0.05)
+        monkeypatch.setattr(payment, "bank_account_reputation", hung_bank)
+        monkeypatch.setattr(payment, "check_market_price", lambda f, c: ([], []))
 
         t0 = time.monotonic()
         res = am.assess_case(store, sid, cfg)

@@ -114,7 +114,7 @@ class AssistantConfig(BaseModel):
     allow_web_search: bool = True
     allow_cloud_ocr: bool = True
     allowed_tools: list[str] = Field(default_factory=lambda: [
-        "analyze_content", "fetch_page", "web_search", "check_url_reputation", "expand_short_link",
+        "analyze_content", "fetch_page", "web_search", "phish_agent", "check_transaction", "check_url_reputation", "expand_short_link",
         "check_official_domain", "lookup_threat_intel", "check_bank_account", "check_market_price",
         "parse_vietqr", "find_place",
     ])

@@ -4,7 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from phases.risk_detection.scam_patterns import ScamPatternsAnalyzer
+from phases.investigator.tools.risk_detection.scam_patterns import ScamPatternsAnalyzer
 from common.config import load_config
 from common.schema import SourceType
 from phases.extractor.preprocess.intake import extract_entities, ingest_text
@@ -72,7 +72,7 @@ def test_snapshot_bootstrap_skips_malformed_line():
 
 
 def test_intel_db_is_queried_once_and_iocs_reuse_its_lookups(monkeypatch):
-    from phases.risk_detection.main import analyze_artifact
+    from phases.investigator.tools.risk_detection.artifact import analyze_artifact
     from common.threat_feeds import ThreatIntelStore
     from phases.extractor.preprocess.intake import ingest_text
     from common.schema import SourceType

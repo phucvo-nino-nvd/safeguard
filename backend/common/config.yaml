@@ -54,7 +54,7 @@ assistant:
   memory_enabled: true
   allow_web_search: true
   allow_cloud_ocr: true
-  allowed_tools: [analyze_content, fetch_page, web_search, check_url_reputation, expand_short_link,
+  allowed_tools: [analyze_content, fetch_page, web_search, phish_agent, check_transaction, check_url_reputation, expand_short_link,
                   check_official_domain, lookup_threat_intel, check_bank_account, check_market_price,
                   parse_vietqr, find_place]
   searxng_url: ""           # '' -> DuckDuckGo HTML; else a SearXNG JSON endpoint

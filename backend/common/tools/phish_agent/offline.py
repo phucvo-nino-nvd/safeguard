@@ -11,7 +11,7 @@ from typing import Optional
 import yaml
 
 from common.config import Config
-from phases.extractor.tools.phish_agent.preprocess import resolve
+from common.tools.phish_agent.preprocess import resolve
 
 C_T_W = C_I_W = C_T_B = C_I_B = 1.0
 

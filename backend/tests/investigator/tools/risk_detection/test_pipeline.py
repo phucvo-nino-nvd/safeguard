@@ -4,9 +4,9 @@ from pathlib import Path
 
 from common.config import load_config
 from common.schema import AnalysisResult
-from phases.risk_detection.main import analyze_bytes
+from phases.investigator.tools.risk_detection.artifact import analyze_bytes
 
-FIXTURES = Path(__file__).parents[1] / "fixtures"
+FIXTURES = Path(__file__).parents[3] / "fixtures"
 
 
 def test_phishing_mail_raises_high_findings_and_the_benign_one_none():

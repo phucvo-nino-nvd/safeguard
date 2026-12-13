@@ -25,66 +25,52 @@
   reference/.style={flow,draw=blue!55!teal,densely dotted,line width=1.1pt},
   note/.style={font=\sffamily\fontsize{9}{11}\selectfont}
 ]
-% load_case and rule_signals assemble the case for the planner.
-\node[io,minimum width=80pt,minimum height=74pt] (input) at (40,0)
-  {Evidence\\[4pt]Rule findings\\[4pt]Prior checks};
+
+\node[io,minimum width=96pt,minimum height=74pt] (input) at (48,0)
+  {Original evidence\\[4pt]Prior tool results\\[4pt]Brand checks};
 \node[above=5pt] at (input.north) {Case inputs};
-\node[box,minimum width=83pt,minimum height=40pt] (load) at (143,0)
-  {Load case\\and signals};
+\node[box,minimum width=88pt,minimum height=40pt] (load) at (170,0)
+  {Load case\\and mask data};
 \draw[flow] (input)--(load);
-\node[box,minimum width=128pt,minimum height=40pt] (memory) at (130,95)
-  {Session memory\\[2pt]\footnotesize Prior analysis and tool calls};
 
-\fill[core,rounded corners=9pt] (201,-36) rectangle (733,44);
-\node[note] at (466,35) {Investigator core};
-\node[operation] (plan) at (254,0) {Plan\\actions};
-\node[box,minimum width=83pt,minimum height=39pt] (tools) at (360,0)
-  {Run selected\\tools};
-\node[operation] (summary) at (466,0) {Summarize\\results};
-\node[operation] (develop) at (572,0) {Develop\\analysis};
-\node[operation] (judge) at (678,0) {Judge\\risk};
-\draw[reference] (memory.east) to[out=0,in=90] (plan.112);
-\foreach \block in {plan,summary,develop,judge}
-  \node[ai] at ([xshift=-3pt,yshift=4pt]\block.north west) {\faRobot};
-\draw[flow] (load)--(plan);
-\draw[flow] (plan)--(tools);
-\draw[flow] (tools)--(summary);
-\draw[flow] (summary)--(develop);
-\draw[flow] (develop)--(judge);
-
-% Only a round with new actions can return NOT_ENOUGH_INFO.
-\draw[optional,rounded corners=23pt] (plan.north)--(254,88)-|(judge.north);
-\node[note] at (466,101) {No new tool calls $\rightarrow$ final judgment};
-\draw[optional,rounded corners=23pt] (judge.south)--(678,-114)-|(plan.south);
-\node[note] at (466,-126) {More evidence needed after tool use $\cdot$ Up to 6 rounds};
-\node[box,minimum width=188pt,minimum height=38pt] (registry) at (466,-75)
-  {Available tools\\[2pt]\footnotesize Web, URLs, accounts, prices, VietQR, places};
-\draw[reference] (registry.west) to[out=180,in=-90] (tools.south);
-
-% verify is deterministic. Only reasons with matching quotations survive.
-\node[box,minimum width=98pt,minimum height=45pt] (verify) at (800,0)
-  {Verify quotes\\and enforce\\risk thresholds};
-\draw[flow] (judge)--(verify);
-\node[box,minimum width=186pt,minimum height=46pt] (floors) at (819,92)
-  {Minimum risk levels\\[2pt]\footnotesize Critical rule $\rightarrow$ High risk\\\footnotesize Reputation hit $\rightarrow$ At least suspicious};
-\draw[reference] (floors.south) to[out=-90,in=90] (verify.north);
-\node[rounded corners=7pt,fill=black!4,minimum width=139pt,minimum height=84pt] (out) at (940,0) {};
+\fill[core,rounded corners=9pt] (241,-113) rectangle (538,42);
+\node[note] at (389,32) {Investigator};
+\node[operation,minimum width=122pt] (judge) at (389,0) {Decide whether to\\check or conclude};
+\node[ai] at ([xshift=-3pt,yshift=4pt]judge.north west) {\faRobot};
+\draw[flow] (load)--(judge);
+\node[box,minimum width=242pt,minimum height=40pt] (tools) at (389,-82)
+  {Run one selected tool\\[3pt]\footnotesize Risk checks, PhishAgent, web, price, account or places};
+\draw[optional] (judge.205) -| (tools.151);
+\draw[flow] (tools.29) |- (judge.335);
+\node[note] at (291,-26) {Need a check};
+\node[note] at (490,-26) {Tool result};
+\node[note] at (389,-106) {Up to six tool decisions};
+\node[box,minimum width=138pt,minimum height=40pt] (memory) at (170,92)
+  {Session memory\\[2pt]\footnotesize Reuse prior tool results};
+\draw[reference] (memory)--(load);
+\node[box,minimum width=120pt,minimum height=45pt] (verify) at (634,0)
+  {Verify quotes and apply\\local risk thresholds};
+\draw[flow] (judge)--(verify) node[midway,above=6pt,note] {Finish};
+\node[box,minimum width=194pt,minimum height=46pt] (floors) at (634,92)
+  {Minimum risk levels\\[2pt]\footnotesize Critical rule $\rightarrow$ High risk\\\footnotesize Direct reputation hit $\rightarrow$ At least suspicious};
+\draw[reference] (floors)--(verify);
+\node[rounded corners=7pt,fill=black!4,minimum width=139pt,minimum height=84pt] (out) at (795,0) {};
 \foreach \y/\shadecolor/\symbolname/\verdict in {
   30/low/\faCheckCircle/Low risk,
   15/suspicious/\faExclamationCircle/Suspicious,
   0/high/\faTimesCircle/High risk,
   -15/black!75/\faQuestionCircle/Verification required}{
-  \node[text=\shadecolor] at (885,\y) {\large\symbolname};
-  \node[anchor=west,text=\shadecolor] at (896,\y) {\bfseries\verdict};
+  \node[text=\shadecolor] at (740,\y) {\large\symbolname};
+  \node[anchor=west,text=\shadecolor] at (751,\y) {\bfseries\verdict};
 }
-\draw[black!18] (879,-25)--(1001,-25);
-\node[note] at (940,-33) {Cited reasons $\cdot$ Tools used};
+\draw[black!18] (734,-25)--(856,-25);
+\node[note] at (795,-33) {Cited reasons $\cdot$ Tools used};
 \node[above=5pt] at (out.north) {Verified result};
 \draw[flow] (verify)--(out);
-\node[box,minimum width=154pt,minimum height=38pt] (gate) at (919,-100)
+\node[box,minimum width=154pt,minimum height=38pt] (gate) at (774,-100)
   {Transfer guidance\\[2pt]\footnotesize Stop, use caution or verify and cap};
 \draw[optional] (out.south) to[out=-90,in=90] (gate.north);
-\node[note,anchor=east] at (880,-54) {Transfer signals present};
+\node[note,anchor=east] at (743,-54) {Transfer signals present};
 
 \draw[flow] (12,-76)--(43,-76) node[right=6pt,note] {Main flow};
 \draw[optional] (12,-94)--(43,-94) node[right=6pt,note] {Conditional flow};

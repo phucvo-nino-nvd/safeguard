@@ -7,7 +7,8 @@ from datetime import date
 from fastapi.testclient import TestClient
 
 import common.tools.bank_account as bank_account
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
+from phases.investigator.transfer import transfer_gate
 import phases.extractor.main as ex
 from api.router import app
 from common.threat_feeds import (
@@ -19,8 +20,9 @@ from common.threat_feeds import (
 from common import config as settings
 from common.config import Config
 import common.tools.maps as maps
-from phases.risk_detection.threat_intel import ThreatIntelAnalyzer
-from phases.risk_detection.rules import _detect_channel_trust, detect_transaction
+from phases.investigator.tools.risk_detection.threat_intel import ThreatIntelAnalyzer
+from phases.investigator.tools.risk_detection.channel import detect_channel_trust
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
 from common.schema import CaseVerdict, Severity
 from common.schema import ChannelProfile, Fact, TransactionFacts
 from phases.extractor.preprocess.intake import ingest_text
@@ -212,7 +214,7 @@ def test_detect_channel_trust_levels():
             created_or_active_since=F("Tạo 10/10/2026"),
         )
     )
-    res_med = _detect_channel_trust(small_new_group, today=today)
+    res_med = detect_channel_trust(small_new_group, today=today)
     assert len(res_med) == 1 and res_med[0].id == "CHANNEL_LOW_TRUST"
     assert res_med[0].severity == Severity.MEDIUM
 
@@ -223,7 +225,7 @@ def test_detect_channel_trust_levels():
             created_or_active_since=F("Tạo 2022"),
         )
     )
-    res_low = _detect_channel_trust(single_factor, today=today)
+    res_low = detect_channel_trust(single_factor, today=today)
     assert len(res_low) == 1 and res_low[0].severity == Severity.LOW
 
     blank_profile = TransactionFacts(
@@ -233,7 +235,7 @@ def test_detect_channel_trust_levels():
             badges=[F("Đã khóa trang cá nhân"), F("Tài khoản mới")],
         )
     )
-    res_prof = _detect_channel_trust(blank_profile, today=today)
+    res_prof = detect_channel_trust(blank_profile, today=today)
     assert len(res_prof) == 1 and res_prof[0].severity == Severity.MEDIUM
 
     established_group = TransactionFacts(
@@ -245,7 +247,7 @@ def test_detect_channel_trust_levels():
             created_or_active_since=F("2026"),
         )
     )
-    assert _detect_channel_trust(established_group, today=today) == []
+    assert detect_channel_trust(established_group, today=today) == []
     assert detect_transaction(established_group) == []
 
     rel_group = TransactionFacts(
@@ -254,14 +256,14 @@ def test_detect_channel_trust_levels():
             created_or_active_since=F("Đã tạo 5 ngày trước"),
         )
     )
-    assert _detect_channel_trust(rel_group, today=today)[0].evidence["facts"]
+    assert detect_channel_trust(rel_group, today=today)[0].evidence["facts"]
     vi_date_group = TransactionFacts(
         channel_profile=ChannelProfile(
             channel_kind="fb_group",
             created_or_active_since=F("15 tháng 11, 2026"),
         )
     )
-    assert "13 ngày" in _detect_channel_trust(vi_date_group, today=today)[0].description
+    assert "13 ngày" in detect_channel_trust(vi_date_group, today=today)[0].description
 
 
 def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
@@ -278,7 +280,7 @@ def test_assess_casebank_account_reputation_two_tiers(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path / "t1", facts_hit, texts=("STK 0000 1111 2222 VCB",))
     cfg.assistant.allow_web_search = False
     a1 = am.assess_case(st, sid, cfg)
-    gate1 = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a1.reasons])
+    gate1 = transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in a1.reasons])
     st.close()
     assert any(f.finding_id == "INTEL_MALICIOUS_BANK_ACCOUNT" and f.severity == Severity.HIGH for f in a1.reasons)
     assert gate1 is not None and gate1.action == "stop"

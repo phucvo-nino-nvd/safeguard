@@ -17,7 +17,7 @@ import requests
 
 from common.config import Config, load_config
 from common.domains import registered_domain
-from phases.extractor.tools.phish_agent.preprocess import resolve
+from common.tools.phish_agent.preprocess import resolve
 
 NARROW = {
     "Q22687": "bank", "Q650241": "financial institution", "Q1956140": "payment service provider",
@@ -193,8 +193,8 @@ def commons_logos(b: dict, logo_dir: Path) -> list[Path]:
 
 
 def detected_logos(b: dict, logo_dir: Path, config: Config) -> list[Path]:
-    from phases.extractor.tools.phish_agent.agent import capture
-    from phases.extractor.tools.phish_agent.preprocess import extract_logo
+    from common.tools.phish_agent.agent import capture
+    from common.tools.phish_agent.preprocess import extract_logo
 
     out = []
     for i, d in enumerate(b["domains"]):

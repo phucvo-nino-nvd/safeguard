@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import re
 from typing import Optional
@@ -8,9 +9,10 @@ from urllib.parse import urlsplit
 
 from common.config import Config
 from common.llm import LlmClient
+from common.runtime import cache_get, cache_set
 from common.tools.web_live import WebLiveAnalyzer
-from phases.extractor.tools.phish_agent import offline, online
-from phases.extractor.tools.phish_agent.preprocess import Webpage, preprocess
+from common.tools.phish_agent import offline, online
+from common.tools.phish_agent.preprocess import Webpage, preprocess
 
 SYSTEM_PROMPT = "You are a helpful assistant that responds in detecting brand name in a webpage."
 
@@ -206,7 +208,15 @@ def detect(page: Webpage, config: Config) -> dict:
     return {"status": "hit" if out["phishing"] else "ok", **out}
 
 
+def cache_key(url: str, config: Config) -> str:
+    ac = config.assistant
+    inputs = (url, ac.backend, ac.web_search_provider, ac.searxng_url, config.phish_agent.model_dump_json())
+    return hashlib.sha256(repr(inputs).encode()).hexdigest()
+
+
 def detect_url(url: str, config: Config) -> dict:
+    if not url.lower().startswith(("https://", "http://")):
+        return {"status": "not_checked", "detail": "Cần URL HTTP hoặc HTTPS"}
     if not config.phish_agent.enabled:
         return {"status": "not_checked", "detail": "PhishAgent đang tắt"}
     if not config.assistant.allow_web_search:
@@ -215,7 +225,14 @@ def detect_url(url: str, config: Config) -> dict:
         return {"status": "not_checked", "detail": "PhishAgent cần SEARXNG_URL"}
     if online.engine(config) == "tavily" and not os.environ.get("TAVILY_API_KEY"):
         return {"status": "not_checked", "detail": "PhishAgent cần tìm web (TAVILY_API_KEY)"}
+    key = cache_key(url, config)
+    cached = cache_get(config, "phish_agent", key)
+    if cached is not None:
+        return cached
     page = capture(url, config)
     if page is None:
         return {"status": "not_checked", "detail": "không mở được trang bằng trình duyệt"}
-    return detect(page, config)
+    result = detect(page, config)
+    if result["status"] in ("ok", "hit"):
+        cache_set(config, "phish_agent", key, result, ttl_seconds=6 * 3600)
+    return result

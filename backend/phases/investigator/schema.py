@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import operator
 from dataclasses import dataclass
 from typing import Annotated, Any, Callable, Literal, Optional, TypedDict
 
@@ -40,27 +39,17 @@ class AgentVerdict(BaseModel):
     reasons: list[AgentReason]
 
 
-class AgentJudgment(BaseModel):
-    verdict: Literal["HIGH_RISK", "SUSPICIOUS", "VERIFICATION_REQUIRED", "LOW_RISK", "NOT_ENOUGH_INFO"]
-    reasons: list[AgentReason]
-    missing: str = Field(description="Khi verdict là NOT_ENOUGH_INFO: còn thiếu chính xác thông tin gì; ngược lại để chuỗi rỗng")
-
-
 class CaseState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     session_id: str
     evidence: dict[str, str]
     customer_phones: list[str]
-    rule_findings: list[dict]
     turn_start: int
-    case: str
-    record: Annotated[list[str], operator.add]
-    tool_evidence: Annotated[dict[str, str], operator.or_]
-    lookup_hits: list[tuple[str, dict]]
+    tool_evidence: dict[str, str]
     checked: list[str]
     retry_targets: list[str]
     iteration: int
-    acted: bool
+    blocked: bool
     verdict: Optional[dict]
     result: dict
 

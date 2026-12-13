@@ -6,7 +6,7 @@ from common.config import Config
 from tests.vietqr_builder import build_vietqr
 from phases.investigator.tools.main import REGISTRY, TOOL_NAMES, call_tool, make_tools
 
-NEW = ("check_url_reputation", "expand_short_link", "check_official_domain", "lookup_threat_intel",
+NEW = ("phish_agent", "check_url_reputation", "expand_short_link", "check_official_domain", "lookup_threat_intel",
        "check_bank_account", "check_market_price", "parse_vietqr", "find_place")
 
 

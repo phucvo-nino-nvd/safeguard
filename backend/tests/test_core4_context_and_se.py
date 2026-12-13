@@ -4,11 +4,12 @@ import json
 
 import pytest
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
+from phases.investigator.transfer import transfer_gate
 import phases.extractor.main as ex
 from common.schema import AnalysisResult, CaseVerdict, Check
 from common.config import Config
-from phases.risk_detection.rules import detect_transaction
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
 from common.schema import Finding, Severity
 from common.schema import Fact, ManipulationCue, TransactionFacts
 from tests.mock_llm import MockLlmClient
@@ -94,7 +95,7 @@ def test_trusted_shop_small_hold_deposit_softens_to_low_risk(tmp_path):
     )
     try:
         assessment = am.assess_case(st, sid, cfg)
-        gate = am.transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in assessment.reasons])
+        gate = transfer_gate(st, sid, CaseVerdict.LOW_RISK, [r.finding_id for r in assessment.reasons])
     finally:
         st.close()
 
@@ -227,7 +228,7 @@ def test_lodging_personal_account_and_urgent_deposit_raise_high_risk(tmp_path):
     )
     try:
         assessment = am.assess_case(st, sid, cfg)
-        gate = am.transfer_gate(st, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons])
+        gate = transfer_gate(st, sid, CaseVerdict.SUSPICIOUS, [r.finding_id for r in assessment.reasons])
     finally:
         st.close()
 

@@ -17,7 +17,7 @@ def test_each_user_only_sees_and_opens_their_own_cases(tmp_path, monkeypatch):
     assert [s["title"] for s in c.get("/assistant/sessions", headers=b).json()["sessions"]] == ["vụ của B"]
     assert c.get(f"/assistant/session/{sid}", headers=a).status_code == 200
     for method, path in [("get", f"/assistant/session/{sid}"), ("delete", f"/assistant/session/{sid}"),
-                         ("get", f"/assess/{sid}"), ("get", f"/assess/{sid}/report")]:
+                         ("get", f"/assess/{sid}"), ("get", f"/assess/{sid}/stream")]:
         assert getattr(c, method)(path, headers=b).status_code == 404, path
     assert c.post("/assistant/chat", json={"session_id": sid, "message": "hi"}, headers=b).status_code == 404
     assert c.post("/extract", json={"session_id": sid}, headers=b).status_code == 404

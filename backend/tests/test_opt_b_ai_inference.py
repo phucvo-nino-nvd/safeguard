@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-import phases.risk_detection.main as assessor_main
+import phases.investigator.assessment as assessor_main
 from common import config as S
 from common.config import load_config
 from common.tools import vision_inspect

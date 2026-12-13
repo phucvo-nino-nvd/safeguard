@@ -4,14 +4,11 @@ import json
 
 import pytest
 from langchain_core.exceptions import ModelAuthenticationError, ModelRateLimitError
-from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 
 import phases.investigator.main as ig
-from phases.investigator.context import PLAN_PROMPT
 from common.config import Config
 from common.schema import Check, Fact, ScamSignal, TransactionFacts
 from common.store.main import SessionStore
@@ -19,40 +16,26 @@ from common.store.main import SessionStore
 SCAM = "Người bán: Máy còn mới 99%, giá 8 triệu. Chuyển cọc trước 2 triệu qua STK 0123456789, mình ở xa nên không gặp được."
 
 
-def _is_plan(messages) -> bool:
-    return messages[-1].content.startswith(PLAN_PROMPT.split("[DOC]")[0])
-
-
-class FakeLLM(BaseChatModel):
-    script: list = []
-    verdict: dict = {}
-    judgments: list = []
-    seen: list = []
-    judged: list = []
-
-    @property
-    def _llm_type(self) -> str:
-        return "fake"
-
-    def _generate(self, messages, stop=None, run_manager=None, **kw):
-        self.seen.append(list(messages))
-        if _is_plan(messages):
-            msg = self.script.pop(0) if self.script else AIMessage(content="không cần tra thêm")
-        else:
-            msg = AIMessage(content="tóm tắt: tài khoản bị báo cáo")
-        return ChatResult(generations=[ChatGeneration(message=msg)])
-
-    def bind_tools(self, tools, **kw):
-        return self
+class FakeLLM:
+    def __init__(self, script=(), verdict=None, judgments=()):
+        self.script = [call for m in script for call in m.tool_calls]
+        self.verdict = verdict or {"verdict": "LOW_RISK", "reasons": []}
+        self.judgments = list(judgments)
+        self.judged = []
 
     def with_structured_output(self, schema, **kw):
         def run(msgs):
-            self.judged.append((schema.__name__, list(msgs)))
-            return dict(self.judgments.pop(0) if self.judgments else self.verdict)
+            choosing = isinstance(schema, dict)
+            self.judged.append((schema["title"] if choosing else schema.__name__, list(msgs)))
+            if choosing and self.script:
+                call = self.script.pop(0)
+                return {"action": {"name": call["name"], "arguments": call["args"]}}
+            j = self.judgments.pop(0) if self.judgments else self.verdict
+            return {"action": {"name": "finish", "arguments": j}} if choosing else j
         return RunnableLambda(run)
 
-    def plans(self) -> list[str]:
-        return [m[-1].content for m in self.seen if _is_plan(m)]
+    def prompts(self) -> list[str]:
+        return [m[-1].content for _, m in self.judged]
 
 
 calls: list[tuple[str, dict]] = []
@@ -101,8 +84,9 @@ def _no_rules(monkeypatch, findings=(), lookups=()):
     class A:
         reasons = [R(f, s) for f, s in findings]
         checks = list(lookups)
+        not_checked = []
 
-    monkeypatch.setattr(ig, "assess_case", lambda store, sid, cfg: A())
+    monkeypatch.setattr(ig, "local_assessment", lambda store, sid, cfg: A())
 
 
 def test_verify_drops_ungrounded_and_downgrades():
@@ -164,7 +148,7 @@ def test_reasons_can_quote_what_a_tool_returned(tmp_path, monkeypatch):
     llm = FakeLLM(script=[_call("check_bank_account", {"account_number": "0123456789"}, "k1")],
                   verdict={"verdict": "HIGH_RISK", "reasons": [_reason("reported 3 times", "tool_1")], "missing": ""})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    judge_prompt = llm.judged[0][1][-1].content
+    judge_prompt = llm.judged[-1][1][-1].content
     assert '<evidence id="tool_1">\ncheck_bank_account\nstatus: hit\ndetail: reported 3 times' in judge_prompt
     assert out["verdict"] == "HIGH_RISK"
     assert out["reasons"][0]["grounded"] and out["reasons"][0]["source"] == "lookup"
@@ -174,9 +158,10 @@ def test_risk_detection_lookups_are_in_the_case_and_citable(tmp_path, monkeypatc
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch, lookups=[Check(target="0123456789", kind="bank_account", check="bank_account_reputation",
                                          status="hit", detail="STK bị tố lừa đảo", evidence_ids=["e1"])])
-    llm = FakeLLM(verdict={"verdict": "HIGH_RISK", "reasons": [_reason("STK bị tố lừa đảo", "tool_check_1")]})
+    llm = FakeLLM(script=[_call("check_transaction", {}, "t")], verdict={"verdict": "HIGH_RISK", "reasons": [_reason("STK bị tố lừa đảo", "tool_check_1")]})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    plan = llm.plans()[0]
+    assert "tool_check_1" not in llm.prompts()[0]
+    plan = llm.prompts()[1]
     assert '<evidence id="tool_check_1">\ntarget: ' in plan and "0123456789" not in plan
     assert "kind: bank_account\ncheck: bank_account_reputation\nstatus: hit\ndetail: STK bị tố lừa đảo\n</evidence>" in plan
     assert out["verdict"] == "HIGH_RISK"
@@ -196,7 +181,7 @@ def test_risk_detection_lookup_hit_floors_like_a_tool_hit(tmp_path, monkeypatch)
 @pytest.mark.parametrize("link", [False, True])
 def test_only_real_links_go_to_url_services(tmp_path, monkeypatch, link):
     from common.tools import url_reputation
-    from phases.risk_detection import threat_intel
+    from phases.investigator.tools.risk_detection import threat_intel
 
     texts = ["Gửi báo giá vào contact@example.com"]
     if link:
@@ -218,10 +203,12 @@ def test_only_real_links_go_to_url_services(tmp_path, monkeypatch, link):
         seen.append(("fetch_page", url))
         return {}
 
-    llm = FakeLLM(script=[] if link else [_call("fetch_page", {"url": "http://example.com/"}, "f")],
+    from phases.investigator.tools.main import make_tools
+    rep = next(t for t in make_tools(cfg) if t.name == "check_url_reputation")
+    llm = FakeLLM(script=[_call("check_url_reputation", {"url": "https://example.com/offer"}, "r")] if link else [_call("fetch_page", {"url": "http://example.com/"}, "f")],
                   verdict={"verdict": "LOW_RISK", "reasons": []})
-    out = ig.judge_case(st, sid, cfg, tools=[fetch_page], llm=llm)
-    assert "kind: email" in llm.plans()[0]
+    out = ig.judge_case(st, sid, cfg, tools=[fetch_page, rep], llm=llm)
+    assert "tool_check_" not in llm.prompts()[0]
     assert sorted(seen) == ([(name, "https://example.com/offer") for name in ("safe_browsing", "urlhaus", "virustotal")]
                             if link else [])
     assert out["verdict"] == ("SUSPICIOUS" if link else "LOW_RISK")
@@ -241,7 +228,6 @@ def test_secondary_lookup_hit_is_visible_but_cannot_force_verdict(tmp_path, monk
 
     llm = FakeLLM(script=[_call("search", {"query": "X"}, "s"),
                           _call("check_url_reputation", {"url": "https://other.example/article"}, "r")],
-                  judgments=[{"verdict": "NOT_ENOUGH_INFO", "missing": "nguồn", "reasons": []}],
                   verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=[search, check_url_reputation], llm=llm)
     assert out["tools_called"] == ["search", "check_url_reputation"]
@@ -269,10 +255,9 @@ def test_lookups_risk_detection_already_ran_are_not_repeated(tmp_path, monkeypat
                      tool_calls=[{"name": n, "args": a, "id": f"d{i}"} for i, (n, a) in enumerate(asks)])
     calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=[*TOOLS, lookup_threat_intel],
-                        llm=FakeLLM(script=[plan], verdict={"verdict": "LOW_RISK", "reasons": []}))
-    # Independent tool nodes can finish in either order.
+                        llm=FakeLLM(script=[_call("check_transaction", {}, "t"), plan], verdict={"verdict": "LOW_RISK", "reasons": []}))
     assert len(calls) == 2 and dict(calls) == dict(asks[2:])
-    assert out["tools_called"] == ["lookup_threat_intel", "web_search"]
+    assert out["tools_called"] == ["check_transaction", "lookup_threat_intel", "web_search"]
 
 
 def _call(name, args, cid):
@@ -287,19 +272,13 @@ def test_defame_loop_routing_and_masking(tmp_path, monkeypatch):
     llm = FakeLLM(script=[_call("check_bank_account", {"account_number": "[NUMBER_1]"}, "c1")],
                   verdict={"verdict": "SUSPICIOUS", "reasons": [_reason("STK [NUMBER_1]")], "missing": ""})
     graph = ig.build_graph(cfg, TOOLS, llm)
-    assert {"load_case", "rule_signals", "plan", "summarize", "develop", "judge", "verify",
-            "check_bank_account", "web_search"} <= set(graph.get_graph().nodes)
-
     seen_nodes = [k for chunk in graph.stream({"session_id": sid}, context=ig.CaseContext(st)) for k in chunk]
-    assert seen_nodes == ["load_case", "rule_signals", "plan", "check_bank_account", "summarize", "develop",
-                          "judge", "verify"]
+    assert seen_nodes == ["load_case", "decide", "run_tool", "decide", "verify"]
     assert calls == [("check_bank_account", {"account_number": "0123456789"})]
-    sent = json.dumps([m.content for msgs in llm.seen for m in msgs] +
-                      [m.content for _, msgs in llm.judged for m in msgs], ensure_ascii=False)
+    sent = json.dumps([m.content for _, msgs in llm.judged for m in msgs], ensure_ascii=False)
     assert "0123456789" not in sent and "[NUMBER_1]" in sent
-    judge_prompt = llm.judged[0][1][-1].content
-    assert llm.judged[0][0] == "AgentJudgment" and "NOT_ENOUGH_INFO" in judge_prompt
-    assert "## Bằng chứng\n- check_bank_account: tóm tắt" in judge_prompt and "## Phân tích" in judge_prompt
+    assert len(llm.judged) == 2
+    assert "reported 3 times" in llm.prompts()[1]
 
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=FakeLLM(
         script=[_call("web_search", {"query": "x"}, "c2")],
@@ -312,11 +291,10 @@ def test_not_enough_info_plans_another_round(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     _no_rules(monkeypatch)
     llm = FakeLLM(script=[_call("web_search", {"query": "1"}, "w1"), _call("web_search", {"query": "2"}, "w2")],
-                  judgments=[{"verdict": "NOT_ENOUGH_INFO", "reasons": [], "missing": "tên chủ tài khoản"}],
                   verdict={"verdict": "LOW_RISK", "reasons": [], "missing": ""})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == ["web_search", "web_search"]
-    assert "Còn thiếu: tên chủ tài khoản" in llm.plans()[1]
+    assert "tool_1" in llm.prompts()[1] and "tool_2" in llm.prompts()[2]
 
 
 def test_no_new_action_goes_straight_to_the_final_verdict(tmp_path, monkeypatch):
@@ -325,16 +303,16 @@ def test_no_new_action_goes_straight_to_the_final_verdict(tmp_path, monkeypatch)
     llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == [] and out["verdict"] == "LOW_RISK"
-    assert llm.judged[0][0] == "AgentVerdict" and "NOT_ENOUGH_INFO" not in llm.judged[0][1][-1].content
+    assert len(llm.judged) == 1 and llm.judged[0][0] == "InvestigationDecision"
 
 
 def test_classifier_score_reaches_judge_without_forcing_a_verdict(tmp_path):
     cfg, st, sid = _case(tmp_path, texts=("Đừng chia sẻ mã OTP.",))
     st.add_facts(sid, TransactionFacts(based_on=["e1"], scam_model="classifier", scam_signals=[
         ScamSignal(family="bank_otp", probability=0.94)]).model_dump_json())
-    llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": [_reason("Đừng chia sẻ mã OTP")]})
+    llm = FakeLLM(script=[_call("check_transaction", {}, "t")], verdict={"verdict": "LOW_RISK", "reasons": [_reason("Đừng chia sẻ mã OTP")]})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    assert "94%" in llm.judged[0][1][-1].content
+    assert "94%" not in llm.prompts()[0] and "94%" in llm.prompts()[1]
     assert out["verdict"] == "LOW_RISK"
 
 
@@ -343,10 +321,10 @@ def test_judge_receives_masked_context_without_an_extra_model_call(tmp_path, mon
     _no_rules(monkeypatch, [("TEST_SIGNAL", "medium")])
     llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
     ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
-    assert len(llm.seen) == len(llm.plans()) == len(llm.judged) == 1
+    assert len(llm.judged) == 1
     prompt = llm.judged[0][1][-1].content
     assert "0123456789" not in prompt
-    assert prompt.index("STK [NUMBER_1]") < prompt.index("TEST_SIGNAL")
+    assert "STK [NUMBER_1]" in prompt and "TEST_SIGNAL" not in prompt
 
 
 def test_customer_phone_is_not_a_lookup_or_payment_target(tmp_path, monkeypatch):
@@ -399,6 +377,9 @@ def test_planner_skips_invented_targets_and_duplicate_calls(tmp_path, monkeypatc
     ("check_url_reputation", {"url": "https://test.example.org/fake"}, False),
     ("check_bank_account", {"account_number": "0123456789"}, True),
     ("check_bank_account", {"account_number": "0123456799"}, False),
+    ("phish_agent", {"url": "https://test.example.org/ok"}, True),
+    ("phish_agent", {"url": "https://test.example.org/"}, False),
+    ("phish_agent", {"url": "http://test.example.org/ok"}, False),
     ("parse_vietqr", {"payload": "00020112345"}, False),
     ("parse_vietqr", {"payload": "00020123456"}, True),
 ])
@@ -426,7 +407,7 @@ def test_retry_bad_citation_without_repeating_tools(tmp_path, monkeypatch):
                   verdict={"verdict": "HIGH_RISK", "reasons": [_reason("Chuyển cọc trước 2 triệu")]})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert calls == [("web_search", {"query": "shop"})]
-    assert len(llm.judged) == 2 and "Kiểm tra lại trích dẫn" in llm.judged[1][1][-1].content
+    assert len(llm.judged) == 3 and "Kiểm tra lại trích dẫn" in llm.judged[2][1][-1].content
     assert out["verdict"] == "HIGH_RISK" and out["reasons"][0]["grounded"]
 
 
@@ -437,19 +418,18 @@ def test_critical_rule_floors_high_risk(tmp_path, monkeypatch):
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["verdict"] == "HIGH_RISK"
     assert out["rule_findings"] == ["TXN_PAY_TO_RECEIVE"]
-    assert "TXN_PAY_TO_RECEIVE" in llm.plans()[0]
+    assert "TXN_PAY_TO_RECEIVE" not in llm.prompts()[0]
 
 
 def test_iterations_are_capped(tmp_path, monkeypatch):
     cfg, st, sid = _case(tmp_path)
     cfg.assistant.max_iterations = 2
     _no_rules(monkeypatch)
-    nei = {"verdict": "NOT_ENOUGH_INFO", "reasons": [], "missing": "thêm"}
     llm = FakeLLM(script=[_call("web_search", {"query": str(i)}, f"w{i}") for i in range(5)],
-                  judgments=[nei] * 5, verdict={"verdict": "LOW_RISK", "reasons": []})
+                  verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == ["web_search", "web_search"]
-    assert [name for name, _ in llm.judged] == ["AgentJudgment", "AgentVerdict"]
+    assert [name for name, _ in llm.judged] == ["InvestigationDecision", "InvestigationDecision", "AgentVerdict"]
 
 
 def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch):
@@ -465,10 +445,10 @@ def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch)
     calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=second)
     assert calls == [("web_search", {"query": "0123456789"})] and out["tools_called"] == ["web_search"]
-    judge_prompt = second.judged[0][1][-1].content
+    judge_prompt = second.judged[-1][1][-1].content
     assert '<evidence id="tool_1">\ncheck_bank_account' in judge_prompt
     assert '<evidence id="tool_2">\nweb_search' in judge_prompt
-    assert "## Bằng chứng\n- check_bank_account" in second.plans()[0] and "## Lượt điều tra mới" in second.plans()[0]
+    assert "check_bank_account" in second.prompts()[0] and "tool_2" not in second.prompts()[0]
     assert out["verdict"] == "SUSPICIOUS"
     assert any("tool hit check_bank_account" in f for f in out["floors_applied"])
 
@@ -484,14 +464,17 @@ def test_judge_retries_without_repeating_tools(tmp_path, monkeypatch, first_erro
 
     def flaky(schema, **kw):
         def run(msgs):
+            if llm.script:
+                llm.script.pop()
+                return {"action": {"name": "web_search", "arguments": {"query": "shop"}}}
             attempts.append(1)
             if len(attempts) == 1:
                 if first_error == "timeout":
                     raise TimeoutError("model timed out")
                 return None
             if len(attempts) == 2:
-                schema.model_validate({"verdict": "SUSPICIOUS", "reasons": [{"quote": "x", "evidence_id": "e1"}]})
-            return dict(llm.verdict)
+                return {"action": {"name": "finish", "arguments": {"verdict": "SUSPICIOUS"}}}
+            return {"action": {"name": "finish", "arguments": llm.verdict}}
         return RunnableLambda(run)
 
     monkeypatch.setattr(FakeLLM, "with_structured_output", lambda self, schema, **kw: flaky(schema, **kw))
@@ -514,7 +497,7 @@ def test_planner_failure_respects_retry_limit_and_leaves_case_unjudged(tmp_path,
         requests.append(messages)
         raise error("model unavailable")
 
-    monkeypatch.setattr(FakeLLM, "bind_tools", lambda self, tools: RunnableLambda(fail))
+    monkeypatch.setattr(FakeLLM, "with_structured_output", lambda self, schema, **kw: RunnableLambda(fail))
     steps = ig.case_steps(st, sid, cfg, tools=TOOLS, llm=FakeLLM())
     result = json.loads(ig.drain_steps(steps))
     assert len(requests) == attempts
@@ -528,7 +511,72 @@ def test_activity_stream_reports_completed_nodes_without_model_content(tmp_path,
     try:
         events = list(ig.investigate(st, sid, cfg, tools=TOOLS, llm=FakeLLM()))
         steps = [e for e in events if e.get("stage") == "investigation_step"]
-        assert [e["name"] for e in steps] == ["load_case", "rule_signals", "plan", "judge", "verify"]
+        assert [e["name"] for e in steps] == ["load_case", "decide", "verify"]
         assert all(set(e) == {"type", "stage", "name"} for e in steps)
     finally:
         st.close()
+
+
+@pytest.mark.parametrize("use_transaction", [False, True])
+def test_case_skips_remote_lookups_and_reuses_local_result(tmp_path, monkeypatch, use_transaction):
+    from phases.investigator.tools.risk_detection import payment, threat_intel
+
+    cfg, st, sid = _case(tmp_path, texts=("Đã chuyển khoản, cảm ơn.",))
+    cfg.assistant.allow_web_search = True
+    cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
+    def unexpected(*args):
+        pytest.fail("a live lookup ran without a request")
+    monkeypatch.setattr(payment, "bank_account_reputation", unexpected)
+    monkeypatch.setattr(payment, "check_market_price", unexpected)
+    monkeypatch.setattr(threat_intel, "web_search", unexpected)
+    real = ig.local_assessment
+    script = [_call("check_transaction", {}, "t")] if use_transaction else []
+    llm = FakeLLM(script=script)
+    runs = []
+    def track(*args):
+        runs.append(len(llm.judged))
+        return real(*args)
+    monkeypatch.setattr(ig, "local_assessment", track)
+    result = ig.drain_steps(ig.case_steps(st, sid, cfg, llm=llm))
+    assert json.loads(result)["agent"]["tools_called"] == (["check_transaction"] if use_transaction else [])
+    assert ig.drain_steps(ig.case_steps(st, sid, cfg, llm=llm)) == result
+    assert runs == [1] and len(llm.judged) == 1 + int(use_transaction)
+
+
+def test_already_probed_brand_not_rechecked(tmp_path, monkeypatch):
+    from phases.extractor.explore import based_on
+
+    url = "https://example.org/product"
+    cfg, st, sid = _case(tmp_path, texts=(url,))
+    cfg.assistant.allow_web_search = True
+    st.set_exploration(sid, based_on(st, sid), [
+        {"id": "node", "kind": "url", "value": url, "root": "e1", "depth": 0,
+         "phish": {"status": "hit", "target_brand": "Example"}}])
+    _no_rules(monkeypatch)
+    @tool(description="Check a brand")
+    def phish_agent(url: str) -> dict:
+        pytest.fail("duplicate brand check")
+    llm = FakeLLM(script=[_call("phish_agent", {"url": url}, "p")])
+    result = ig.judge_case(st, sid, cfg, tools=[phish_agent], llm=llm)
+    assert "target_brand: Example" in llm.prompts()[0]
+    assert not result["tools_called"] and result["verdict"] == "SUSPICIOUS"
+
+
+def test_selected_lookups_are_linked_to_the_original_evidence(tmp_path, monkeypatch):
+    from common.tools import url_reputation
+    cfg, st, sid = _case(tmp_path, texts=(SCAM, "Xem https://shop.example/pay"))
+    cfg.assistant.allow_web_search = True
+    cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
+    monkeypatch.setattr(url_reputation, "safe_browsing", lambda url: ("hit", "flagged"))
+    monkeypatch.setattr(url_reputation, "urlhaus", lambda *args: ("no_match", None))
+    monkeypatch.setattr(url_reputation, "virustotal", lambda *args: ("not_checked", None))
+    from phases.investigator.tools.main import make_tools
+    rep = next(t for t in make_tools(cfg) if t.name == "check_url_reputation")
+    llm = FakeLLM(script=[_call("check_bank_account", {"account_number": "0123456789"}, "bank"),
+                          _call("check_url_reputation", {"url": "https://shop.example/pay"}, "url")])
+    case = json.loads(ig.drain_steps(ig.case_steps(st, sid, cfg, tools=[check_bank_account, rep], llm=llm)))
+    hits = {c["check"]: c["evidence_ids"] for c in case["checks"] if c["status"] == "hit"}
+    assert hits["bank_account_reputation"] == ["e1"]
+    assert hits["safe_browsing"] == ["e2"]
+    assert "bank_account_reputation" not in case["not_checked"]
+    assert case["verdict"] == "high_risk"

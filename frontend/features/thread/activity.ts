@@ -24,6 +24,7 @@ const STAGES: Record<string, Action> = {
 	lookup: { label: 'Đối chiếu thông tin tra cứu', icon: 'list-magnifying-glass' },
 	rules: { label: 'Đối chiếu các quy tắc rủi ro', icon: 'scales' },
 	investigate: { label: 'Điều tra bằng chứng', icon: 'magnifying-glass' },
+	decide: { label: 'Đã đánh giá bằng chứng và chọn bước tiếp theo', icon: 'scales' },
 	load_case: { label: 'Đã đọc hồ sơ vụ việc', icon: 'list' },
 	rule_signals: { label: 'Đã tổng hợp dấu hiệu cần kiểm tra', icon: 'shield-warning' },
 	plan: { label: 'Đã chọn bước kiểm tra tiếp theo', icon: 'list' },
@@ -35,6 +36,8 @@ const STAGES: Record<string, Action> = {
 	answering: { label: 'Soạn câu trả lời', icon: 'pencil-simple' },
 };
 const TOOLS: Record<string, Action> = {
+	phish_agent: { label: 'Đối chiếu thương hiệu và tên miền', icon: 'shield-check' },
+	check_transaction: { label: 'Kiểm tra dấu hiệu trong giao dịch', icon: 'shield-warning' },
 	web_search: { label: 'Tìm kiếm trên web', icon: 'magnifying-glass' },
 	fetch_page: { label: 'Đọc trang web', icon: 'globe' },
 	analyze_content: { label: 'Phân tích nội dung', icon: 'scan' },

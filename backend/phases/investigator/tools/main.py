@@ -6,15 +6,18 @@ from langchain_core.tools import BaseTool, StructuredTool
 
 from common.config import Config
 from phases.investigator.schema import Resolver, Tool
-from phases.investigator.tools import content, links, market, places, threat_intel, vietqr, web
+from phases.investigator.tools import content, links, market, places, vietqr, web
+from phases.investigator.tools.risk_detection import reputation
 
-REGISTRY: dict[str, Tool] = {t.name: t for m in (content, web, links, threat_intel, market, vietqr, places)
+REGISTRY: dict[str, Tool] = {t.name: t for m in (content, web, links, reputation, market, vietqr, places)
                              for t in m.TOOLS}
 
 TOOL_NAMES: tuple[str, ...] = tuple(REGISTRY)
 
 
 def _permitted(tool: Tool, config: Config) -> bool:
+    if tool.name == "phish_agent" and not config.phish_agent.enabled:
+        return False
     ac = config.assistant
     return tool.permission is None or bool(getattr(ac, tool.permission))
 

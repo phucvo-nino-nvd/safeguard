@@ -10,10 +10,10 @@ from urllib.parse import urlsplit
 from common.runtime import cache_get, cache_set
 from common.config import Config
 from common.schema import SourceType
-from phases.extractor.tools.phish_agent.agent import detect_url
+from common.tools.phish_agent.agent import cache_key, detect_url
 
 
-PROBE_VERSION = 8
+PROBE_VERSION = 9
 MAX_DEPTH = 2
 MAX_PROBES = 20
 MAX_REVIEW_CHARS = 120_000
@@ -98,7 +98,7 @@ def _status(res, review: Optional[dict], extra_hit: bool = False) -> str:
 
 
 def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
-    from phases.risk_detection.main import analyze_artifact
+    from phases.investigator.main import analyze_local
     from common.tools.web_live import read_page
     from phases.extractor.main import ingest_text
 
@@ -110,7 +110,7 @@ def _probe_url(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
         if hit:
             return {"status": "hit", "signs": flag, "review": None, "phish": phish, "chars": 0, "text": ""}, []
         return {"status": "not_checked", "detail": "không đọc được trang", "phish": phish}, []
-    res = analyze_artifact(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
+    res = analyze_local(ingest_text(f"{url}\n{page['text']}", SourceType.URL), config)
     review = _review(url, page["text"], config)
     out = {"status": _status(res, review, hit), "signs": [*flag, *_signs(res)][:4], "review": review,
            "phish": phish, "chars": len(page["text"]), "text": page["text"][:MAX_NODE_TEXT]}
@@ -129,7 +129,7 @@ def _official(url: str, config: Config) -> bool:
 
 
 def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]:
-    from phases.risk_detection.main import analyze_artifact
+    from phases.investigator.main import analyze_local
     from common.tools.web_live import WebLiveAnalyzer
     from common.tools.reverse_image import reverse_image
     from common.tools.vision_inspect import inspect_product_image
@@ -139,7 +139,7 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
     if err or not raw:
         return {"status": "not_checked", "detail": err or "không tải được ảnh"}, []
     artifact = ingest_image(raw, SourceType.WEB, config)
-    res = analyze_artifact(artifact, config)
+    res = analyze_local(artifact, config)
     out: dict[str, Any] = {"signs": _signs(res),
                            "text": evidence_text(artifact)[:MAX_NODE_TEXT]}
     matched = False
@@ -156,6 +156,8 @@ def _probe_image(url: str, config: Config) -> tuple[dict, list[tuple[str, str]]]
 def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     ac = config.assistant
     key = f"v{PROBE_VERSION}:{ac.web_search_provider}:{ac.searxng_url}:{node['kind']}:{node['value']}"
+    if node["kind"] == "url":
+        key += ":" + cache_key(node["value"], config)
     cached = cache_get(config, "probe", key)
     if isinstance(cached, dict):
         return cached["result"], [tuple(c) for c in cached["children"]]

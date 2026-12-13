@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import phases.risk_detection.main as am
+import phases.investigator.assessment as am
 import common.tools.scam_judge as sj
 from common.config import Config
-from phases.risk_detection.rules import detect_transaction
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
 from common.schema import Finding, Severity
 from common.schema import ScamSignal, TransactionFacts
 

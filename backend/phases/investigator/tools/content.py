@@ -26,8 +26,8 @@ def _summarize(result) -> dict:
 
 def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.schema import SourceType
-    from phases.extractor.main import ingest_text, ingest_url
-    from phases.risk_detection.main import analyze_artifact, analyze_bytes
+    from phases.extractor.main import ingest_text, ingest_url, parse_bytes
+    from phases.investigator.tools.risk_detection.artifact import analyze_local
 
     kind = (args.get("kind") or "text").lower()
     value = (args.get("value") or "").strip()
@@ -39,11 +39,11 @@ def _t_analyze_content(args: dict, config: Config, resolver: Resolver) -> dict:
             return {"error": f"unknown artifact_id {rid!r}; use the id from the attachments note"}
         return _summarize(res)
     if kind == "url":
-        return _summarize(analyze_artifact(ingest_url(value), config))
+        return _summarize(analyze_local(ingest_url(value), config))
     if kind in ("eml", "email", "eml_base64"):
         raw = base64.b64decode(value) if kind == "eml_base64" else value.encode("utf-8", "ignore")
-        return _summarize(analyze_bytes(raw, config)[1])
-    return _summarize(analyze_artifact(ingest_text(value, SourceType.CHAT), config))
+        return _summarize(analyze_local(parse_bytes(raw), config))
+    return _summarize(analyze_local(ingest_text(value, SourceType.CHAT), config))
 
 
 TOOLS = [

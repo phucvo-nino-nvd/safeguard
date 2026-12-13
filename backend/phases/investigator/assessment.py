@@ -2,31 +2,26 @@ from __future__ import annotations
 
 import json
 import re
-import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from typing import Optional, Sequence
 
 from common.config import Config
 from common.runtime import drain_steps
-from common.schema import (AnalysisResult, CaseAssessment, Check, CaseVerdict, EvidenceSummary, ToolRun, Location, Reason,
-                             TransferGate)
+from common.schema import (AnalysisResult, CaseAssessment, Check, EvidenceSummary, ToolRun, Location, Reason)
 from common.schema import Finding, Severity
-from common import config as settings
 from common.textutils import norm_quote
-from phases.risk_detection.iocs import extract_iocs
-from phases.risk_detection.rules import KEYWORD_GUESSES, detect, detect_transaction, exploration_checks, exploration_finding
-from common.tools.market_price import check_market_price
-from common.tools.bank_account import bank_account_reputation
+from phases.investigator.tools.risk_detection.artifact import analyze_artifact, analyze_local
+from phases.investigator.transfer import _case_vietqrs
+from phases.investigator.tools.risk_detection.signals import KEYWORD_GUESSES
+from phases.investigator.tools.risk_detection.transaction import detect_transaction
+from phases.investigator.tools.risk_detection.payment import lookup_payment_and_price
 from common.tools.scam_judge import judge_scams
 from common.schema import TransactionFacts
-from phases.extractor.main import customer_numbers, fresh_nodes, parse_bytes
+from phases.extractor.main import CATEGORY_VI, RISKY_CATEGORIES, customer_numbers, fresh_nodes
 from common.threat_feeds import normalize_phone
 from common.schema import EmailArtifact, SourceType
-from common.vietqr import format_vietqr_line, format_vnd
+from common.vietqr import format_vnd
 from common.store.main import SessionStore
 
-
-_LIVE_LOOKUP_TIMEOUT = 8.0
 
 NOT_CHECKED = ["bank_account_reputation", "market_price", "reverse_image"]
 
@@ -41,26 +36,8 @@ _FAMILY = {
 }
 
 
-def analyze_artifact(artifact: EmailArtifact, config: Optional[Config] = None) -> AnalysisResult:
-    config = config or settings.effective()
-    findings, status = detect(artifact, config)
-    return AnalysisResult(findings=findings, analyzer_status=status, iocs=extract_iocs(artifact, findings))
-
-
-def analyze_bytes(raw: bytes, config: Optional[Config] = None) -> tuple[EmailArtifact, AnalysisResult]:
-    artifact = parse_bytes(raw)
-    return artifact, analyze_artifact(artifact, config)
-
-
-def analyze_upload(artifact: EmailArtifact, config: Config) -> AnalysisResult:
-    # Chat contacts are assigned to speakers during extraction, after upload.
-    if artifact.source_type in (SourceType.CHAT, SourceType.AUDIO) and artifact.phones:
-        artifact = artifact.model_copy(update={"phones": []})
-    return analyze_artifact(artifact, config)
-
-
 def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config,
-                     customer: set[str] | None = None) -> Optional[AnalysisResult]:
+                     customer: set[str] | None = None, *, local_only: bool = False) -> Optional[AnalysisResult]:
     from phases.extractor.main import ingest_text, refresh_entities
 
     saved = store.get_result_json(session_id, att["artifact_id"])
@@ -68,10 +45,11 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     live_skipped = hit is not None and hit.analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     page_links = att.get("kind") == "url" and bool(raw) and len(json.loads(raw).get("urls") or []) > 1
-    reusable = hit is not None and not (live_skipped and config.assistant.allow_web_search) and not page_links
+    needs_live = not local_only and config.assistant.allow_web_search
+    reusable = hit is not None and not ((live_skipped or hit.local_only) and needs_live) and not page_links
     if reusable and att.get("kind") not in ("text", "image", "audio"):
         return hit
-    if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
+    if not local_only and att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
     if raw:
         artifact = refresh_entities(EmailArtifact.model_validate_json(raw))
@@ -86,7 +64,10 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
         return hit
     if att.get("kind") == "url":
         artifact.urls = artifact.urls[:1]
-        store.set_evidence(session_id, att["artifact_id"], att.get("text") or "", artifact.model_dump_json())
+        if not local_only:
+            store.set_evidence(session_id, att["artifact_id"], att.get("text") or "", artifact.model_dump_json())
+    if local_only:
+        return analyze_local(artifact, config)
     result = analyze_artifact(artifact, config)
     store.set_result_json(session_id, att["artifact_id"], result.model_dump_json())
     return result
@@ -324,24 +305,6 @@ def _dedupe(findings: list[Finding]) -> list[Finding]:
     return list(best.values())
 
 
-def _case_vietqrs(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
-    out: list[dict] = []
-    for a in atts:
-        raw = store.get_artifact_json(session_id, a["artifact_id"])
-        if not raw:
-            continue
-        try:
-            art = EmailArtifact.model_validate_json(raw)
-        except Exception:  # noqa: BLE001
-            continue
-        for q in art.vietqr:
-            item = dict(q)
-            item["_source"] = a["artifact_id"]
-            item["_quote"] = format_vietqr_line(q)
-            out.append(item)
-    return out
-
-
 def _case_product_visions(store: SessionStore, session_id: str, atts: list[dict]) -> list[dict]:
     out: list[dict] = []
     for a in atts:
@@ -408,108 +371,6 @@ def _channel_checks(facts: Optional[TransactionFacts], findings: list[Finding]) 
     )]
 
 
-def _transfer_gate(
-    verdict: CaseVerdict,
-    finding_ids: list[str],
-    facts: Optional[TransactionFacts],
-    vietqrs: list[dict],
-) -> Optional[TransferGate]:
-    txn_triggers = {
-        "TXN_DEPOSIT_BEFORE_INSPECTION",
-        "TXN_HIGH_DEPOSIT_RATIO",
-        "TXN_VIETQR_AMOUNT_MISMATCH",
-        "TXN_VIETQR_ACCOUNT_MISMATCH",
-        "TXN_OTP_REQUEST",
-        "INTEL_MALICIOUS_BANK_ACCOUNT",
-        "TXN_LODGING_PERSONAL_ACCOUNT",
-        "TXN_LODGING_URGENT_DEPOSIT",
-        "TXN_EVADES_VERIFICATION",
-    }
-    has_signal = (
-        bool(vietqrs)
-        or bool(facts and (facts.bank_account_number or facts.deposit or facts.deposit_vnd))
-        or bool(txn_triggers & set(finding_ids))
-    )
-    if not has_signal:
-        return None
-
-    if verdict == CaseVerdict.HIGH_RISK or {"TXN_VIETQR_AMOUNT_MISMATCH", "INTEL_MALICIOUS_BANK_ACCOUNT"} & set(finding_ids):
-        action = "stop"
-        title = "DỪNG CHUYỂN TIỀN"
-        detail = (
-            "Phát hiện dấu hiệu rủi ro cao, tài khoản nhận nằm trong danh sách lừa đảo, hoặc sai lệch số tiền trên mã VietQR. "
-            "Tuyệt đối không chuyển khoản, không đặt cọc và không gửi mã OTP."
-        )
-    elif verdict in (CaseVerdict.SUSPICIOUS, CaseVerdict.VERIFICATION_REQUIRED):
-        action = "caution"
-        title = "KHÔNG CHUYỂN TRƯỚC — CHỈ COD ĐỒNG KIỂM HOẶC GẶP TRỰC TIẾP"
-        detail = (
-            "Chưa đủ cơ sở an toàn để chuyển tiền trước. Hãy hẹn gặp trực tiếp kiểm tra hàng "
-            "hoặc yêu cầu giao hàng COD cho phép đồng kiểm trước khi thanh toán."
-        )
-    else:
-        action = "verify_and_cap"
-        title = "CHỈ CHUYỂN KHI ĐÃ XÁC MINH ĐỦ THÔNG TIN"
-        detail = (
-            "Đối chiếu kỹ tên chủ tài khoản, số tiền và kiểm tra tình trạng máy thực tế "
-            "trước khi xác nhận thanh toán."
-        )
-
-    bank_name = (
-        (facts.bank_name.value if facts and facts.bank_name else None)
-        or next((q.get("bank_name") for q in vietqrs if q.get("bank_name")), None)
-    )
-    account_number = (
-        (facts.bank_account_number.value if facts and facts.bank_account_number else None)
-        or next((q.get("account_number") for q in vietqrs if q.get("account_number")), None)
-    )
-    account_holder = (
-        (facts.account_holder.value if facts and facts.account_holder else None)
-        or next((q.get("receiver_name") for q in vietqrs if q.get("receiver_name")), None)
-    )
-    amount_vnd = (facts.deposit_vnd or facts.asking_price_vnd) if facts else None
-    qr_amount_vnd = next((q.get("amount_vnd") for q in vietqrs if q.get("amount_vnd") is not None), None)
-    purpose = next((q.get("purpose") for q in vietqrs if q.get("purpose")), None)
-
-    return TransferGate(
-        action=action,
-        title=title,
-        detail=detail,
-        bank_name=bank_name,
-        account_number=account_number,
-        account_holder=account_holder,
-        amount_vnd=amount_vnd,
-        qr_amount_vnd=qr_amount_vnd,
-        purpose=purpose,
-    )
-
-
-def _timeout_bank_checks(facts: Optional[TransactionFacts], vietqrs: list[dict]) -> list[Check]:
-    accounts: dict[str, Optional[str]] = {}
-    if facts and facts.bank_account_number:
-        digits = re.sub(r"\D", "", facts.bank_account_number.value or "")
-        if len(digits) >= 6:
-            accounts[digits] = facts.bank_name.value if facts.bank_name else None
-    for q in vietqrs:
-        digits = re.sub(r"\D", "", str(q.get("account_number") or ""))
-        if len(digits) >= 6:
-            bname = q.get("bank_name") or q.get("bank_bin")
-            if digits not in accounts:
-                accounts[digits] = bname
-            elif bname and not accounts[digits]:
-                accounts[digits] = bname
-    return [
-        Check(
-            target=f"{bank_name} · {digits}" if bank_name else digits,
-            kind="bank_account",
-            check="bank_account_reputation",
-            status="tool_error",
-            detail="quá thời gian chờ (8s)",
-        )
-        for digits, bank_name in accounts.items()
-    ]
-
-
 def assess_case(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
     return drain_steps(assess_steps(store, session_id, config))
 
@@ -528,12 +389,17 @@ def _keyword_guesses(tagged: list, read_by_llm: set) -> list:
     return out
 
 
-def assess_steps(store: SessionStore, session_id: str, config: Config):
+def local_assessment(store: SessionStore, session_id: str, config: Config) -> CaseAssessment:
+    """Use existing evidence and offline rules for verification and highlights."""
+    return drain_steps(assess_steps(store, session_id, config, local_only=True))
+
+
+def assess_steps(store: SessionStore, session_id: str, config: Config, *, local_only: bool = False):
     yield "detect"
     atts = store.get_attachments(session_id)
     versions = store.get_facts(session_id)
     customer = customer_numbers(TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None)
-    per_evidence = [(a, _evidence_result(store, session_id, a, config, customer)) for a in atts]
+    per_evidence = [(a, _evidence_result(store, session_id, a, config, customer, local_only=local_only)) for a in atts]
     vietqrs = _case_vietqrs(store, session_id, atts)
     product_visions = _case_product_visions(store, session_id, atts)
     versions = store.get_facts(session_id)
@@ -554,36 +420,11 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
                 product_visions=product_visions,
             )
         ]
-    yield "lookup"
-    pool = ThreadPoolExecutor(max_workers=2)
-    try:
-        deadline = time.monotonic() + _LIVE_LOOKUP_TIMEOUT
-        fut_bank = pool.submit(bank_account_reputation, facts, vietqrs, config)
-        fut_price = pool.submit(check_market_price, facts, config)
-        try:
-            bank_findings, bank_checks = fut_bank.result(timeout=max(0.01, deadline - time.monotonic()))
-        except FuturesTimeoutError:
-            bank_findings = []
-            bank_checks = _timeout_bank_checks(facts, vietqrs)
-        try:
-            price_findings, price_checks = fut_price.result(timeout=max(0.01, deadline - time.monotonic()))
-        except FuturesTimeoutError:
-            price_findings = []
-            price_checks = (
-                [Check(
-                    target=facts.product.value,
-                    kind="product",
-                    check="market_price",
-                    status="tool_error",
-                    detail="quá thời gian chờ (8s)",
-                )]
-                if facts and facts.product and facts.asking_price_vnd
-                else []
-            )
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-    tagged += [(f, None) for f in bank_findings]
-    tagged += [(f, None) for f in price_findings]
+    bank_checks, price_checks = [], []
+    if not local_only:
+        yield "lookup"
+        live, bank_checks, price_checks = lookup_payment_and_price(facts, vietqrs, config)
+        tagged.extend((f, None) for f in live)
     probe_nodes = fresh_nodes(store, session_id) or []
     linked = exploration_finding(probe_nodes)
     if linked:
@@ -646,14 +487,39 @@ def _ensure_judged(store: SessionStore, session_id: str, config: Config) -> None
         store.add_facts(session_id, facts.model_dump_json())
 
 
-def rule_steps(store: SessionStore, session_id: str, config: Config):
-    _ensure_judged(store, session_id, config)
-    return (yield from assess_steps(store, session_id, config))
+def _label(node: dict) -> str:
+    review = node.get("review") or {}
+    parts = [CATEGORY_VI.get(review.get("category", ""), "")] if review else []
+    if review.get("complaints"):
+        parts.append(f"{review['complaints']} bình luận tố cáo")
+    reverse = node.get("reverse") or {}
+    if reverse.get("status") == "hit":
+        parts.append("ảnh đã có trên mạng")
+    parts += node.get("signs", [])[:2]
+    return "; ".join(p for p in parts if p) or node.get("detail") or ""
 
 
-def transfer_gate(store: SessionStore, session_id: str, verdict: CaseVerdict,
-                  finding_ids: list[str]) -> Optional[TransferGate]:
-    versions = store.get_facts(session_id)
-    facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
-    vietqrs = _case_vietqrs(store, session_id, store.get_attachments(session_id))
-    return _transfer_gate(verdict, finding_ids, facts, vietqrs)
+def exploration_checks(nodes: list[dict]) -> list:
+    return [Check(target=n["value"], kind="link" if n["kind"] == "url" else "image", check="deep_probe",
+                  status=n.get("status", "not_checked"), detail=_label(n) or None, url=n["value"],
+                  evidence_ids=[n["root"]] if n.get("root") else [])
+            for n in nodes]
+
+
+def exploration_finding(nodes: list[dict]) -> Optional[Finding]:
+    hits = [n for n in nodes if n.get("status") == "hit"]
+    if not hits:
+        return None
+    severe = any((n.get("review") or {}).get("category") in RISKY_CATEGORIES
+                 or (n.get("review") or {}).get("risk") == "high" for n in hits)
+    return Finding(
+        id="LINKED_CONTENT_RISK", analyzer="explore",
+        severity=Severity.HIGH if severe else Severity.MEDIUM,
+        title=f"{len(hits)} trang hoặc ảnh liên kết có dấu hiệu rủi ro",
+        description="Hệ thống đã lần theo các link và ảnh người bán đưa (và link, ảnh bên trong chúng). "
+                    "Các mục sau có dấu hiệu đáng ngờ: "
+                    + " | ".join(f"{n['value'][:80]}: {_label(n)}" for n in hits[:5]),
+        evidence={"items": [{"value": n["value"], "depth": n["depth"], "label": _label(n)} for n in hits]},
+        confidence=0.7,
+        recommendation="Xem bước 'Điều tra sâu' trong workflow để biết từng trang và ảnh đã kiểm tra trước khi chuyển tiền.",
+    )

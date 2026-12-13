@@ -109,11 +109,11 @@ erDiagram
 | `bytes_ref` | [Luồng thêm bằng chứng](../backend/phases/extractor/api.py) lưu ảnh gốc tại `backend/common/store/data/sessions_media/<artifact_id>.img`. Với audio, hệ thống lưu bản chép lời và để `bytes_ref` là `NULL` |
 | `text` | Văn bản bằng chứng do extractor đọc ra (có gắn nhãn `[left]`/`[right]`) |
 | `artifact` | JSON đầy đủ của `EmailArtifact` (urls, phones, OCR, vietqr…) |
-| `result` | JSON `AnalysisResult` của risk_detection (findings, iocs, analyzer_status) |
+| `result` | JSON `AnalysisResult` của các công cụ kiểm tra (findings, iocs, analyzer_status, local_only) |
 | `result_v` | Phiên bản [`RESULT_VERSION`](../backend/common/store/main.py) lúc ghi `result`. Khi phiên bản đổi, hệ thống bỏ qua kết quả cũ khi đọc |
 
 ### facts — dữ kiện trích xuất, chỉ ghi thêm (1-n)
-Mỗi lần `add_facts` ghi một phiên bản JSON mới của `TransactionFacts`. Cả bước trích xuất và bước bổ sung tín hiệu lừa đảo trong `risk_detection` đều có thể ghi phiên bản mới. Bản mới nhất có `MAX(id)` trong phiên.
+Mỗi lần `add_facts` ghi một phiên bản JSON mới của `TransactionFacts`. Extractor ghi các dữ kiện và tín hiệu lừa đảo vào cùng phiên bản. Bản mới nhất có `MAX(id)` trong phiên.
 
 `customer_phones` lưu số của khách hàng kèm trích dẫn và mã bằng chứng. Bản cũ thiếu trường này được đọc như danh sách rỗng. Khi đánh giá hội thoại, hệ thống đối chiếu danh sách số cần tra với các số trong `result.iocs` trước khi dùng lại kết quả. `artifact` vẫn giữ nguyên các số đã trích xuất.
 
@@ -126,7 +126,7 @@ Mỗi lần `add_facts` ghi một phiên bản JSON mới của `TransactionFact
 ### assessments — kết luận của agent, dùng làm cache (1-1)
 | Cột | Ý nghĩa |
 |---|---|
-| `stamp` | `inputs_stamp` tính SHA-256 từ `RESULT_VERSION`, cấu hình JSON, các dòng `attachments` (`id, text, artifact, result, result_v`), `COUNT(*)` và `MAX(id)` của `facts` cùng `based_on, data` của `explorations` trong phiên |
+| `stamp` | `inputs_stamp` tính SHA-256 từ `RESULT_VERSION`, tiền tố `investigator-v2:` và cấu hình JSON, các dòng `attachments` (`id, text, artifact, result, result_v`), `COUNT(*)` và `MAX(id)` của `facts` cùng `based_on, data` của `explorations` trong phiên |
 | `data` | JSON `CaseAssessment` (verdict, reasons, …) |
 
 Khi đọc, nếu `stamp` không khớp với input hiện tại thì kết luận được coi là cũ và agent chạy lại. Lần điều tra thất bại không được ghi vào bảng này.
@@ -140,6 +140,7 @@ Khóa chính gồm `(namespace, cache_key)`. Cột `value` chứa JSON. Hai cộ
 | `ocr` | SHA-256 của ảnh | Văn bản, vị trí chữ, độ tin cậy và tên bộ OCR | Không đặt |
 | `audio_stt` | SHA-256 của audio | Bản chép lời | Không đặt |
 | `probe` | Phiên bản, loại và giá trị nút | Kết quả kiểm tra URL hoặc ảnh và các nút con | 6 giờ |
+| `phish_agent` | SHA-256 của URL và cấu hình kiểm tra thương hiệu | Kết quả `ok` hoặc `hit` dùng chung giữa Extractor và Investigator | 6 giờ |
 | `phish_agent_tavily` | Số kết quả yêu cầu và truy vấn | Tiêu đề, trích đoạn và URL từ Tavily | 30 phút |
 | `jina_raw` | URL | Nội dung trang do Jina trả về | 30 phút |
 | `web_search` | Nhà cung cấp, URL SearXNG, giới hạn và truy vấn chuẩn hóa | Kết quả tìm kiếm | 30 phút nếu có kết quả, 3 phút nếu rỗng |
@@ -188,7 +189,7 @@ erDiagram
 
 ## agent_memory.sqlite
 
-[Investigator](../backend/phases/investigator/main.py) truyền `sessions.id` vào LangGraph dưới tên `thread_id`. Mỗi phiên có thể có nhiều bản ghi trạng thái (checkpoint). Bảng `assessments` ở `sessions.sqlite` chỉ lưu kết luận gần nhất đã được ghi cho phiên đó.
+[Investigator](../backend/phases/investigator/main.py) dùng `investigator-v2:{sessions.id}` làm `thread_id` trong LangGraph. Mỗi phiên có thể có nhiều bản ghi trạng thái (checkpoint). Bảng `assessments` ở `sessions.sqlite` chỉ lưu kết luận gần nhất đã được ghi cho phiên đó.
 
 ```mermaid
 erDiagram

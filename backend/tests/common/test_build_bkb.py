@@ -1,6 +1,6 @@
 from common.config import Config
-from phases.extractor.tools.phish_agent import build_bkb as B
-from phases.extractor.tools.phish_agent import offline as O
+from common.tools.phish_agent import build_bkb as B
+from common.tools.phish_agent import offline as O
 
 
 def _claim(v):

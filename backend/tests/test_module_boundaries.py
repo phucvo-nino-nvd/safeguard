@@ -2,7 +2,7 @@ import ast
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
-PHASES = {"phases.investigator", "phases.extractor", "phases.risk_detection"}
+PHASES = {"phases.investigator", "phases.extractor"}
 OWN = {"api", "common", *PHASES}
 
 

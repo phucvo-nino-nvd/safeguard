@@ -53,7 +53,7 @@ def _respond(artifact: EmailArtifact, result: AnalysisResult) -> JSONResponse:
 
 @router.post("/analyze")
 async def analyze(file: UploadFile = File(...)) -> JSONResponse:
-    from phases.risk_detection.main import analyze_bytes
+    from phases.investigator.main import analyze_bytes
     raw = await _read_upload_bounded(file, MAX_UPLOAD)
     cfg = settings.effective()
     try:
@@ -65,7 +65,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
 
 @router.post("/scan/url")
 async def scan_url(url: str = Form(...)) -> JSONResponse:
-    from phases.risk_detection.main import analyze_artifact
+    from phases.investigator.main import analyze_artifact
     url = (url or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="empty url")
@@ -84,7 +84,7 @@ async def scan_url(url: str = Form(...)) -> JSONResponse:
 
 @router.post("/scan/image")
 async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
-    from phases.risk_detection.main import analyze_artifact
+    from phases.investigator.main import analyze_artifact
     raw = await _read_upload_bounded(file, MAX_UPLOAD)
     cfg = settings.effective()
     try:
@@ -100,7 +100,7 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
 async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                        text: Optional[str] = Form(None), url: Optional[str] = Form(None),
                        product: bool = Form(False)) -> JSONResponse:
-    from phases.risk_detection.main import analyze_upload
+    from phases.investigator.main import analyze_upload
     given = [x for x in (file, (text or "").strip(), (url or "").strip()) if x]
     if len(given) != 1:
         raise HTTPException(status_code=400, detail="send exactly one of: file, text, url")
@@ -189,7 +189,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
 
 @router.post("/extract", response_model=FactsVersion)
 def extract_endpoint(req: ExtractRequest) -> dict:
-    from phases.risk_detection.main import detect_transaction
+    from phases.investigator.main import detect_transaction
     with open_session_store() as store:
         if store.get_session(req.session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
@@ -210,7 +210,7 @@ def extract_endpoint(req: ExtractRequest) -> dict:
 
 @router.get("/extract/{session_id}", response_model=list[FactsVersion])
 def facts_history(session_id: str) -> list[dict]:
-    from phases.risk_detection.main import detect_transaction
+    from phases.investigator.main import detect_transaction
     with open_session_store() as store:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
