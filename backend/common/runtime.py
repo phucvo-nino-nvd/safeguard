@@ -6,7 +6,7 @@ import os
 import sqlite3
 import threading
 import time
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from typing import Any, Optional
 
 import requests
@@ -108,6 +108,13 @@ LOOKUP_TIMEOUT = (4.0, 8.0)
 LOOKUP_USER_AGENT = "SafeGuard/1.0 (+buyer-protection; lookups only)"
 LOOKUP_CACHE_TTL = 1800.0
 _lookup_cache = TTLCache(max_size=512, ttl_seconds=LOOKUP_CACHE_TTL)
+CACHE_HITS: Counter = Counter()
+_HITS_LOCK = threading.Lock()
+
+
+def _count_hit(name: str) -> None:
+    with _HITS_LOCK:
+        CACHE_HITS[name] += 1
 
 
 def cached_lookup(source: str, key: str | tuple, fn, *, cache=_lookup_cache) -> tuple:
@@ -119,6 +126,7 @@ def cached_lookup(source: str, key: str | tuple, fn, *, cache=_lookup_cache) -> 
     else:
         hit = cache.get(lookup)
     if hit is not None:
+        _count_hit(f"lookup.{source}")
         return tuple(hit)
     res = fn()
     if res[0] in ("hit", "no_match", "ok", "miss"):
@@ -177,7 +185,9 @@ def cache_get(config: Config, namespace: str, cache_key: str) -> Any:
                 )
                 conn.commit()
                 return None
-            return json.loads(raw_val)
+            value = json.loads(raw_val)
+            _count_hit(namespace)
+            return value
     except (sqlite3.Error, json.JSONDecodeError):
         if shared:
             raise

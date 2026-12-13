@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from langchain_core.tools import BaseTool
 
 from common.config import Config
@@ -51,6 +52,40 @@ def test_url_reputation_aggregates_hit(tmp_path, monkeypatch):
     assert out["status"] == "hit"
     assert out["sources"]["urlhaus"]["status"] == "hit"
     assert out["detail"] == "urlhaus: link phát tán mã độc"
+    assert out["failed"] == {"virustotal": "not_checked"}
+
+
+def test_url_reputation_reports_failed_source(tmp_path, monkeypatch):
+    import common.tools.url_reputation as url_reputation
+
+    monkeypatch.setattr(url_reputation, "safe_browsing", lambda url: ("no_match", None))
+    monkeypatch.setattr(url_reputation, "urlhaus", lambda url, host: ("no_match", None))
+    monkeypatch.setattr(url_reputation, "virustotal", lambda url, domain: ("tool_error", "RequestException"))
+    out = _tool(_cfg(tmp_path), "check_url_reputation").invoke({"url": "http://evil.example/login"})
+    assert out["status"] == "no_match" and out["failed"] == {"virustotal": "tool_error"}
+
+
+@pytest.mark.parametrize(("cached", "expected"), [
+    (("hit", "1/92 engine"), ("no_match", "1/92 engine báo xấu, dưới ngưỡng 3")),
+    (("hit", "3/92 engine"), ("hit", "3/92 engine")),
+    (("no_match", "0/92 engine"), ("no_match", "0/92 engine")),
+])
+def test_virustotal_needs_several_engines_even_from_cache(monkeypatch, cached, expected):
+    import common.tools.url_reputation as url_reputation
+
+    monkeypatch.setenv("VIRUSTOTAL_API_KEY", "test")
+    monkeypatch.setattr(url_reputation, "cached_lookup", lambda source, key, fn: cached)
+    assert url_reputation.virustotal("http://evil.example/login", "evil.example") == expected
+
+
+def test_web_search_failure_is_not_an_empty_result(tmp_path, monkeypatch):
+    import common.tools.websearch as websearch
+
+    cfg = _cfg(tmp_path, web_search_provider="searxng", searxng_url="http://search.invalid")
+    monkeypatch.setattr(websearch, "_searxng_raw", lambda q, c, n: ([], False))
+    assert call_tool("web_search", {"query": "shop"}, cfg)["status"] == "tool_error"
+    monkeypatch.setattr(websearch, "_searxng_raw", lambda q, c, n: ([], True))
+    assert call_tool("web_search", {"query": "shop"}, cfg) == {"status": "no_match", "results": []}
 
 
 def test_url_reputation_without_keys_is_not_checked(tmp_path):

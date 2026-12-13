@@ -40,31 +40,38 @@ class Masker:
     def _sub(self, pattern: re.Pattern[str], kind: str, text: str) -> str:
         return pattern.sub(lambda m: self.token(kind, m.group(0)), text)
 
-    def _url(self, url: str) -> str:
+    def _url(self, url: str, emails: list[str]) -> str:
         base, sep, query = url.partition("?")
         base = self._sub(LONG_DIGITS, "NUMBER", base)
         if not sep:
             return base
         pairs = [p.partition("=") for p in query.split("&")]
-        return base + "?" + "&".join(f"{k}={self.token('QUERY', v)}" if eq and v else k + eq for k, eq, v in pairs)
+        raw = lambda v: re.sub(r"\x01(\d+)\x01", lambda m: emails[int(m.group(1))], v)
+        return base + "?" + "&".join(f"{k}={self.token('QUERY', raw(v))}" if eq and v else k + eq for k, eq, v in pairs)
 
     def mask(self, text: str) -> str:
         if not text:
             return text
         kept: list[str] = []
+        emails: list[str] = []
 
         def keep(value: str) -> str:
             kept.append(value)
             return f"\x00{len(kept) - 1}\x00"
 
-        work = self._sub(EMAIL, "EMAIL", text)
-        work = URL.sub(lambda m: keep(self._url(m.group(0))), work)
+        def email(value: str) -> str:
+            emails.append(value)
+            return f"\x01{len(emails) - 1}\x01"
+
+        work = EMAIL.sub(lambda m: email(m.group(0)), text.replace("\x01", ""))
+        work = URL.sub(lambda m: keep(self._url(m.group(0), emails)), work)
         work = HOTLINE.sub(lambda m: keep(m.group(0)), work)
         work = OTP.sub(lambda m: m.group(1) + self.token("OTP", m.group(2)), work)
         work = self._sub(CARD, "CARD", work)
         work = self._sub(PHONE, "PHONE", work)
         work = self._sub(NUMBER, "NUMBER", work)
-        return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], work)
+        work = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], work)
+        return re.sub(r"\x01(\d+)\x01", lambda m: self.token("EMAIL", emails[int(m.group(1))]), work)
 
     def unmask(self, text: str) -> str:
         return TOKEN.sub(lambda m: self.values.get(m.group(0), m.group(0)), text) if text else text

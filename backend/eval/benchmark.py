@@ -1,4 +1,5 @@
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -214,6 +215,16 @@ def isolated_config(model, *, server=False, openrouter_vision=False):
             config._effective = previous
 
 
+@functools.cache
+def _usage_var():
+    from contextvars import ContextVar
+    from langchain_core.tracers.context import register_configure_hook
+
+    var = ContextVar("benchmark_usage", default=None)
+    register_configure_hook(var, inheritable=True)
+    return var
+
+
 def predict(system, task, text, cfg, audit=None):
     from common.masking import Masker
     from common.store.main import SessionStore
@@ -234,13 +245,24 @@ def predict(system, task, text, cfg, audit=None):
             raise RuntimeError(result["error"])
         return result["verdict"]
 
+    from langchain_core.callbacks import UsageMetadataCallbackHandler
+    from common.runtime import CACHE_HITS
+
+    CACHE_HITS.clear()
     is_url = task == "phishing"
     art = ingest_url(text, cfg) if is_url else ingest_text(text)
     with SessionStore(cfg) as store:
         sid = store.create_session()["id"]
         store.add_attachment(sid, art.artifact_id, "input", "url" if is_url else "text",
                              text=evidence_text(art), artifact_json=art.model_dump_json())
-        result = judge_case(store, sid, cfg)
+        usage = UsageMetadataCallbackHandler()
+        token = _usage_var().set(usage)
+        try:
+            result = judge_case(store, sid, cfg)
+        finally:
+            _usage_var().reset(token)
+            if audit is not None:
+                audit.update(cache_hits=dict(CACHE_HITS), investigator_usage=usage.usage_metadata)
         if audit is not None:
             reasons = result["reasons"]
             audit.update(raw_verdict=result["raw_verdict"], tools=result["tools_called"],

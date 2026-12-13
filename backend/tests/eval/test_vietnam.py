@@ -165,6 +165,7 @@ def test_safeguard_audit_explains_downgrades_without_logging_content(tmp_path, m
     assert row["grounded_count"] == 0 and row["reason_count"] == 1
     assert row["tools"] == ["web_search"] and text not in path.read_text()
     assert [event["name"] for event in row["action_history"]] == ["web_search", "finish"]
+    assert row["cache_hits"] == {} and row["investigator_usage"] == {}
 
 
 def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkeypatch):
@@ -407,3 +408,30 @@ def test_openrouter_image_stream_and_truncated_brand_response(monkeypatch, tmp_p
         with pytest.raises(RuntimeError, match="Incomplete"):
             agent.image_brand_extractor(b"png", cfg)
         assert client.chat([{"role": "user", "content": "text"}]).error
+
+
+def test_safeguard_audit_keeps_usage_and_cache_per_sample_even_on_error(tmp_path, monkeypatch):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage
+    from common import runtime
+    from phases.investigator import main
+
+    def fake(store, sid, cfg):
+        reply = AIMessage(content="x", usage_metadata={"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
+                          response_metadata={"model_name": "m"})
+        GenericFakeChatModel(messages=iter([reply])).invoke("hi")
+        runtime._count_hit("lookup.virustotal")
+        if store.get_attachments(sid)[0]["text"] == "boom":
+            raise RuntimeError("boom")
+        return {"raw_verdict": "LOW_RISK", "verdict": "LOW_RISK", "reasons": [], "tools_called": [],
+                "action_history": [], "rule_findings": [], "floors_applied": []}
+
+    monkeypatch.setattr(main, "judge_case", fake)
+    cases = [{"id": i, "scenario": i, "source": "ext_anti", "y": 0} for i in ("one", "boom")]
+    with benchmark.isolated_config(benchmark.MODEL) as cfg:
+        benchmark.run_pairs("scam", cases, {}, tmp_path, cfg, digest="aaa", systems=("safeguard",))
+    rows = [json.loads(line) for line in (tmp_path / "safeguard.jsonl").read_text().splitlines()]
+    assert [r.get("error") for r in rows] == [None, "RuntimeError"]
+    for r in rows:
+        assert r["cache_hits"] == {"lookup.virustotal": 1}
+        assert r["investigator_usage"]["m"]["output_tokens"] == 2

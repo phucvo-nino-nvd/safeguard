@@ -29,7 +29,8 @@ def _t_check_url_reputation(args: dict, config: Config, resolver: Resolver) -> d
     status = next((s for s in ("hit", "no_match", "tool_error") if s in statuses), "not_checked")
     detail = "; ".join(f"{k}: {v['detail']}" for k, v in sources.items()
                        if v["detail"] and (status != "hit" or v["status"] == "hit")) or None
-    return {"status": status, "detail": detail, "sources": sources}
+    failed = {k: v["status"] for k, v in sources.items() if v["status"] in ("tool_error", "not_checked")}
+    return {"status": status, "detail": detail, "sources": sources, **({"failed": failed} if failed else {})}
 
 
 def _t_expand_short_link(args: dict, config: Config, resolver: Resolver) -> dict:

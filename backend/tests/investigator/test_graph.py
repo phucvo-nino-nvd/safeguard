@@ -450,7 +450,7 @@ def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch)
     assert calls == [("web_search", {"query": "0123456789"})] and out["tools_called"] == ["web_search"]
     assert out["action_history"] == [
         {"name": "check_bank_account", "status": "blocked", "reason": "duplicate"},
-        {"name": "web_search", "status": "executed", "outcome": "ok"},
+        {"name": "web_search", "status": "executed", "evidence_id": "tool_2", "outcome": "ok"},
         {"name": "finish", "status": "selected"},
     ]
     judge_prompt = second.judged[-1][1][-1].content
@@ -627,3 +627,92 @@ def test_selected_lookups_are_linked_to_the_original_evidence(tmp_path, monkeypa
     assert hits["safe_browsing"] == ["e2"]
     assert "bank_account_reputation" not in case["not_checked"]
     assert case["verdict"] == "high_risk"
+
+
+@pytest.mark.parametrize(("name", "args", "allowed"), [
+    ("check_url_reputation", {"url": "https://TEST.example.org/ok"}, True),
+    ("fetch_page", {"url": "https://test.example.org/ok/"}, False),
+    ("fetch_page", {"url": "http://test.example.org/ok"}, False),
+    ("check_url_reputation", {"url": "https://shop.example.vn/login"}, True),
+    ("check_url_reputation", {"url": "http://shop.example.vn/login"}, True),
+    ("check_url_reputation", {"url": "https://shop.example.vn/login/x"}, False),
+    ("check_url_reputation", {"url": "http://plain.example.net/"}, True),
+    ("phish_agent", {"url": "https://example.org/ok"}, False),
+    ("check_official_domain", {"domain_or_url": "example.org"}, True),
+    ("lookup_threat_intel", {"kind": "domain", "value": "Example.org"}, True),
+    ("check_official_domain", {"domain_or_url": "shop.com.vn"}, True),
+    ("check_official_domain", {"domain_or_url": "com.vn"}, False),
+    ("check_official_domain", {"domain_or_url": "other.org"}, False),
+    ("check_official_domain", {"domain_or_url": "example.io"}, False),
+    ("check_url_reputation", {"url": "https://a@mail.example.io"}, False),
+    ("check_url_reputation", {"url": "https://12345678/"}, False),
+    ("check_url_reputation", {"url": "https://shop"}, False),
+    ("check_url_reputation", {"url": "https://test.example.org/ok!"}, False),
+    ("check_url_reputation", {"url": "https://ref.example.net"}, False),
+])
+def test_gate_accepts_equivalent_targets_only(name, args, allowed):
+    sources = ("https://test.example.org/ok\nvào shop.example.vn/login nhé\nhttp://plain.example.net\n"
+               "https://pay.shop.com.vn/x\nliên hệ a@mail.example.io\nSTK 12345678\nMua shop\n"
+               "https://store.example.org/?ref=ref.example.net https://store.example.org/?ref=(ref.example.net)")
+    assert ig._may_call({"name": name, "args": args}, sources) is allowed
+
+
+def test_equivalent_url_hits_count_but_parent_domain_hits_do_not():
+    from langchain_core.messages import ToolMessage
+    from phases.investigator.verifier import direct_results
+
+    asks = [("u", "check_url_reputation", {"url": "https://SHOP.example.org/"}),
+            ("d", "lookup_threat_intel", {"kind": "domain", "value": "example.org"})]
+    messages = [AIMessage(content="", tool_calls=[{"id": i, "name": n, "args": a} for i, n, a in asks])]
+    messages += [ToolMessage(json.dumps({"status": "hit"}), tool_call_id=i, name=n) for i, n, _ in asks]
+    out = direct_results(messages, {"e1": "xem https://shop.example.org và https://login.example.org"}, [])
+    assert [(call["name"], ids) for call, _, ids in out] == [("check_url_reputation", ["e1"])]
+
+
+@pytest.mark.parametrize(("first", "runs"), [
+    ({"status": "no_match", "failed": {"virustotal": "tool_error"}}, 2),
+    ({"status": "hit", "failed": {"virustotal": "tool_error"}}, 1),
+    ({"status": "no_match", "failed": {"virustotal": "not_checked"}}, 1),
+    ({"error": "Timeout"}, 2),
+])
+def test_retry_only_after_recoverable_failure(tmp_path, monkeypatch, first, runs):
+    url = "https://shop.example/pay"
+    cfg, st, sid = _case(tmp_path, texts=(f"Xem {url}",))
+    _no_rules(monkeypatch)
+    seen = []
+
+    @tool(description="Check URL")
+    def check_url_reputation(url: str) -> dict:
+        seen.append(url)
+        return {**first, "failed": {**first.get("failed", {}), "query": "private"}} if "failed" in first else first
+
+    asks = [url, "https://SHOP.example/pay", url]
+    llm = FakeLLM(script=[_call("check_url_reputation", {"url": u}, f"c{i}") for i, u in enumerate(asks)])
+    out = ig.judge_case(st, sid, cfg, tools=[check_url_reputation], llm=llm)
+    assert len(seen) == runs
+    assert out["action_history"][runs] == {"name": "check_url_reputation", "status": "blocked", "reason": "duplicate"}
+    assert "private" not in json.dumps(out["action_history"])
+
+
+def test_failed_lookup_retries_once_and_history_is_visible(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path)
+    _no_rules(monkeypatch)
+    results = iter([{"error": "ReadTimeout 0912345678"}, {"status": "ok", "results": []}])
+
+    @tool(description="Search the web.")
+    def web_search(query: str) -> dict:
+        return next(results)
+
+    llm = FakeLLM(script=[_call("web_search", {"query": "shop"}, "w0"), _call("web_search", {"query": "shop"}, "w1"),
+                          _call("web_search", {"query": " Shop "}, "w2")])
+    out = ig.judge_case(st, sid, cfg, tools=[web_search], llm=llm)
+    assert out["tools_called"] == ["web_search", "web_search"]
+    assert out["action_history"] == [
+        {"name": "web_search", "status": "executed", "evidence_id": "tool_1", "outcome": "tool_error", "error": "timeout"},
+        {"name": "web_search", "status": "executed", "evidence_id": "tool_2", "outcome": "ok"},
+        {"name": "web_search", "status": "blocked", "reason": "duplicate"},
+        {"name": "finish", "status": "selected"},
+    ]
+    assert '- web_search {"query": "shop"} → tool_error, kết quả ở tool_1' in llm.prompts()[1]
+    assert "bị chặn vì đã yêu cầu cùng phép tra" in llm.prompts()[3]
+    assert "0912345678" not in json.dumps(out["action_history"])

@@ -27,7 +27,8 @@ def _t_fetch_page(args: dict, config: Config, resolver: Resolver) -> dict:
 def _t_web_search(args: dict, config: Config, resolver: Resolver) -> dict:
     from common.tools.websearch import web_search
 
-    return {"results": web_search(args.get("query") or "", config)}
+    results = web_search(args.get("query") or "", config, strict=True)
+    return {"status": "ok" if results else "no_match", "results": results}
 
 
 TOOLS = [

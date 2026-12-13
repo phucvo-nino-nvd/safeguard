@@ -19,8 +19,7 @@ from common.threat_feeds import ThreatIntelStore, normalize_phone
 _LIVE = {
     "safe_browsing": lambda d: (Severity.CRITICAL, "Google Safe Browsing báo link này nguy hiểm"),
     "urlhaus": lambda d: (Severity.HIGH, "URLhaus ghi nhận link/host này phát tán mã độc"),
-    "virustotal": lambda d: (Severity.HIGH if int(d.split("/")[0]) >= 3 else Severity.MEDIUM,
-                             "VirusTotal có engine đánh dấu link này độc hại"),
+    "virustotal": lambda d: (Severity.HIGH, "VirusTotal có engine đánh dấu link này độc hại"),
 }
 
 

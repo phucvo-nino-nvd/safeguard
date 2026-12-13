@@ -35,7 +35,7 @@ from phases.investigator.tools.risk_detection.transaction import detect_transact
 from phases.investigator.transfer import transfer_gate
 from phases.investigator.verifier import (
     CHECK_TOOLS, SKIP_IF_CHECKED, _account_target, _call_key, _call_target, _checked_reasons,
-    _has_target, _target_key, direct_results, verify,
+    _has_target, _may_call, _target_key, direct_results, verify,
 )
 
 
@@ -144,6 +144,43 @@ _BLOCK_REASONS = {
     "target_not_allowed": "đối tượng không có trong bằng chứng hoặc thuộc thông tin riêng của khách hàng",
 }
 
+_ERROR_CODES = (
+    ("private_host", ("private", "nội bộ")), ("timeout", ("timeout", "timed out")),
+    ("dns", ("resolve", "nameresolution", "getaddrinfo")), ("redirect", ("redirect",)), ("ssl", ("ssl", "certificate")),
+    ("quota", ("quota", "429")), ("unavailable", ("unavailable", "connection")),
+    ("invalid_input", ("unparseable", "no host", "scheme", "invalid")),
+)
+
+
+def _error_code(res: dict) -> str:
+    text = f"{res.get('detail')} {res.get('error')}".lower()
+    return next((code for code, keys in _ERROR_CODES if any(k in text for k in keys)), "other")
+
+
+def _retryable(event: dict) -> bool:
+    return event.get("outcome") == "tool_error" or (
+        event.get("outcome") != "hit" and "tool_error" in (event.get("failed") or {}).values())
+
+
+def _turn_calls(state: CaseState) -> list[dict]:
+    return [c for m in _turn(state) if isinstance(m, AIMessage) for c in m.tool_calls]
+
+
+def _steps(state: CaseState) -> str:
+    calls = iter(_turn_calls(state))
+    lines = []
+    for e in state["action_history"]:
+        if e["status"] == "blocked":
+            lines.append(f"- {e['name']}: bị chặn vì {_BLOCK_REASONS[e['reason']]}")
+            continue
+        line = f"- {e['name']} {json.dumps(next(calls, {'args': {}})['args'], ensure_ascii=False)} → {e.get('outcome', 'đã chạy')}"
+        if e.get("evidence_id"):
+            line += f", kết quả ở {e['evidence_id']}"
+        if e.get("failed"):
+            line += ", chưa tra được: " + ", ".join(e["failed"])
+        lines.append(line)
+    return "\n".join(lines)
+
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
     if tools is None:
@@ -195,9 +232,9 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         if state["tool_evidence"]:
             doc.append(fence_evidence(state["tool_evidence"]))
         prompt = _fill(VERDICT_PROMPT, classes=classes, doc="\n\n".join(doc))
-        if history and history[-1]["status"] == "blocked":
-            last = history[-1]
-            prompt += f"\nĐã chặn {last['name']} vì {_BLOCK_REASONS[last['reason']]}. Không lặp lại yêu cầu đó."
+        if history:
+            prompt += ("\nCác phép tra đã yêu cầu trong lượt này. Không lặp lại phép tra đã có kết quả hoặc bị chặn; "
+                       "phép tra bị lỗi chỉ thử lại một lần.\n" + _steps(state))
         if attempt > 1:
             prompt += "\nKiểm tra lại trích dẫn. Chép nguyên văn một cụm liền mạch và đúng id từ bằng chứng."
         prompt += "\n\n# Kết luận của bạn" if final else "\n\n# Chọn hành động tiếp theo"
@@ -211,8 +248,11 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
             args = {k: v for k, v in action["arguments"].items() if v is not None}
             if action["name"] != "finish":
                 call = {"id": uuid4().hex, "name": action["name"], "args": args}
-                done = {_call_key(c) for m in state["messages"] if isinstance(m, AIMessage)
-                        for c in m.tool_calls if c["name"] != "check_transaction"}
+                key = _call_key(call)
+                earlier = {_call_key(c) for m in state["messages"][:state.get("turn_start", 0)]
+                           if isinstance(m, AIMessage) for c in m.tool_calls if c["name"] != "check_transaction"}
+                prior = [e for c, e in zip(_turn_calls(state), [e for e in history if e["status"] == "executed"])
+                         if _call_key(c) == key]
                 sources = "\n\n".join([*state["evidence"].values(), *state["retry_targets"],
                                         *(v for k, v in state["tool_evidence"].items() if not k.startswith("tool_check_"))])
                 name = call["name"]
@@ -226,13 +266,13 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
                         reason = "already_checked"
                 elif name not in by_name:
                     name, reason = "unknown", "unavailable"
-                elif _call_key(call) in done:
+                elif key in earlier or (prior and (len(prior) > 1 or not _retryable(prior[0]))):
                     reason = "duplicate"
                 elif _call_target(call) in state["checked"]:
                     reason = "already_checked"
-                elif not _has_target(call, sources, state["customer_phones"]):
+                elif not _may_call(call, sources, state["customer_phones"]):
                     reason = "target_not_allowed"
-                event = {"name": name, "status": "selected"}
+                event = {"name": name, "status": "selected", **({"attempt": attempt} if attempt > 1 else {})}
                 if reason:
                     event.update(status="blocked", reason=reason)
                 update = {"action_history": [*history, event]}
@@ -244,7 +284,7 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
             reasons = _checked_reasons(verdict, state["evidence"], state["tool_evidence"])
             if not any(r["grounded"] for r in reasons):
                 raise ValueError("No verifiable citation for the proposed warning")
-        event = {"name": "finish", "status": "selected"}
+        event = {"name": "finish", "status": "selected", **({"attempt": attempt} if attempt > 1 else {})}
         if final:
             event.update(status="forced", reason="iteration_limit" if by_name or transaction else "no_tools")
         return {"verdict": verdict, "action_history": [*history, event]}
@@ -273,11 +313,21 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         lookups = {**state["tool_evidence"], **update.get("tool_evidence", {})}
         if name != "check_transaction":
             lookups.update(_lookup_text([*state["messages"], msg]))
-        event = {"name": name, "status": "executed"}
+        event = {**state["action_history"][-1], "status": "executed"}
+        if name != "check_transaction":
+            n = sum(isinstance(m, ToolMessage) and m.name != "check_transaction" for m in [*state["messages"], msg])
+            event["evidence_id"] = f"tool_{n}"
         if isinstance(res, dict):
             outcome = "tool_error" if res.get("error") else res.get("status")
             if outcome in ("ok", "hit", "miss", "no_match", "not_checked", "tool_error"):
                 event["outcome"] = outcome
+            if outcome == "tool_error":
+                event["error"] = _error_code(res)
+            failed = res.get("failed") if name == "check_url_reputation" and isinstance(res.get("failed"), dict) else {}
+            failed = {k: v for k, v in failed.items()
+                      if k in ("safe_browsing", "urlhaus", "virustotal") and v in ("tool_error", "not_checked")}
+            if failed:
+                event["failed"] = failed
         return {**update, "messages": [msg], "tool_evidence": lookups,
                 "action_history": [*state["action_history"][:-1], event]}
 

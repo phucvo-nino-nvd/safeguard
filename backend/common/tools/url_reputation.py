@@ -8,6 +8,8 @@ from urllib.parse import urljoin, urlsplit
 from common.config import Config
 from common.runtime import LOOKUP_TIMEOUT, LOOKUP_USER_AGENT, cached_lookup, http_get, http_head, http_post
 
+VT_MIN_ENGINES = 3
+
 
 def safe_browsing(url: str) -> tuple[str, Optional[str]]:
     key = os.environ.get("SAFE_BROWSING_API_KEY")
@@ -87,7 +89,10 @@ def virustotal(url: str, domain: str) -> tuple[str, Optional[str]]:
         total = sum(int(v) for v in stats.values() if isinstance(v, int))
         return ("hit" if bad else "no_match"), f"{bad}/{total} engine"
 
-    return cached_lookup("virustotal", (url, domain), run)
+    status, detail = cached_lookup("virustotal", (url, domain), run)
+    if status == "hit" and int(detail.split("/")[0]) < VT_MIN_ENGINES:
+        return "no_match", f"{detail} báo xấu, dưới ngưỡng {VT_MIN_ENGINES}"
+    return status, detail
 
 
 def expand_shortlink(url: str, config: Config) -> tuple[str, Optional[str]]:

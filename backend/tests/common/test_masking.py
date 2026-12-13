@@ -51,3 +51,16 @@ def test_stream_unmasks_tokens_split_across_chunks():
     out = list(_unmask_stream(iter(chunks), m))
     assert "".join(p for k, p in out if k == "token") == "Số 0912345678 là của người bán"
     assert out[-1][1].content == "Số 0912345678"
+
+
+def test_unmask_restores_email_inside_url_query_and_stops():
+    m = Masker()
+    text = "vào https://pay.example.vn/login?ref=a.b@example.com&id=42"
+    masked = m.mask(text)
+    assert "a.b@example.com" not in masked and m.unmask(masked) == text
+    for literal in ("STK 12345678 https://shop.example.org/?v=[NUMBER_1]",
+                    "a@example.org https://shop.example.org/?v=[EMAIL_1]"):
+        other = Masker()
+        assert other.unmask(other.mask(literal)) == literal
+    path = Masker().mask("https://x.example.vn/u/a@b.com/p")
+    assert "a@b.com" not in path
