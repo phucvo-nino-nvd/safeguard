@@ -98,4 +98,24 @@ def test_otp_only_when_the_seller_wants_the_code():
     assert "TXN_OTP_REQUEST" in ids("anh đọc giúp em mã OTP vừa gửi về máy nhé")
     assert "TXN_OTP_REQUEST" in ids("chụp mã xác thực gửi qua zalo cho em")
     assert "TXN_OTP_REQUEST" not in ids("sau đó xác nhận bằng mã OTP trên ứng dụng")
+    assert "TXN_OTP_REQUEST" not in ids("Không cung cấp OTP cho bất kỳ ai")
+    assert "TXN_OTP_REQUEST" not in ids("Never share your password")
+    assert "TXN_OTP_REQUEST" in ids("Đừng chia sẻ OTP với ai, nhưng gửi OTP cho em để xác minh")
+    assert "TXN_OTP_REQUEST" in ids("Nếu anh không gửi mã OTP thì tài khoản bị khóa")
     assert "TXN_OTP_REQUEST" not in ids("vào mục Đơn đã thắng, mã giao dịch [mã giao dịch], rồi chọn chuyển khoản")
+
+
+def test_password_reset_notices_and_requests_to_send_the_code_back():
+    for text, quote in [
+        ("Đảm bảo mật khẩu mới khác mật khẩu cũ", "bảo mật khẩu mới khác mật khẩu cũ"),
+        ("Hệ thống báo mật khẩu không đúng", "báo mật khẩu không đúng"),
+        ("Tôi đã gửi mã xác minh đặt lại mật khẩu qua SMS", "gửi mã xác minh đặt lại mật khẩu"),
+        ("Hệ thống sẽ gửi OTP đến máy của anh", "gửi OTP"),
+        ("Chúng ta có thể thử gửi mã xác nhận qua tin nhắn", "gửi mã xác nhận"),
+    ]:
+        facts = TransactionFacts(seller_requests=[F("gửi mật khẩu", quote)])
+        assert "TXN_OTP_REQUEST" not in {f.id for f in detect_transaction(facts, evidence={"e1": text})}, text
+
+    for request in ("Tôi vừa gửi OTP rồi bạn đọc mã OTP cho em", "Em gửi OTP ngay nhé",
+                    "Để đặt lại mật khẩu hãy gửi mã xác nhận cho tôi", "Báo mã OTP cho mình"):
+        assert "TXN_OTP_REQUEST" in _ids(TransactionFacts(seller_requests=[F(request)])), request

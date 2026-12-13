@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 MEDIA_DIR = ROOT / "store" / "data" / "sessions_media"
 CURRENT_USER: ContextVar[Optional[str]] = ContextVar("current_user", default=None)
-RESULT_VERSION = 9
+RESULT_VERSION = 11
 SESSIONS_DDL = """
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, title TEXT, created TEXT NOT NULL, updated TEXT NOT NULL,

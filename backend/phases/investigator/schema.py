@@ -50,6 +50,7 @@ class CaseState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     session_id: str
     evidence: dict[str, str]
+    customer_phones: list[str]
     rule_findings: list[dict]
     turn_start: int
     case: str
@@ -57,6 +58,7 @@ class CaseState(TypedDict, total=False):
     tool_evidence: Annotated[dict[str, str], operator.or_]
     lookup_hits: list[tuple[str, dict]]
     checked: list[str]
+    retry_targets: list[str]
     iteration: int
     acted: bool
     verdict: Optional[dict]

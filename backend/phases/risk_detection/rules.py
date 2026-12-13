@@ -21,9 +21,19 @@ from phases.extractor.main import CATEGORY_VI, RISKY_CATEGORIES
 
 
 _SECRET = r"(?:\botp\b|\bma\s+(?:xac\s+thuc|xac\s+nhan|bao\s+mat|kich\s+hoat|pin)\b|\bmat\s+khau\b|\bone[-\s]?time\s+(?:code|password)\b)"
-_OTP = _rx(rf"\b(?:gui|doc|bao|chup|dua|cung\s+cap|nhan\s+(?:em|minh|cho)|cho\s+(?:em|minh|shop|anh|chi|ben\s+em))\b.{{0,40}}{_SECRET}",
+_OTP = _rx(rf"\b(?:gui|doc|bao|chup|dua|cung\s+cap|chia\s+se|tiet\s+lo|nhan\s+(?:em|minh|cho)|cho\s+(?:em|minh|shop|anh|chi|ben\s+em))\b.{{0,40}}?{_SECRET}",
            rf"{_SECRET}.{{0,25}}\b(?:cho\s+(?:em|minh|shop|ben\s+em|toi)|qua\s+(?:zalo|tin\s+nhan|messenger))\b",
            r"\b(?:send|tell|share|give)\b.{0,30}\b(?:otp|one[-\s]?time\s+(?:code|password)|password)\b")
+_CLAUSE = re.compile(r"[.!?;,\n]|\b(?:nhung|tuy nhien|but)\b")
+_OTP_NOTICE = re.compile(
+    r"\b(?:thong|dam|canh|no|may|he thong) bao\b"
+    r"|\b(?:dat lai|khoi phuc|quen|doi) mat khau\b"
+    r"|\b(?:toi|chung ta|he thong|ngan hang|ben em) (?:co the )?(?:thu )?gui\b"
+    r"|\b(?:da|vua|se) gui\b")
+_OTP_WARNING = re.compile(
+    r"\b(?:(?:khong|ko|dung|chang)(?:\s+(?:bao gio|duoc|nen|can|yeu cau|de nghi|chia se|quy khach|ban))*"
+    r"|never|do not|don't|(?:mat tien|mat tai khoan|lo thong tin).{0,40}\bneu)"
+    r"\s+(?:gui|doc|bao|chup|dua|cung cap|chia se|tiet lo|cho|send|tell|share|give)\b")
 _PREPAY = _rx(r"\b(?:dat|tien)\s+coc\b", r"\bcoc\s+(?:truoc|trc|giu)\b", r"\bchuyen\s+(?:khoan\s+|tien\s+)?(?:truoc|trc)\b",
               r"\bck\s+(?:truoc|trc)\b", r"\bthanh\s+toan\s+(?:truoc|trc)\b", r"\b(?:pay|deposit)\s+(?:first|upfront|in\s+advance)\b")
 _PAY_TO_RECEIVE = _rx(
@@ -160,6 +170,24 @@ def _status_from_findings(findings) -> str:
 
 def _hits(facts: list[Optional[Fact]], patterns) -> list[Fact]:
     return [f for f in facts if f is not None and match_phrases(f"{f.value} {f.quote}", patterns)]
+
+
+def _requests_secret(fact: Fact, evidence: dict[str, str]) -> bool:
+    # A shortened quote may omit the negation immediately before the request.
+    source = fold_vi(evidence.get(fact.source) or fact.quote)[0].lower()
+    for clause in _CLAUSE.split(fold_vi(fact.quote)[0].lower()):
+        if not any(rx.search(clause) for rx in _OTP):
+            continue
+        for match in re.finditer(r"\s+".join(map(re.escape, clause.split())), source):
+            prefix = _CLAUSE.split(source[max(0, match.start() - 100):match.start()])[-1]
+            context = " ".join((prefix + clause).split())
+            # Remove notification verbs but keep a separate request to send the code back.
+            request = _OTP_NOTICE.sub("\n", context)
+            if not any(rx.search(request) for rx in _OTP):
+                continue
+            if not _OTP_WARNING.search(context) or re.search(r"\bkhong\b.*\bthi\b.*\b(?:khoa|phat|huy)\b", context):
+                return True
+    return False
 
 
 def _cite(*facts: Fact) -> list[dict]:
@@ -702,15 +730,16 @@ def detect_transaction(
     vietqrs: Optional[list[dict]] = None,
     checks: Optional[list] = None,
     product_visions: Optional[list[dict]] = None,
+    evidence: Optional[dict[str, str]] = None,
 ) -> list[Finding]:
     out: list[Finding] = []
     seller_said = facts.seller_requests + facts.seller_claims
 
-    otp = _hits(facts.seller_requests, _OTP)
+    otp = [f for f in facts.seller_requests if _requests_secret(f, evidence or {})]
     if otp:
-        out.append(_txn("TXN_OTP_REQUEST", Severity.CRITICAL, "Người bán xin mã OTP / mật khẩu",
-                        "Mua hàng không bao giờ cần mã OTP hay mật khẩu của người mua; đưa ra là mất tài khoản.", otp, confidence=0.9,
-                        recommendation="Không gửi OTP hay mật khẩu cho người bán. Dừng giao dịch."))
+        out.append(_txn("TXN_OTP_REQUEST", Severity.CRITICAL, "Bên kia xin mã OTP / mật khẩu",
+                        "Bên kia yêu cầu tiết lộ thông tin có thể dùng để chiếm tài khoản.", otp, confidence=0.9,
+                        recommendation="Không gửi OTP hay mật khẩu cho người khác."))
 
     spoken = seller_said + [facts.payment_method, facts.deposit_reason] + [
         Fact(value=c.technique, source=c.source, quote=c.quote) for c in facts.manipulation_cues]

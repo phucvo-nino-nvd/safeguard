@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any
+from typing import Any, Sequence
 
 from langchain_core.exceptions import ModelError
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
@@ -22,10 +22,11 @@ from phases.investigator.context import (DEVELOP_PROMPT, JUDGE_PROMPT, PLAN_PROM
 from phases.investigator.schema import AgentJudgment, AgentVerdict, CaseContext, CaseState
 from common.masking import NOTE, Masker
 from common.runtime import drain_steps
-from phases.extractor.main import extract_session, fence_evidence, is_grounded, session_evidence
-from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact
+from phases.extractor.main import account_numbers, customer_numbers, extract_session, fence_evidence, is_grounded, session_evidence
+from common.schema import AgentConclusion, CaseAssessment, CaseVerdict, Fact, TransactionFacts
 from common.store.main import SessionStore
 from common.threat_feeds import normalize_phone
+from common.tools.bank_account import mentions_number
 
 
 def make_llm(config: Config):
@@ -89,17 +90,27 @@ CHECK_TOOLS = {"bank_account_reputation": "check_bank_account", "safe_browsing":
 SKIP_IF_CHECKED = {"bank_account_reputation", "blacklist", "expand"}
 
 
+def _checked_reasons(verdict: dict, evidence: dict[str, str], lookups: dict[str, str]) -> list[dict]:
+    known = {**evidence, **lookups}
+    reasons = []
+    for r in verdict.get("reasons") or []:
+        source, quote = r.get("evidence_id", ""), r.get("quote", "").strip()
+        # Recover a mistyped ID only from a unique literal passage, never a paraphrase.
+        if source not in known and len(quote.split()) >= 3:
+            matches = [key for key, text in known.items() if quote in text]
+            if len(matches) == 1:
+                source = matches[0]
+        grounded = is_grounded(Fact(value="-", source=source, quote=quote), known)
+        reasons.append({"text": r.get("text", ""), "quote": quote, "evidence_id": source,
+                        "grounded": grounded, "source": "lookup" if source in lookups else "case"})
+    return reasons
+
+
 def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
            tool_results: list[tuple[str, dict]], lookups: dict[str, str] | None = None) -> dict:
     v = verdict.get("verdict") if verdict.get("verdict") in VERDICTS else "VERIFICATION_REQUIRED"
     floors: list[str] = []
-    lookups = lookups or {}
-    known = {**evidence, **lookups}
-
-    reasons = [{"text": r.get("text", ""), "quote": r.get("quote", ""), "evidence_id": r.get("evidence_id", ""),
-                "grounded": is_grounded(Fact(value="-", source=r.get("evidence_id", ""), quote=r.get("quote", "")), known),
-                "source": "lookup" if r.get("evidence_id") in lookups else "case"}
-               for r in verdict.get("reasons") or []]
+    reasons = _checked_reasons(verdict, evidence, lookups or {})
     dropped = sum(not r["grounded"] for r in reasons)
     if dropped:
         floors.append(f"dropped {dropped} ungrounded reason(s)")
@@ -127,14 +138,20 @@ def verify(verdict: dict, evidence: dict[str, str], rule_findings: list[dict],
             "rule_findings": [f["id"] for f in rule_findings]}
 
 
-def _tool_results(messages: list[AnyMessage]) -> list[tuple[str, dict]]:
+def _direct_hits(messages: list[AnyMessage], evidence: dict[str, str], customer: list[str]) -> list[tuple[str, dict]]:
+    # Secondary sources can inform the judge, but cannot by themselves force a warning.
+    sources = "\n\n".join(evidence.values())
+    direct = {c["id"] for m in messages if isinstance(m, AIMessage) for c in m.tool_calls
+              if c["name"] in HIT_TOOLS and _has_target(c, sources, customer)}
     out = []
     for m in messages:
-        if isinstance(m, ToolMessage):
+        if isinstance(m, ToolMessage) and m.tool_call_id in direct:
             try:
-                out.append((m.name, json.loads(m.content)))
+                result = json.loads(m.content)
             except (TypeError, ValueError):
                 continue
+            if isinstance(result, dict) and result.get("status") == "hit":
+                out.append((m.name, result))
     return out
 
 
@@ -149,7 +166,8 @@ def _flat(value: Any, key: str = "") -> str:
 def _findings_block(findings: list[dict]) -> str:
     if not findings:
         return "Phát hiện của bộ luật: không có."
-    lines = [f"- [{f['severity']}] {f['id']}: {f['title']}" + (f" | trích dẫn: {f['quotes']}" if f["quotes"] else "")
+    lines = [f"- [{f['severity']}] {f['id']}: {f['title']}" + (f" | {f['signal']}" if f["signal"] else "")
+             + (f" | trích dẫn: {f['quotes']}" if f["quotes"] else "")
              for f in findings]
     return "Phát hiện của bộ luật (tín hiệu cố định, hãy xét theo ngữ cảnh):\n" + "\n".join(lines)
 
@@ -173,10 +191,14 @@ def _call_key(call: dict) -> tuple[str, str]:
     return call["name"], json.dumps(call["args"], sort_keys=True, ensure_ascii=False)
 
 
+def _account_target(value: str) -> str:
+    return re.sub(r"\D", "", value.rsplit("·", 1)[-1])
+
+
 def _target_key(kind: str, value: Any) -> str:
     value = str(value or "").strip()
     if kind == "bank_account":
-        value = re.sub(r"\D", "", value.rsplit("·", 1)[-1])
+        value = _account_target(value)
     elif kind == "phone":
         value = normalize_phone(value)
     elif kind == "domain":
@@ -195,6 +217,35 @@ def _call_target(call: dict) -> str | None:
     if call["name"] == "expand_short_link":
         return _target_key("link", args.get("url"))
     return None
+
+
+def _has_target(call: dict, sources: str, customer: Sequence[str] = ()) -> bool:
+    name, args = call["name"], call["args"]
+    if name == "web_search":
+        query = str(args.get("query") or "")
+        return not any(mentions_number(query, p.lstrip("+")) or
+                       (p.startswith("0") and mentions_number(query, "84" + p[1:])) for p in customer)
+    if name == "parse_vietqr":
+        payload = str(args.get("payload") or "").strip()
+        return payload.startswith(("000201", "2|99|")) and payload in sources
+    if name == "check_bank_account" or (name == "lookup_threat_intel" and args.get("kind") in ("phone", "bank_account")):
+        raw = args.get("account_number") if name == "check_bank_account" else args.get("value")
+        digits = re.sub(r"\D", "", str(raw or ""))
+        if name == "check_bank_account" or args.get("kind") == "bank_account":
+            return digits in account_numbers(sources)
+        return normalize_phone(str(raw or "")) not in customer and len(digits) >= 6 and mentions_number(sources, digits)
+    if name == "check_official_domain":
+        target = args.get("domain_or_url")
+    elif name in {"fetch_page", "expand_short_link", "check_url_reputation"}:
+        target = args.get("url")
+    elif name == "lookup_threat_intel" and args.get("kind") in ("url", "domain"):
+        target = args.get("value")
+    else:
+        return True
+    value = re.sub(r"^https?://", "", str(target or "").strip(), flags=re.I).rstrip("/")
+    if "." not in value.split("/", 1)[0] or re.search(r"\s", value):
+        return False
+    return bool(re.search(r"(?<![\w.@/-])(?:https?://)?" + re.escape(value) + r"(?![\w@-]|\.\w)", sources, re.I))
 
 
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
@@ -219,7 +270,10 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         store, sid = runtime.context.store, state["session_id"]
         ensure_extracted(store, sid, config)
         evidence = session_evidence(store, sid)
-        update = {"evidence": evidence, "turn_start": len(state.get("messages") or []), "verdict": None,
+        versions = store.get_facts(sid)
+        facts = TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None
+        update = {"evidence": evidence, "customer_phones": sorted(customer_numbers(facts)),
+                  "turn_start": len(state.get("messages") or []), "verdict": None,
                   "iteration": 0, "acted": False}
         if state.get("record"):
             update["record"] = ["## Lượt điều tra mới\nBằng chứng có thể đã được cập nhật kể từ lượt trước."]
@@ -228,6 +282,7 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def rule_signals(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         assessment = runtime.context.assessment or assess_case(runtime.context.store, state["session_id"], config)
         findings = [{"id": r.finding_id, "severity": r.severity, "title": r.title,
+                     "signal": r.explanation if r.finding_id.startswith("SCAM_") else "",
                      "quotes": [loc.quote for loc in r.where if loc.quote]} for r in assessment.reasons]
         checks = {f"tool_check_{i}": _flat(c.model_dump(exclude={"evidence_ids"}, exclude_defaults=True))[:2000]
                   for i, c in enumerate(assessment.checks, 1)}
@@ -237,21 +292,36 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
                 if c.status == "hit" and c.check in CHECK_TOOLS]
         checked = sorted({_target_key(c.kind, c.target) for c in assessment.checks
                           if c.check in SKIP_IF_CHECKED and c.status in ("hit", "no_match", "ok", "miss")})
+        retry_targets = [("STK: " + _account_target(c.target) if c.kind == "bank_account" else c.target)
+                         for c in assessment.checks if c.kind in ("bank_account", "phone", "link")
+                         and c.status in ("not_checked", "tool_error")]
         return {"rule_findings": findings, "case": f"## Vụ việc\n{case}", "tool_evidence": checks, "lookup_hits": hits,
-                "checked": checked}
+                "checked": checked, "retry_targets": retry_targets}
 
     def plan(state: CaseState) -> dict:
         ai = _masked_invoke(planner, ask(_fill(PLAN_PROMPT, doc=doc(state))))
         done = {_call_key(c) for m in state.get("messages") or [] if isinstance(m, AIMessage) for c in m.tool_calls}
         checked = set(state.get("checked") or [])
-        calls = [c for c in ai.tool_calls
-                 if c["name"] in by_name and _call_key(c) not in done and _call_target(c) not in checked]
-        reasoning = ai.text.strip()
-        record = [reasoning] if len(reasoning) > 32 else []
+        lookups = "\n".join(text for key, text in state.get("tool_evidence", {}).items()
+                            if not key.startswith("tool_check_"))
+        sources = "\n\n".join([*state["evidence"].values(), *state["retry_targets"], lookups])
+        calls = []
+        for c in ai.tool_calls:
+            key = _call_key(c)
+            # The case already contains the static analysis of all attachments.
+            if c["name"] == "analyze_content":
+                value = str(c["args"].get("value") or "").strip()
+                if not value or value not in lookups:
+                    continue
+            if (c["name"] in by_name and key not in done and _call_target(c) not in checked
+                    and _has_target(c, sources, state["customer_phones"])):
+                calls.append(c)
+                done.add(key)
+        record = []
         update: dict = {"iteration": state.get("iteration", 0) + 1, "acted": bool(calls)}
         if calls:
             record.append("## Hành động\n" + "\n".join(f"{c['name']}({_call_key(c)[1]})" for c in calls))
-            update["messages"] = [AIMessage(content=reasoning, tool_calls=calls)]
+            update["messages"] = [AIMessage(content="", tool_calls=calls)]
         return {**update, "record": record}
 
     def route_plan(state: CaseState) -> list[str] | str:
@@ -297,14 +367,20 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         analysis = _masked_invoke(llm, ask(_fill(DEVELOP_PROMPT, doc=doc(state)))).text.strip()
         return {"record": ["## Phân tích\n" + analysis]}
 
-    def judge(state: CaseState) -> dict:
+    def judge(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         final = state["iteration"] >= config.assistant.max_iterations or not state.get("acted")
-        prompt = ask(_fill(VERDICT_PROMPT, classes=_classes(final), doc=doc(state)))
-        if final:
-            return {"verdict": _masked_invoke(judge_final, prompt)}
-        j = _masked_invoke(judge_step, prompt)
-        if j.get("verdict") == "NOT_ENOUGH_INFO":
+        attempt = runtime.execution_info.node_attempt
+        prompt = _fill(VERDICT_PROMPT, classes=_classes(final), doc=doc(state))
+        if attempt > 1:
+            prompt += ("\nKiểm tra lại trích dẫn. Chép một cụm ngắn liền mạch từ bằng chứng gốc, "
+                       "giữ cả dấu câu, ký hiệu và đúng id. Không trích từ phần tóm tắt hay phân tích.")
+        j = _masked_invoke(judge_final if final else judge_step, ask(prompt))
+        if not final and j.get("verdict") == "NOT_ENOUGH_INFO":
             return {"record": ["## Nhận định\nChưa đủ thông tin. Còn thiếu: " + (j.get("missing") or "không nêu rõ")]}
+        if j.get("verdict") in ("HIGH_RISK", "SUSPICIOUS") and attempt < retry.max_attempts and state["evidence"]:
+            reasons = _checked_reasons(j, state["evidence"], state["tool_evidence"])
+            if not any(r["grounded"] for r in reasons):
+                raise ValueError("No verifiable citation for the proposed warning")
         return {"verdict": {"verdict": j.get("verdict"), "reasons": j.get("reasons") or []}}
 
     def route_judge(state: CaseState) -> str:
@@ -313,9 +389,10 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     def verify_node(state: CaseState) -> dict:
         turn = _turn(state)
         result = verify(state["verdict"], state["evidence"], state["rule_findings"],
-                        _tool_results(state["messages"]) + (state.get("lookup_hits") or []), state.get("tool_evidence"))
+                        _direct_hits(state["messages"], state["evidence"], state["customer_phones"]) + (state.get("lookup_hits") or []),
+                        state.get("tool_evidence"))
         called = [c["name"] for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
-        return {"result": {**result, "tools_called": called}}
+        return {"result": {**result, "tools_called": called, "raw_verdict": state["verdict"].get("verdict")}}
 
     g = StateGraph(CaseState, context_schema=CaseContext)
     g.add_node("load_case", load_case)

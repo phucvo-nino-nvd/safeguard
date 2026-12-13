@@ -100,7 +100,7 @@ async def scan_image(file: UploadFile = File(...)) -> JSONResponse:
 async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                        text: Optional[str] = Form(None), url: Optional[str] = Form(None),
                        product: bool = Form(False)) -> JSONResponse:
-    from phases.risk_detection.main import analyze_artifact
+    from phases.risk_detection.main import analyze_upload
     given = [x for x in (file, (text or "").strip(), (url or "").strip()) if x]
     if len(given) != 1:
         raise HTTPException(status_code=400, detail="send exactly one of: file, text, url")
@@ -175,7 +175,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                     kind = "eml"
                 else:
                     artifact, kind = ingest_text(raw.decode("utf-8", "replace"), SourceType.CHAT), "text"
-            result = analyze_artifact(artifact, cfg)
+            result = analyze_upload(artifact, cfg)
             store.add_attachment(
                 session_id, artifact.artifact_id, ev_name, kind,
                 bytes_ref=bytes_ref,
@@ -205,7 +205,7 @@ def extract_endpoint(req: ExtractRequest) -> dict:
             saved = extract_session(store, req.session_id, LlmClient(cfg), chosen_model)
         except ValueError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {**saved, "findings": detect_transaction(saved["facts"])}
+        return {**saved, "findings": detect_transaction(saved["facts"], evidence=session_evidence(store, req.session_id))}
 
 
 @router.get("/extract/{session_id}", response_model=list[FactsVersion])
@@ -214,5 +214,6 @@ def facts_history(session_id: str) -> list[dict]:
     with open_session_store() as store:
         if store.get_session(session_id) is None:
             raise HTTPException(status_code=404, detail="unknown session")
-        return [{**v, "findings": detect_transaction(TransactionFacts.model_validate(v["facts"]))}
+        evidence = session_evidence(store, session_id)
+        return [{**v, "findings": detect_transaction(TransactionFacts.model_validate(v["facts"]), evidence=evidence)}
                 for v in store.get_facts(session_id)]

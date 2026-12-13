@@ -47,6 +47,14 @@ def _client(content: str) -> MockLlmClient:
     return MockLlmClient(Config(), [ChatResult(content=content)])
 
 
+def test_user_questions_cannot_become_counterparty_requests():
+    evidence = {"e1": "[right] có phải gửi OTP không?\n[left] tự đăng nhập trên ứng dụng nhé"}
+    reply = {"seller_requests": [_f("gửi OTP", "e1", "gửi OTP"), _f("đăng nhập", "e1", "tự đăng nhập")]}
+    facts = ex.extract(evidence, _client(json.dumps(reply)), model="m")
+    assert [f.quote for f in facts.seller_requests] == ["tự đăng nhập"]
+    assert "seller_requests" in facts.ungrounded
+
+
 def test_grounding_and_code_derived_numbers():
     client = _client(json.dumps(LLM_REPLY, ensure_ascii=False))
     facts = ex.extract(EVIDENCE, client, model="m")
@@ -99,9 +107,35 @@ def test_parse_vnd(text, vnd):
 @pytest.mark.parametrize("text,stk", [
     ("STK 0123 456 789", "0123456789"), ("STK: 1903-6789-012", "19036789012"),
     ("gọi 0912.345.678 hoặc STK 123456789012", "123456789012"), ("không có", None),
+    ("STK nhận tiền: 0912345678", "0912345678"), ("Tài khoản OTP: 123456", None),
+    ("STK: 0123456789 hoặc STK 9876543210", None), ("Chuyển tiền vào 12345678", "12345678"),
 ])
 def test_account_digits(text, stk):
     assert ex.account_digits(text) == stk
+
+
+def test_grounded_contact_roles_and_payment_target():
+    own = "Số thuê bao của tôi là 0912 345 678"
+    seller = "Gọi shop 0987654321"
+    text = f"[right] {own}\n[left] {seller}\n[left] Tổng đài 19001234"
+    contact = _f("0912345678", "e1", own)
+    reply = {"customer_phones": [contact, _f("0900000000", "e1", own), _f("19001234", "e1", "Tổng đài 19001234")],
+             "seller_contacts": [contact, _f("0987654321", "e1", seller)],
+             "bank_account_number": contact}
+    facts = ex.extract({"e1": text}, _client(json.dumps(reply)))
+    assert ex.customer_numbers(facts) == {"0912345678"}
+    assert [f.value for f in facts.seller_contacts] == ["0987654321"]
+    assert facts.bank_account_number is None
+    merged = ex.extract({"e1": text, "e2": "Mới"}, _client("{}"), previous=facts, fresh={"e2"})
+    assert ex.customer_numbers(merged) == {"0912345678"}
+
+
+def test_tagged_self_contact_fallback_preserves_reported_number():
+    text = ("[right] Số điện thoại của tôi là 0912 345 678\n"
+            "[right] Kiểm tra số 0987654321 giúp tôi\n[left] Số của tôi là 0976543210")
+    facts = ex.extract({"e1": text}, _client("{}"))
+    assert ex.customer_numbers(facts) == {"0912345678"}
+    assert facts.customer_phones[0].source == "e1"
 
 
 def test_endpoint_extracts_by_session_and_keeps_versions(monkeypatch, tmp_path):

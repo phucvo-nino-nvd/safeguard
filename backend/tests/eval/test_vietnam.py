@@ -16,6 +16,24 @@ def test_deduplication_and_conflict():
         prepare.build(rows + [("ext_anti", "Chào bạn", 1)])
 
 
+def test_stratified_sample_is_stable_and_reports_separately(tmp_path, monkeypatch):
+    cases = prepare.build([("ext_anti", f"case {i}", int(i < 3)) for i in range(10)])
+    sample = benchmark.stratified_sample(cases, 6)
+    assert sample == benchmark.stratified_sample(cases[::-1], 6)
+    assert len({c["id"] for c in sample}) == 6 and sum(c["y"] for c in sample) == 2
+    monkeypatch.setattr(benchmark, "DATA", tmp_path)
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    (tmp_path / "scam.jsonl").write_text("\n".join(map(json.dumps, cases)))
+    for model, size in [("first", 6), ("second", 6), ("first", None)]:
+        args = ["benchmark.py", "scam", "--server", "--model", model, "--summary"]
+        monkeypatch.setattr(sys, "argv", args + (["--sample-size", str(size)] if size else []))
+        benchmark.main()
+    reports = [json.loads(f.read_text()) for f in tmp_path.rglob("report.json")]
+    assert sorted(r["all"]["total"] for r in reports) == [6, 6, 10]
+    assert len({r["dataset"] for r in reports if r["all"]["total"] == 6}) == 1
+    assert not list(tmp_path.rglob("predictions.jsonl"))
+
+
 def test_paired_metrics_exclude_incomplete_pairs():
     cases = [{"id": i, "y": y} for i, y in enumerate([1, 0, 1])]
     results = {
@@ -68,6 +86,25 @@ def test_same_model_and_no_label_in_prompts(monkeypatch, task):
     assert not Path(cfg.assistant.db_path).exists()
 
 
+def test_safeguard_audit_explains_downgrades_without_logging_content(tmp_path, monkeypatch):
+    from phases.investigator import main
+
+    text = "private message"
+    monkeypatch.setattr(main, "judge_case", lambda *args: {
+        "raw_verdict": "HIGH_RISK", "verdict": "VERIFICATION_REQUIRED",
+        "reasons": [{"quote": text, "grounded": False}], "tools_called": ["web_search"],
+        "rule_findings": ["SCAM_BANK_OTP"], "floors_applied": ["no grounded reason"],
+    })
+    path = tmp_path / "predictions.jsonl"
+    with benchmark.isolated_config(benchmark.MODEL) as cfg:
+        benchmark.run_pairs("scam", [{"id": "test", "scenario": text}],
+                            {("codex", "test"): {"verdict": "LOW_RISK"}}, path, cfg)
+    row = json.loads(path.read_text())
+    assert row["raw_verdict"] == "HIGH_RISK" and row["verdict"] == "VERIFICATION_REQUIRED"
+    assert row["grounded_count"] == 0 and row["reason_count"] == 1
+    assert row["tools"] == ["web_search"] and text not in path.read_text()
+
+
 def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setattr(benchmark.shutil, "which", lambda _: "codex")
@@ -77,7 +114,7 @@ def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkey
     (tmp_path / "scam.jsonl").write_text(json.dumps(case))
     calls = []
 
-    def predict(system, task, text, cfg):
+    def predict(system, task, text, cfg, audit):
         calls.append(system)
         if len(calls) == 1:
             raise TimeoutError
@@ -95,6 +132,34 @@ def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkey
     benchmark.main()
     assert len(calls) == 5
     assert len(list(tmp_path.rglob("predictions.jsonl"))) == 2
+
+
+def test_parallel_pair_saves_both_results_and_retries_only_failed_side(tmp_path, monkeypatch):
+    from threading import Barrier
+
+    cfg = config.Config()
+    path = tmp_path / "predictions.jsonl"
+    cases = prepare.build([("ext_anti", f"test {i}", 0) for i in range(4)])
+    results = {}
+    both = Barrier(2, timeout=5)
+
+    def predict(system, task, text, cfg, audit):
+        both.wait()
+        if system == "codex":
+            raise TimeoutError
+        return "LOW_RISK"
+
+    monkeypatch.setattr(benchmark, "predict", predict)
+    with pytest.raises(SystemExit, match="3 consecutive codex errors"):
+        benchmark.run_pairs("scam", cases, results, path, cfg, parallel_pair=True)
+    saved = [json.loads(line) for line in path.read_text().splitlines()]
+    assert len(saved) == len(results) == 6
+    assert all(results["safeguard", c["id"]]["verdict"] == "LOW_RISK" for c in cases[:3])
+    calls = []
+    monkeypatch.setattr(benchmark, "predict", lambda s, *a: calls.append(s) or "LOW_RISK")
+    benchmark.run_pairs("scam", cases, results, path, cfg, parallel_pair=True)
+    assert calls.count("codex") == 4 and calls.count("safeguard") == 1
+    assert len(results) == 8
 
 
 def test_server_config_uses_shared_search_and_local_provider(monkeypatch, tmp_path):

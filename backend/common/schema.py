@@ -224,18 +224,19 @@ class ExtractedFacts(Model):
     account_holder: Optional[Fact] = Field(None, description="Tên chủ tài khoản nhận tiền")
     seller_name: Optional[Fact] = Field(None, description="Tên người bán dùng")
     seller_contacts: list[Fact] = Field(default_factory=list, description="Số điện thoại, @tên tài khoản, link trang cá nhân")
+    customer_phones: list[Fact] = Field(default_factory=list, description="Số điện thoại của khách hàng đang nhờ hỗ trợ, kèm câu xác định chủ số")
     seller_claims: list[Fact] = Field(
-        default_factory=list, description="Điều người bán khẳng định: ảnh thật, máy zin, còn bảo hành…")
+        default_factory=list, description="Điều bên kia khẳng định về danh tính, sự việc hoặc sản phẩm")
     seller_requests: list[Fact] = Field(
         default_factory=list,
-        description="Điều người bán yêu cầu người mua làm: cọc trước, chuyển khoản ngoài sàn, gửi OTP, bấm link…")
+        description="Điều bên kia yêu cầu người nhận làm, ví dụ cọc trước, chuyển khoản, gửi OTP, bấm link")
     seller_verification_response: Optional[Fact] = Field(
         None,
         description="Người bán phản ứng thế nào khi được đề nghị kiểm chứng (hợp tác hay né tránh/từ chối/nổi cáu)",
     )
     manipulation_cues: list[ManipulationCue] = Field(
         default_factory=list,
-        description="Thủ đoạn thao túng của người bán thuộc 6 loại cố định, có trích dẫn; câu trích phải nguyên văn và KHÔNG BAO GIỜ từ dòng [right]",
+        description="Thủ đoạn thao túng của bên kia thuộc 6 loại cố định, trích nguyên văn và không lấy từ dòng [right]",
     )
     channel_profile: Optional[ChannelProfile] = Field(
         None,

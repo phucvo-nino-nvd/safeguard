@@ -10,7 +10,8 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -210,7 +211,7 @@ def isolated_config(model, *, server=False):
             config._effective = previous
 
 
-def predict(system, task, text, cfg):
+def predict(system, task, text, cfg, audit=None):
     from common.masking import Masker
     from common.store.main import SessionStore
     from phases.extractor.main import fence_evidence, ingest_text, ingest_url
@@ -236,35 +237,61 @@ def predict(system, task, text, cfg):
         sid = store.create_session()["id"]
         store.add_attachment(sid, art.artifact_id, "input", "url" if is_url else "text",
                              text=text, artifact_json=art.model_dump_json())
-        return judge_case(store, sid, cfg)["verdict"]
+        result = judge_case(store, sid, cfg)
+        if audit is not None:
+            reasons = result["reasons"]
+            audit.update(raw_verdict=result["raw_verdict"], tools=result["tools_called"],
+                         rule_findings=result["rule_findings"], floors=result["floors_applied"],
+                         reason_count=len(reasons), grounded_count=sum(r["grounded"] for r in reasons))
+        return result["verdict"]
 
 
-def run_pairs(task, cases, results, path, cfg):
+def run_pairs(task, cases, results, path, cfg, *, parallel_pair=False):
     failures = dict.fromkeys(SYSTEMS, 0)
-    with path.open("a", encoding="utf-8") as f:
+
+    def attempt(system, case):
+        row = {"system": system, "id": case["id"], "model": cfg.assistant.model, "task": task}
+        start = time.monotonic()
+        try:
+            verdict = predict(system, task, case["scenario"], cfg, row)
+            if verdict not in LEVELS:
+                raise ValueError("Invalid verdict")
+            row["verdict"] = verdict
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+        row["seconds"] = round(time.monotonic() - start, 3)
+        return row
+
+    workers = ThreadPoolExecutor(max_workers=2) if parallel_pair else nullcontext()
+    with path.open("a", encoding="utf-8") as f, workers as pool:
         for i, case in enumerate(cases, 1):
-            for system in SYSTEMS if i % 2 else SYSTEMS[::-1]:
-                key = system, case["id"]
-                if results.get(key, {}).get("verdict") in LEVELS:
-                    continue
-                row = {"system": system, "id": case["id"], "model": cfg.assistant.model, "task": task}
-                start = time.monotonic()
-                try:
-                    verdict = predict(system, task, case["scenario"], cfg)
-                    if verdict not in LEVELS:
-                        raise ValueError("Invalid verdict")
-                    row["verdict"] = verdict
-                    failures[system] = 0
-                except Exception as exc:
-                    row["error"] = type(exc).__name__
-                    failures[system] += 1
-                    print(system, type(exc).__name__, "prediction failed")
-                row["seconds"] = round(time.monotonic() - start, 3)
-                results[key] = row
+            order = SYSTEMS if i % 2 else SYSTEMS[::-1]
+            pending = [s for s in order if results.get((s, case["id"]), {}).get("verdict") not in LEVELS]
+            if pool:
+                jobs = [pool.submit(attempt, s, case) for s in pending]
+                rows = (job.result() for job in as_completed(jobs))
+            else:
+                rows = (attempt(s, case) for s in pending)
+            for row in rows:
+                system = row["system"]
+                failures[system] = failures[system] + 1 if "error" in row else 0
+                results[system, case["id"]] = row
                 print(json.dumps(row), file=f, flush=True)
                 print(f"{i}/{len(cases)} {system} {row.get('verdict', row.get('error'))} {row['seconds']}s", flush=True)
-                if failures[system] >= 3:
+                if not pool and failures[system] >= 3:
+                    break
+            for system, count in failures.items():
+                if count >= 3:
                     raise SystemExit(f"Stopping after 3 consecutive {system} errors. Fix and rerun to resume.")
+
+
+def stratified_sample(cases, size):
+    """Select the same class-proportional subset for every model and harness."""
+    ranked = sorted(cases, key=lambda c: hashlib.sha256(f"42:{c['id']}".encode()).digest())
+    positive = [c for c in ranked if c["y"]]
+    negative = [c for c in ranked if not c["y"]]
+    n = round(size * len(positive) / len(cases))
+    return sorted(positive[:n] + negative[:size - n], key=lambda c: c["id"])
 
 
 def paired_benchmark(args, parser):
@@ -275,6 +302,11 @@ def paired_benchmark(args, parser):
         parser.error("Run python -m eval.prepare first")
     raw = dataset.read_bytes()
     cases = [json.loads(line) for line in raw.splitlines()]
+    if args.sample_size is not None:
+        if not 1 <= args.sample_size <= len(cases):
+            parser.error(f"--sample-size must be between 1 and {len(cases)}")
+        cases = stratified_sample(cases, args.sample_size)
+        raw = json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()
     if args.limit is not None and not 1 <= args.limit <= len(cases):
         parser.error(f"--limit must be between 1 and {len(cases)}")
     digest = hashlib.sha256(raw).hexdigest()[:12]
@@ -296,7 +328,7 @@ def paired_benchmark(args, parser):
         if missing:
             parser.error("Missing: " + ", ".join(missing))
         with isolated_config(args.model, server=args.server) as cfg:
-            run_pairs(args.task, cases[:args.limit], results, path, cfg)
+            run_pairs(args.task, cases[:args.limit], results, path, cfg, parallel_pair=args.parallel_pair)
     report = {"model": args.model, "mode": mode, "dataset": digest, "task": args.task, "all": paired_report(cases, results)}
     if args.task == "scam":
         for source in sorted({c["source"] for c in cases}):
@@ -311,6 +343,8 @@ def main() -> None:
     ap.add_argument("task", nargs="?", choices=TASKS, help="Paired benchmark. Omit for legacy transaction cases")
     ap.add_argument("--model", help="Same model for both harnesses")
     ap.add_argument("--server", action="store_true", help="Use vLLM and shared SearXNG with SafeGuard integrations enabled")
+    ap.add_argument("--sample-size", type=int, help="Select a fixed stratified subset per task for runs and reports")
+    ap.add_argument("--parallel-pair", action="store_true", help="Run both harnesses concurrently on one server case at a time")
     action = ap.add_mutually_exclusive_group()
     action.add_argument("--limit", type=int, help="Run the first N pairs in deterministic hash order")
     action.add_argument("--full", action="store_true", help="Run all pairs (paid)")
@@ -322,12 +356,14 @@ def main() -> None:
     legacy.add_argument("--split", choices=["dev", "test"])
     legacy.add_argument("--codex-provider", choices=["apikey", "chatgpt"], default="apikey")
     a = ap.parse_args()
+    if a.parallel_pair and not a.server:
+        ap.error("--parallel-pair requires --server")
     if a.task:
         if a.only or a.split or a.runs != 1 or a.systems != "safeguard,codex" or a.codex_provider != "apikey":
             ap.error("Legacy transaction options do not apply to paired tasks")
         a.model = a.model or (SERVER_MODEL if a.server else MODEL)
         return paired_benchmark(a, ap)
-    if a.full or a.limit is not None or a.server:
+    if a.full or a.limit is not None or a.server or a.sample_size is not None:
         ap.error("Choose scam or phishing to run pairs")
     a.model = a.model or "gpt-6.1-sol"
 

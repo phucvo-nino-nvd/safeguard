@@ -70,6 +70,9 @@ to the Investigator's chat assistant, as can a follow-up when the saved assessme
 [Preprocessing](backend/phases/extractor/preprocess/) turns each input into text and source
 references. The [Extractor](backend/phases/extractor/main.py) records the 500,000 VND deposit
 separately from the price of the phone and keeps the quote that supports it.
+It also records which phone numbers belong to the customer. For chats and call transcripts,
+SafeGuard checks phone reputations after extraction so it can exclude the customer's own
+contact details. A payment account needs a supporting label or transfer instruction.
 
 If the buyer adds a QR code, `extract_session()` can send just the new evidence to the fact
 extraction model and merge the result with the earlier facts. The
@@ -116,9 +119,11 @@ published at the 42nd International Conference on Machine Learning
 
 [![The Investigator chooses tools, evaluates their results, verifies supporting quotes, and returns a verdict](docs/figures/investigator/investigator.svg)](docs/figures/investigator/investigator.pdf)
 
-The [Investigator](backend/phases/investigator/main.py) decides which questions still need
-checking. It can run tools, review their results, and plan another round if the evidence is
-insufficient. The default limit is six rounds. Before returning a verdict, `verify()` checks
+The [Investigator](backend/phases/investigator/main.py) decides what needs verification.
+It can run tools and plan another round if the evidence is insufficient. The default limit
+is six rounds. In the same call that produces the verdict, the judge considers who asked
+for what, compares the original evidence with automated checks, and weighs alternative
+explanations. Before returning a verdict, `verify()` checks
 quotes against the evidence and tool results. A critical rule finding sets the verdict to
 **High risk**.
 

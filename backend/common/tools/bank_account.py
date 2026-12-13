@@ -15,8 +15,11 @@ from common.vietqr import format_vietqr_line
 SCAM_WORDS = re.compile(r"lừa|lua dao|scam|cảnh báo|canh bao|bóc phốt|boc phot|tố cáo|to cao", re.IGNORECASE)
 
 
-def _mentions_account(text: str, digits: str) -> bool:
-    return digits in re.sub(r"\D", "", text or "") and bool(SCAM_WORDS.search(text or ""))
+def mentions_number(text: str, digits: str) -> bool:
+    if not digits or not digits.isdecimal():
+        return False
+    number = r"[ \t.-]?".join(digits)
+    return bool(re.search(rf"(?<!\d){number}(?!\d)", text))
 
 
 def bank_account_reputation(
@@ -111,7 +114,8 @@ def bank_account_reputation(
             hits: list[dict] = []
             for batch in batches:
                 for r in batch:
-                    if _mentions_account(f"{r.get('title', '')} {r.get('snippet', '')}", digits):
+                    text = f"{r.get('title', '')}\n{r.get('snippet', '')}"
+                    if SCAM_WORDS.search(text) and mentions_number(text, digits):
                         key = r.get("url") or r.get("title") or ""
                         if key not in seen_urls:
                             seen_urls.add(key)

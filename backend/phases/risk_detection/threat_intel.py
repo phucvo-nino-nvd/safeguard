@@ -4,7 +4,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
-from common.tools.bank_account import SCAM_WORDS
+from common.tools.bank_account import SCAM_WORDS, mentions_number
 from common.tools.base import BaseAnalyzer
 from common.config import Config
 from common.domains import domain_of_email, email_domains, registered_domain
@@ -39,8 +39,15 @@ def _words(text: str) -> set[str]:
 
 
 def _mentions(text: str, key: str, kind: str) -> bool:
-    found = key in re.sub(r"\D", "", text) if kind == "phone" else key in text.lower()
-    return found and bool(SCAM_WORDS.search(text))
+    for clause in re.split(r"[\n!?;]|(?<!\d)\.\s+|\.\s+(?!\d)", text):
+        found = mentions_number(clause, key) if kind == "phone" else key in clause.lower()
+        if not found or not SCAM_WORDS.search(clause):
+            continue
+        if re.search(r"\b(?:giả mạo|mạo danh|giả danh)\s+(?:đầu số|số điện thoại|hotline|tổng đài)"
+                     r"|\b(?:báo cáo|phản ánh|liên hệ|gọi)\s+(?:qua\s+)?(?:hotline|tổng đài)", clause, re.I):
+            continue
+        return True
+    return False
 
 
 class _Recorded:
@@ -136,10 +143,10 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
             results = web_search(f"{key} lừa đảo", config)
             if not results:
                 return self._web_report(kind, value, "tool_error", "không có kết quả hoặc tìm kiếm lỗi", [])
-            relevant = [r for r in results if _mentions(f"{r['title']} {r['snippet']}", key, kind)]
+            relevant = [r for r in results if _mentions(f"{r['title']}\n{r['snippet']}", key, kind)]
             if relevant:
                 return self._web_report(kind, value, "hit", f"{len(relevant)} trang nhắc tới kèm 'lừa đảo'", relevant)
-            return self._web_report(kind, value, "no_match", "không thấy trang nào nhắc tới kèm 'lừa đảo'", [])
+            return self._web_report(kind, value, "no_match", "chưa tìm thấy tố cáo trực tiếp phù hợp", [])
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             return list(pool.map(run, targets[:_WEB_MAX]))
@@ -243,9 +250,8 @@ class ThreatIntelAnalyzer(BaseAnalyzer):
         return out + self._live(artifact, config)
 
     def _live(self, artifact, config) -> list[Finding]:
+        # Domain reputation is checked separately. Only look up observed URLs and redirect destinations.
         hrefs = list(dict.fromkeys(u.href for u in artifact.urls if u.host))
-        url_doms = {registered_domain(urlsplit(h).hostname) for h in hrefs}
-        hrefs += [f"http://{d}/" for d in email_domains(artifact.emails) if d not in url_doms]
         if not hrefs:
             return []
 

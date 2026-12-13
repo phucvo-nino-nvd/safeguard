@@ -110,10 +110,12 @@ erDiagram
 | `text` | Văn bản bằng chứng do extractor đọc ra (có gắn nhãn `[left]`/`[right]`) |
 | `artifact` | JSON đầy đủ của `EmailArtifact` (urls, phones, OCR, vietqr…) |
 | `result` | JSON `AnalysisResult` của risk_detection (findings, iocs, analyzer_status) |
-| `result_v` | Phiên bản `RESULT_VERSION` lúc ghi `result` (hiện là 9). Khi phiên bản đổi, hệ thống bỏ qua kết quả cũ khi đọc |
+| `result_v` | Phiên bản [`RESULT_VERSION`](../backend/common/store/main.py) lúc ghi `result`. Khi phiên bản đổi, hệ thống bỏ qua kết quả cũ khi đọc |
 
 ### facts — dữ kiện trích xuất, chỉ ghi thêm (1-n)
 Mỗi lần `add_facts` ghi một phiên bản JSON mới của `TransactionFacts`. Cả bước trích xuất và bước bổ sung tín hiệu lừa đảo trong `risk_detection` đều có thể ghi phiên bản mới. Bản mới nhất có `MAX(id)` trong phiên.
+
+`customer_phones` lưu số của khách hàng kèm trích dẫn và mã bằng chứng. Bản cũ thiếu trường này được đọc như danh sách rỗng. Khi đánh giá hội thoại, hệ thống đối chiếu danh sách số cần tra với các số trong `result.iocs` trước khi dùng lại kết quả. `artifact` vẫn giữ nguyên các số đã trích xuất.
 
 ### explorations — kết quả explore (1-1)
 | Cột | Ý nghĩa |

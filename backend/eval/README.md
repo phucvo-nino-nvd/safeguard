@@ -21,6 +21,20 @@ PhishVN is credited to Thai Nguyen Vu and the upstream sources NCSC Tín Nhiệm
 
 Both harnesses receive the same cases in content-hash order. Labels and source names are withheld. Predictions require an explicit `--limit N` or `--full` on a paired task. Use `--summary` to read saved results. Running without a task selects the legacy transaction benchmark.
 
+### 700-case comparison
+
+Use `--server --sample-size 350` for each task with each of the two models, `Qwen/Qwen3.5-4B` and `aisingapore/Qwen-SEA-LION-v4-8B-VL`. Both harnesses use the same 700 cases, for 2,800 predictions in total. The selected cases contain 169 positive and 181 negative scam examples, plus 55 phishing and 295 benign URLs.
+
+The sampler ranks case IDs by SHA-256 with seed 42 within each label and rounds the positive count to the nearest whole case. Each subset has its own dataset hash. Use the same `--sample-size` for reports and resumes. With this option, `--full` runs the selected subset. The commands below only read results and write summaries.
+
+```sh
+for model in Qwen/Qwen3.5-4B aisingapore/Qwen-SEA-LION-v4-8B-VL; do
+  for task in scam phishing; do
+    python eval/benchmark.py "$task" --server --model "$model" --sample-size 350 --summary
+  done
+done
+```
+
 ### Server mode
 
 Install `eval/requirements.txt`, Chromium for Playwright and the Codex CLI (0.174.0). Set these variables before starting Python.
@@ -34,6 +48,8 @@ Install `eval/requirements.txt`, Chromium for Playwright and the Codex CLI (0.17
 `--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support images, structured output and tool calls. SafeGuard and Codex share SearXNG and cached search results. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
 
 SafeGuard retains its configured tools. It may visit dataset URLs, so use an isolated environment. Optional offline brand retrieval requires its own local assets. TypeSafe, OCR and reputation services need separate credentials and may incur charges. Check tool availability and spending limits before running. The runner does not enforce a dollar cap.
+
+With `--server --parallel-pair`, SafeGuard and Codex start the same case concurrently. The server can batch overlapping model requests. Each harness can issue several calls, so this flag does not enforce a request rate. The runner saves each result immediately and waits for both harnesses before starting the next case. The default is sequential. Use the same mode when comparing latency.
 
 #### External API cache
 
@@ -50,6 +66,7 @@ Omitting `--server` selects the OpenAI API with `OPENAI_API_KEY` and `gpt-6-luna
 Rerun the command to retry errors and skip completed predictions. `--limit` selects the first N cases. `--summary` includes all saved predictions for the model and dataset. Use a clean run directory after changing prompts or code.
 
 - `runs/<mode>/<model>/<task>-<dataset hash>/predictions.jsonl` stores each attempt. The latest attempt per system and case is used.
+- New SafeGuard rows include the verdict before verification, reason and grounded citation counts, tool names, rule IDs and verifier adjustments. They omit message text, quotes and tool arguments.
 - `report.json` scores completed pairs only. Report paired coverage, errors, F1, recall, false positive rate and median latency together.
 - HIGH_RISK and SUSPICIOUS count as alerts. VERIFICATION_REQUIRED and LOW_RISK count as no alert. The review count tracks VERIFICATION_REQUIRED separately.
 - `f1_delta` is SafeGuard F1 minus Codex F1. Its 95% interval uses 2,000 paired bootstrap resamples stratified by class. An interval spanning zero leaves the direction uncertain. Similar templates may make this interval too narrow.

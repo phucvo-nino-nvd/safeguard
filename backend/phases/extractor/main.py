@@ -7,11 +7,12 @@ from pydantic import ValidationError
 
 from common import config as settings
 from common.textutils import fold_vi, norm_quote
+from common.threat_feeds import normalize_phone
 from phases.extractor.context import EXTRACT_PROMPT
 from common.tools.scam_judge import judge_scams
 from phases.extractor.explore import CATEGORY_VI, RISKY_CATEGORIES, explore_case, fresh_nodes
 from phases.extractor.preprocess.parser import parse_bytes
-from phases.extractor.preprocess.intake import (evidence_text, ingest_image, ingest_text, ingest_url, looks_like_product,
+from phases.extractor.preprocess.intake import (evidence_text, extract_entities, ingest_image, ingest_text, ingest_url, looks_like_product,
                                     refresh_entities)
 from common.schema import (
     ChannelProfile,
@@ -119,7 +120,7 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
         elif name == "channel_profile":
             kept[name] = _ground_channel(val, evidence, ungrounded) if val is not None else None
         elif name == "manipulation_cues":
-            kept[name] = [c for c in val if _grounded_cue(c, evidence)]
+            kept[name] = [c for c in val if _from_counterparty(c, evidence)]
             if len(kept[name]) < len(val):
                 ungrounded.append(name)
         elif isinstance(val, list):
@@ -143,7 +144,7 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
                 seen = {(c.technique, norm_quote(c.quote)) for c in kept[name]}
                 for c in old:
                     k = (c.technique, norm_quote(c.quote))
-                    if _grounded_cue(c, evidence) and k not in seen:
+                    if _from_counterparty(c, evidence) and k not in seen:
                         seen.add(k)
                         kept[name].append(c)
             elif isinstance(old, list):
@@ -151,6 +152,28 @@ def extract(evidence: dict[str, str], client, model: Optional[str] = None,
                 kept[name] += [f for f in old if is_grounded(f, evidence) and norm_quote(f.quote) not in seen]
             elif old is not None and kept.get(name) is None and is_grounded(old, evidence):
                 kept[name] = old
+
+    for name in ("seller_requests", "seller_claims", "seller_contacts"):
+        original = kept[name]
+        kept[name] = [f for f in original if _from_counterparty(f, evidence)]
+        if len(kept[name]) < len(original) and name not in ungrounded:
+            ungrounded.append(name)
+
+    contacts = kept["customer_phones"]
+    kept["customer_phones"] = [f for f in contacts if _customer_phone(f)]
+    if len(contacts) != len(kept["customer_phones"]) and "customer_phones" not in ungrounded:
+        ungrounded.append("customer_phones")
+    known = {normalize_phone(f.value) for f in kept["customer_phones"]}
+    for source, text in evidence.items():
+        for line in text.splitlines():
+            if not line.lstrip().lower().startswith("[right]") or not _OWN_PHONE.search(norm_quote(line)):
+                continue
+            phones = extract_entities(line)["phones"]
+            if len(phones) == 1 and normalize_phone(phones[0]) not in known:
+                fact = Fact(value=phones[0], source=source, quote=line.strip())
+                if _customer_phone(fact):
+                    kept["customer_phones"].append(fact)
+                    known.add(normalize_phone(fact.value))
 
     acct = kept.get("bank_account_number")
     if acct is not None:
@@ -249,7 +272,7 @@ def _seller_text(text: str) -> str:
     )
 
 
-def _grounded_cue(cue: ManipulationCue, evidence: dict[str, str]) -> bool:
+def _from_counterparty(cue: ManipulationCue | Fact, evidence: dict[str, str]) -> bool:
     text = evidence.get(cue.source)
     raw_q = (cue.quote or "").strip()
     if not text or not raw_q or raw_q.lstrip().lower().startswith("[right]"):
@@ -324,9 +347,39 @@ def parse_vnd(text: str) -> Optional[int]:
     return None
 
 
+_OWN_PHONE = re.compile(r"^\[right\] (?:sdt|so(?: dien thoai| thue bao)?) (?:cua )?(?:toi|minh)(?: la)?\s*[:*-]*\s*\+?\d")
+
+
+def _customer_phone(f: Fact) -> bool:
+    value = normalize_phone(f.value)
+    return (not value.startswith(("1800", "1900")) and bool(re.search(r"[^\W\d_]", f.quote))
+            and value not in account_numbers(f.quote)
+            and any(normalize_phone(p) == value for p in extract_entities(f.quote)["phones"]))
+
+
+def customer_numbers(facts: TransactionFacts | None) -> set[str]:
+    if not facts:
+        return set()
+    customer = {normalize_phone(f.value) for f in facts.customer_phones if _customer_phone(f)}
+    other = {normalize_phone(p) for f in facts.seller_contacts for p in extract_entities(f.value)["phones"]}
+    return customer - other
+
+
+_ACCOUNT = re.compile(
+    r"\b(?:(?:stk|(?:so )?tai khoan|so tk|account_number)(?: nhan(?: tien)?| cua (?:toi|minh|em|anh|chi))?(?: la)?|"
+    r"chuyen (?:tien|khoan) (?:vao|den|toi)(?: so)?)\b"
+    r"[ \t:.*#=-]*(?:\n[ \t]*)?(?:(?!(?:otp|pin|sdt|hotline|ma)\b)[a-z]{2,20}[ \t:.-]+)?"
+    r"(\d(?:[ .-]?\d){5,18})(?!\d)"
+)
+
+
+def account_numbers(text: str) -> set[str]:
+    return {re.sub(r"\D", "", m[1]) for m in _ACCOUNT.finditer(fold_vi(text)[0].lower())}
+
+
 def account_digits(text: str) -> Optional[str]:
-    runs = [re.sub(r"\D", "", m.group(0)) for m in re.finditer(r"\d(?:[ .-]?\d){5,18}", text or "")]
-    return max(runs, key=len) if runs else None
+    accounts = account_numbers(text)
+    return accounts.pop() if len(accounts) == 1 else None
 
 
 def _json_body(content: str) -> str:

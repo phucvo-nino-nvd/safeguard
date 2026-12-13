@@ -11,7 +11,7 @@ from common import config as settings
 from common.schema import CaseAssessment, EmailArtifact, TransactionFacts
 from common.store.api import session_event_stream
 from common.store.main import get_result, open_session_store
-from phases.risk_detection.main import _case_vietqrs, analyze_artifact
+from phases.risk_detection.main import _case_vietqrs, analyze_upload
 from phases.investigator.main import cached_case, case_json, case_steps
 from phases.risk_detection.report import CSP, render_report
 
@@ -74,7 +74,7 @@ def confirm_product(session_id: str, artifact_id: str) -> JSONResponse:
         artifact.image_web = {"status": status, "detail": detail, "pages": pages}
         artifact.product_vision = inspect_product_image(raw, sha, cfg)
         store.set_evidence(session_id, artifact_id, att.get("text") or "", artifact.model_dump_json())
-        result = analyze_artifact(artifact, cfg)
+        result = analyze_upload(artifact, cfg)
         store.set_result_json(session_id, artifact_id, result.model_dump_json())
         return JSONResponse({"image_web": artifact.image_web, "product_vision": artifact.product_vision})
 

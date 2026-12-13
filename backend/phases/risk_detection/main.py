@@ -19,7 +19,8 @@ from common.tools.market_price import check_market_price
 from common.tools.bank_account import bank_account_reputation
 from common.tools.scam_judge import judge_scams
 from common.schema import TransactionFacts
-from phases.extractor.main import fresh_nodes, parse_bytes
+from phases.extractor.main import customer_numbers, fresh_nodes, parse_bytes
+from common.threat_feeds import normalize_phone
 from common.schema import EmailArtifact, SourceType
 from common.vietqr import format_vietqr_line, format_vnd
 from common.store.main import SessionStore
@@ -51,7 +52,15 @@ def analyze_bytes(raw: bytes, config: Optional[Config] = None) -> tuple[EmailArt
     return artifact, analyze_artifact(artifact, config)
 
 
-def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config) -> Optional[AnalysisResult]:
+def analyze_upload(artifact: EmailArtifact, config: Config) -> AnalysisResult:
+    # Chat contacts are assigned to speakers during extraction, after upload.
+    if artifact.source_type in (SourceType.CHAT, SourceType.AUDIO) and artifact.phones:
+        artifact = artifact.model_copy(update={"phones": []})
+    return analyze_artifact(artifact, config)
+
+
+def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Config,
+                     customer: set[str] | None = None) -> Optional[AnalysisResult]:
     from phases.extractor.main import ingest_text, refresh_entities
 
     saved = store.get_result_json(session_id, att["artifact_id"])
@@ -59,7 +68,8 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     live_skipped = hit is not None and hit.analyzer_status.get("web_live") in ("degraded:WEB_LIVE_SKIPPED", "degraded:WEB_DNS_SKIPPED")
     raw = store.get_artifact_json(session_id, att["artifact_id"])
     page_links = att.get("kind") == "url" and bool(raw) and len(json.loads(raw).get("urls") or []) > 1
-    if hit is not None and not (live_skipped and config.assistant.allow_web_search) and not page_links:
+    reusable = hit is not None and not (live_skipped and config.assistant.allow_web_search) and not page_links
+    if reusable and att.get("kind") not in ("text", "image", "audio"):
         return hit
     if att.get("kind") == "url" and "\n" not in (att.get("text") or "\n").strip():
         raw = _read_page(store, session_id, att, config) or raw
@@ -68,7 +78,12 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
     elif att.get("text"):
         artifact = ingest_text(att["text"], SourceType.CHAT)
     else:
-        return None
+        return hit
+    if customer and artifact.source_type in (SourceType.CHAT, SourceType.AUDIO):
+        sender = normalize_phone(artifact.sender_hint)
+        artifact.phones = [p for p in artifact.phones if normalize_phone(p) not in customer or normalize_phone(p) == sender]
+    if reusable and {i.value for i in hit.iocs if i.type == "phone"} == set(artifact.phones):
+        return hit
     if att.get("kind") == "url":
         artifact.urls = artifact.urls[:1]
         store.set_evidence(session_id, att["artifact_id"], att.get("text") or "", artifact.model_dump_json())
@@ -516,7 +531,9 @@ def _keyword_guesses(tagged: list, read_by_llm: set) -> list:
 def assess_steps(store: SessionStore, session_id: str, config: Config):
     yield "detect"
     atts = store.get_attachments(session_id)
-    per_evidence = [(a, _evidence_result(store, session_id, a, config)) for a in atts]
+    versions = store.get_facts(session_id)
+    customer = customer_numbers(TransactionFacts.model_validate(versions[-1]["facts"]) if versions else None)
+    per_evidence = [(a, _evidence_result(store, session_id, a, config, customer)) for a in atts]
     vietqrs = _case_vietqrs(store, session_id, atts)
     product_visions = _case_product_visions(store, session_id, atts)
     versions = store.get_facts(session_id)
@@ -531,6 +548,7 @@ def assess_steps(store: SessionStore, session_id: str, config: Config):
             (f, None)
             for f in detect_transaction(
                 facts,
+                evidence={a["artifact_id"]: a["text"] for a in atts if a.get("text")},
                 vietqrs=vietqrs,
                 checks=per_checks,
                 product_visions=product_visions,

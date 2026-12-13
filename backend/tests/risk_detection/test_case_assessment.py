@@ -170,11 +170,21 @@ def test_checks_list_every_phone_and_domain_with_an_honest_status(tmp_path):
     assert on[("0707 011 995", "web_search")] == "tool_error"
 
 
+def test_otp_warning_keeps_its_context_even_when_extraction_omits_it(tmp_path):
+    text = "Bạn có thể mất tiền nếu cung cấp mã OTP cho người khác."
+    facts = TransactionFacts(seller_requests=[F("gửi mã OTP", "cung cấp mã OTP")], based_on=["e1"])
+    cfg, st, sid = _case(tmp_path, facts, texts=(text,))
+    assert "TXN_OTP_REQUEST" not in {r.finding_id for r in am.assess_case(st, sid, cfg).reasons}
+
+
 def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypatch):
     from phases.risk_detection import threat_intel as ti
 
     pages = {
         "0707011995 lừa đảo": [{"title": "Cảnh báo lừa đảo: 0707.011.995 Jee Agency", "url": "https://x.vn/a", "snippet": ""},
+                               {"title": "Cảnh báo 0707", "url": "https://x.vn/b", "snippet": "011995"},
+                               {"title": "Lừa đảo 0707 vụ từ năm 011995", "url": "https://x.vn/c", "snippet": ""},
+                               {"title": "Cảnh báo 107070119951", "url": "https://x.vn/d", "snippet": ""},
                                {"title": "Danh bạ", "url": "https://y.vn", "snippet": "0707011995"}],
         "jee.talent@gmail.com lừa đảo": [{"title": "Tuyển diễn viên", "url": "https://z.vn", "snippet": "jee.talent@gmail.com"}],
     }
@@ -192,6 +202,32 @@ def test_phone_and_email_web_reports_need_the_value_next_to_a_scam_word(monkeypa
     fs = {f.evidence["target"]: f for f in ti.ThreatIntelAnalyzer()._web_reports(art, cfg)}
     assert (fs["0707 011 995"].severity, fs["0707 011 995"].confidence) == ("medium", 0.4)
     assert fs["jee.talent@gmail.com"].severity == "info"
+    assert not ti._mentions("Cảnh báo lừa đảo giả mạo tổng đài 19001234", "19001234", "phone")
+    assert not ti._mentions("Cảnh báo lừa đảo.\nGọi 19001234 để được hỗ trợ", "19001234", "phone")
+
+
+def test_upload_waits_for_contact_roles_and_reuses_filtered_checks(tmp_path, monkeypatch):
+    from phases.extractor.preprocess.intake import ingest_text
+    from phases.risk_detection import threat_intel
+
+    cfg, st, sid = _case(tmp_path, texts=())
+    cfg.assistant.allow_web_search = True
+    cfg.analyzers.web_live = False
+    cfg.threat_intel.db_path = str(tmp_path / "intel.sqlite")
+    searched = []
+    monkeypatch.setattr(threat_intel, "web_search", lambda q, cfg: searched.append(q) or [])
+    own = "Số của tôi là 0912 345 678"
+    text = f"{own}\nLiên hệ shop 0976543210"
+    art = ingest_text(text)
+    initial = am.analyze_upload(art, cfg)
+    assert not searched and len(art.phones) == 2
+    st.add_attachment(sid, "e1", "chat", "text", text=text, artifact_json=art.model_dump_json(),
+                      result_json=initial.model_dump_json())
+    st.add_facts(sid, TransactionFacts(customer_phones=[F("0912345678", own)], based_on=["e1"]).model_dump_json())
+    for _ in range(2):
+        checks = am.assess_case(st, sid, cfg).checks
+        assert {c.target for c in checks if c.kind == "phone"} == {"0976543210"}
+    assert searched == ["0976543210 lừa đảo"]
 
 
 def test_evidence_stored_before_an_extraction_fix_is_re_read(tmp_path):
