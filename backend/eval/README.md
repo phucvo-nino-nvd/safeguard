@@ -19,13 +19,13 @@ PhishVN is credited to Thai Nguyen Vu and the upstream sources NCSC Tín Nhiệm
 
 ## Compare SafeGuard with Codex
 
-Both harnesses receive the same cases in content-hash order. Labels and source names are withheld. Predictions require an explicit `--limit N` or `--full` on a paired task. Use `--summary` to read saved results. Running without a task selects the legacy transaction benchmark.
+Both harnesses receive the same cases in content-hash order. Labels and source names are withheld. Predictions require an explicit `--limit N` or `--full` on a paired task. By default only SafeGuard runs. Existing Codex results are read from disk. Use `--systems codex` or `--systems codex,safeguard` to request new Codex predictions. Use `--summary` to read saved results. Running without a task selects the legacy transaction benchmark.
 
 ### 700-case comparison
 
 Use `--server --sample-size 350` for each task with each of the two models, `Qwen/Qwen3.5-4B` and `aisingapore/Qwen-SEA-LION-v4-8B-VL`. Both harnesses use the same 700 cases, for 2,800 predictions in total. The selected cases contain 169 positive and 181 negative scam examples, plus 55 phishing and 295 benign URLs.
 
-The sampler ranks case IDs by SHA-256 with seed 42 within each label and rounds the positive count to the nearest whole case. Each subset has its own dataset hash. Use the same `--sample-size` for reports and resumes. With this option, `--full` runs the selected subset. The commands below only read results and write summaries.
+The sampler ranks case IDs by SHA-256 with seed 42 within each label and rounds the positive count to the nearest whole case. Each subset has its own dataset hash. Use the same `--sample-size` for reports and resumes. With this option, `--full` runs the selected subset. The commands below only read results and print summaries.
 
 ```sh
 for model in Qwen/Qwen3.5-4B aisingapore/Qwen-SEA-LION-v4-8B-VL; do
@@ -63,11 +63,18 @@ Omitting `--server` selects the OpenAI API with `OPENAI_API_KEY` and `gpt-6-luna
 
 ## Read results
 
-Rerun the command to retry errors and skip completed predictions. `--limit` selects the first N cases. `--summary` includes all saved predictions for the model and dataset. Use a clean run directory after changing prompts or code.
+Each model has two result files, `codex.jsonl` and `safeguard.jsonl`. The runner appends attempts and scores the latest attempt per case for the matching model, task and dataset hash. Repeating a run skips completed predictions and retries errors. To evaluate a new SafeGuard version on the same cases, move only `safeguard.jsonl` aside before starting.
 
-- `runs/<mode>/<model>/<task>-<dataset hash>/predictions.jsonl` stores each attempt. The latest attempt per system and case is used.
+For the existing 212 text cases, the runner reuses the fixed case IDs in `codex.jsonl` and checks their dataset hash. Use the command below to print the scores without calling a model or writing files. An explicit `--sample-size` selects a separate stratified sample.
+
+```sh
+python eval/benchmark.py scam --server --model Qwen/Qwen3.8-27B --summary
+```
+
+- Server results go directly in `runs/<model name>/`, for example `runs/Qwen3.8-27B/`.
+- Static results stay in `runs/static/<model>/<task>-<dataset hash>/`.
 - New SafeGuard rows include the verdict before verification, reason and grounded citation counts, tool names, rule IDs and verifier adjustments. They omit message text, quotes and tool arguments.
-- `report.json` scores completed pairs only. Report paired coverage, errors, F1, recall, false positive rate and median latency together.
+- `--summary` scores completed pairs only. Report paired coverage, errors, F1, recall, false positive rate and median latency together.
 - HIGH_RISK and SUSPICIOUS count as alerts. VERIFICATION_REQUIRED and LOW_RISK count as no alert. The review count tracks VERIFICATION_REQUIRED separately.
 - `f1_delta` is SafeGuard F1 minus Codex F1. Its 95% interval uses 2,000 paired bootstrap resamples stratified by class. An interval spanning zero leaves the direction uncertain. Similar templates may make this interval too narrow.
 

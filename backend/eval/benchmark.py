@@ -246,7 +246,7 @@ def predict(system, task, text, cfg, audit=None):
         return result["verdict"]
 
 
-def run_pairs(task, cases, results, path, cfg, *, parallel_pair=False):
+def run_pairs(task, cases, results, root, cfg, *, digest, systems, parallel_pair=False):
     failures = dict.fromkeys(SYSTEMS, 0)
 
     def attempt(system, case):
@@ -260,12 +260,14 @@ def run_pairs(task, cases, results, path, cfg, *, parallel_pair=False):
         except Exception as exc:
             row["error"] = type(exc).__name__
         row["seconds"] = round(time.monotonic() - start, 3)
+        row.update(dataset=digest, source=case["source"], label=case["y"])
         return row
 
     workers = ThreadPoolExecutor(max_workers=2) if parallel_pair else nullcontext()
-    with path.open("a", encoding="utf-8") as f, workers as pool:
+    root.mkdir(parents=True, exist_ok=True)
+    with workers as pool:
         for i, case in enumerate(cases, 1):
-            order = SYSTEMS if i % 2 else SYSTEMS[::-1]
+            order = systems if i % 2 else systems[::-1]
             pending = [s for s in order if results.get((s, case["id"]), {}).get("verdict") not in LEVELS]
             if pool:
                 jobs = [pool.submit(attempt, s, case) for s in pending]
@@ -276,7 +278,8 @@ def run_pairs(task, cases, results, path, cfg, *, parallel_pair=False):
                 system = row["system"]
                 failures[system] = failures[system] + 1 if "error" in row else 0
                 results[system, case["id"]] = row
-                print(json.dumps(row), file=f, flush=True)
+                with (root / f"{system}.jsonl").open("a", encoding="utf-8") as f:
+                    print(json.dumps(row), file=f)
                 print(f"{i}/{len(cases)} {system} {row.get('verdict', row.get('error'))} {row['seconds']}s", flush=True)
                 if not pool and failures[system] >= 3:
                     break
@@ -294,6 +297,15 @@ def stratified_sample(cases, size):
     return sorted(positive[:n] + negative[:size - n], key=lambda c: c["id"])
 
 
+def saved_rows(root: Path, system: str, model: str, task: str):
+    path = root / f"{system}.jsonl"
+    if path.exists():
+        with path.open(encoding="utf-8") as f:
+            for row in map(json.loads, f):
+                if row["model"] == model and row["task"] == task and row["system"] == system:
+                    yield row
+
+
 def paired_benchmark(args, parser):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)?", args.model):
         parser.error("Invalid model ID")
@@ -302,40 +314,50 @@ def paired_benchmark(args, parser):
         parser.error("Run python -m eval.prepare first")
     raw = dataset.read_bytes()
     cases = [json.loads(line) for line in raw.splitlines()]
-    if args.sample_size is not None:
+    mode = "server" if args.server else "static"
+    root = HERE / "runs" / Path(args.model).name
+    # Preserve the original text-only subset when reusing its Codex baseline.
+    fixed = set()
+    if args.server and args.sample_size is None:
+        fixed = {r["id"] for r in saved_rows(root, "codex", args.model, args.task) if r.get("fixed_subset")}
+    if fixed:
+        cases = [c for c in cases if c["id"] in fixed]
+        if len(cases) != len(fixed):
+            parser.error("Saved case IDs do not match the dataset")
+    elif args.sample_size is not None:
         if not 1 <= args.sample_size <= len(cases):
             parser.error(f"--sample-size must be between 1 and {len(cases)}")
         cases = stratified_sample(cases, args.sample_size)
+    if fixed or args.sample_size is not None:
         raw = json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()
     if args.limit is not None and not 1 <= args.limit <= len(cases):
         parser.error(f"--limit must be between 1 and {len(cases)}")
     digest = hashlib.sha256(raw).hexdigest()[:12]
-    mode = "server" if args.server else "static"
-    root = HERE / "runs" / mode / args.model / f"{args.task}-{digest}"
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / "predictions.jsonl"
+    if not args.server:
+        root = HERE / "runs" / "static" / args.model / f"{args.task}-{digest}"
     results = {}
-    if path.exists():
-        with path.open(encoding="utf-8") as f:
-            for row in map(json.loads, f):
-                results[row["system"], row["id"]] = row
+    for system in SYSTEMS:
+        for row in saved_rows(root, system, args.model, args.task):
+            if row["dataset"] == digest:
+                results[system, row["id"]] = row
+    if fixed and not all(("codex", cid) in results for cid in fixed):
+        parser.error("Saved Codex results do not match the dataset hash")
     print(f"{args.task} | {args.model} | {len(cases)} cases | {root}", flush=True)
     if args.full or args.limit:
         required = ["SEARXNG_URL", "VLLM_BASE_URL", "VLLM_API_KEY"] if args.server else ["OPENAI_API_KEY"]
         missing = [key for key in required if not os.getenv(key)]
-        if not shutil.which("codex"):
+        if "codex" in args.systems and not shutil.which("codex"):
             missing.append("codex")
         if missing:
             parser.error("Missing: " + ", ".join(missing))
         with isolated_config(args.model, server=args.server) as cfg:
-            run_pairs(args.task, cases[:args.limit], results, path, cfg, parallel_pair=args.parallel_pair)
+            run_pairs(args.task, cases[:args.limit], results, root, cfg, digest=digest,
+                      systems=args.systems, parallel_pair=args.parallel_pair)
     report = {"model": args.model, "mode": mode, "dataset": digest, "task": args.task, "all": paired_report(cases, results)}
     if args.task == "scam":
         for source in sorted({c["source"] for c in cases}):
             report[source] = paired_report([c for c in cases if c["source"] == source], results)
-    output = json.dumps(report, indent=2)
-    (root / "report.json").write_text(output + "\n", encoding="utf-8")
-    print(json.dumps(report["all"], indent=2))
+    print(json.dumps(report, indent=2))
 
 
 def main() -> None:
@@ -350,7 +372,7 @@ def main() -> None:
     action.add_argument("--full", action="store_true", help="Run all pairs (paid)")
     action.add_argument("--summary", action="store_true", help="Report saved results only (default for paired tasks)")
     legacy = ap.add_argument_group("legacy transaction cases")
-    legacy.add_argument("--systems", default="safeguard,codex")
+    ap.add_argument("--systems", help="Comma-separated harnesses. Paired tasks default to safeguard only.")
     legacy.add_argument("--runs", type=int, default=1)
     legacy.add_argument("--only", nargs="*", default=[])
     legacy.add_argument("--split", choices=["dev", "test"])
@@ -359,8 +381,13 @@ def main() -> None:
     if a.parallel_pair and not a.server:
         ap.error("--parallel-pair requires --server")
     if a.task:
-        if a.only or a.split or a.runs != 1 or a.systems != "safeguard,codex" or a.codex_provider != "apikey":
+        if a.only or a.split or a.runs != 1 or a.codex_provider != "apikey":
             ap.error("Legacy transaction options do not apply to paired tasks")
+        a.systems = tuple(a.systems.split(",")) if a.systems else (SYSTEMS if a.parallel_pair else ("safeguard",))
+        if not set(a.systems) <= set(SYSTEMS) or len(set(a.systems)) != len(a.systems):
+            ap.error("Use safeguard, codex or safeguard,codex")
+        if a.parallel_pair and len(a.systems) != 2:
+            ap.error("--parallel-pair requires both harnesses")
         a.model = a.model or (SERVER_MODEL if a.server else MODEL)
         return paired_benchmark(a, ap)
     if a.full or a.limit is not None or a.server or a.sample_size is not None:
@@ -373,7 +400,7 @@ def main() -> None:
     seen = {(r["system"], r["id"], r["run"]) for r in done if valid(r)}
     cases = [json.loads(l) for l in (HERE / "cases.jsonl").read_text(encoding="utf-8").splitlines()]
     cases = [c for c in cases if c["scenario"] and (not a.only or c["id"] in a.only) and (not a.split or c.get("split") == a.split)]
-    systems = a.systems.split(",")
+    systems = (a.systems or "safeguard,codex").split(",")
     client = safeguard_client(a.model) if "safeguard" in systems else None
 
     for case in cases:
