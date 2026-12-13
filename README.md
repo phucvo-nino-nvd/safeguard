@@ -122,14 +122,29 @@ The four outcomes are **Low risk**, **Verification required**, **Suspicious**, a
 The Investigator's chat assistant streams the answer
 to the buyer's question, citing the evidence and explaining what remains uncertain.
 
-#### Risk detection tools
+#### Investigator tools
 
-[![Local checks link transaction findings to evidence and feed verification](docs/figures/investigator/tools/risk_detection/risk_detection.svg)](docs/figures/investigator/tools/risk_detection/risk_detection.pdf)
+The Investigator selects one tool at a time when the result could change its verdict.
+For example, it can check a deposit request against the inspection date without searching
+the web. If the seller later sends a payment QR code, it can check the recipient separately.
 
-The Investigator can request `check_transaction` to inspect [transaction rules](backend/phases/investigator/tools/risk_detection/transaction.py),
-channel history, scam signals and product photos together. For example, a request to pay
-a deposit within ten minutes matters when the buyer can only inspect the phone tomorrow.
-Bank account, market price and URL reputation lookups are independent tool calls.
+| Tool | What it checks | When to use it |
+| --- | --- | --- |
+| [`check_transaction`](backend/phases/investigator/tools/risk_detection/) | Local rules for payments, channel history, scam signals and product photos | A payment request, seller claim or QR code needs context from the rest of the case. |
+| [`parse_vietqr`](backend/phases/investigator/tools/vietqr.py) | Payment details encoded in a QR payload | The evidence contains a payment payload to compare with the seller's instructions. |
+| [`check_bank_account`](backend/phases/investigator/tools/risk_detection/reputation.py) | Local reports and, when enabled, web reports about a recipient account | The evidence identifies an account as a payment destination. |
+| [`lookup_threat_intel`](backend/phases/investigator/tools/risk_detection/reputation.py) | Local threat feeds for URLs, domains, phone numbers and accounts | An identifier in the case may match an existing report. |
+| [`check_url_reputation`](backend/phases/investigator/tools/links.py) | Google Safe Browsing, URLhaus and VirusTotal | An observed URL needs a reputation check. |
+| [`expand_short_link`](backend/phases/investigator/tools/links.py) | The destination of a shortened link | A short URL hides the destination. |
+| [`check_official_domain`](backend/phases/investigator/tools/links.py) | A domain against the local list of official brand sites | A seller claims a link belongs to a known brand. |
+| [`phish_agent`](backend/common/tools/phish_agent/) | Whether a page impersonates a brand | The brand behind a URL is unclear and the Extractor has no reusable result. |
+| [`fetch_page`](backend/phases/investigator/tools/web.py) | Page content and signs of a credential form | The original URL alone does not explain what the page asks the user to do. |
+| [`web_search`](backend/phases/investigator/tools/web.py) | Public sources about a claim, domain or brand | Independent sources could confirm or contradict a claim. |
+| [`check_market_price`](backend/phases/investigator/tools/market.py) | The asking price against comparable offers | The case includes a product and price worth comparing. |
+| [`find_place`](backend/phases/investigator/tools/places.py) | Business listings, addresses and reviews on Google Places | A seller claims to operate a shop or accommodation at a specific location. |
+
+Online lookups require web search permission. The verifier uses local rule findings
+even when the Investigator reaches a verdict without calling a tool.
 The [assessment](backend/phases/investigator/assessment.py) links findings to their sources
 so the [evidence map](frontend/features/report/evidence-map.tsx) can highlight the original words.
 
@@ -138,9 +153,7 @@ so the [evidence map](frontend/features/report/evidence-map.tsx) can highlight t
 | Role | Code | Method | Output |
 | --- | --- | --- | --- |
 | Extractor | [`extractor`](backend/phases/extractor/) | Parsers, OCR, language models, TypeSafe | Transaction facts, supporting quotes, and scam signals |
-| PhishAgent | [`common/tools/phish_agent`](backend/common/tools/phish_agent/) | Text and vision models, SearXNG or Tavily, optional CLIP retrieval | Target brand and domain check |
-| Risk detection tools | [`risk_detection`](backend/phases/investigator/tools/risk_detection/) | Rules, threat feeds, and external lookups | Findings linked to evidence |
-| Investigator | [`investigator`](backend/phases/investigator/) | LangGraph, tools, and quote verification | Case verdict and cited reply |
+| Investigator | [`investigator`](backend/phases/investigator/) | LangGraph, [risk checks](backend/phases/investigator/tools/risk_detection/), optional lookups and quote verification | Case verdict, evidence highlights and cited reply |
 
 ## Data stores
 
@@ -301,25 +314,25 @@ for external checks. Each URL reputation service can be enabled independently.
 ```text
 .
 ├── backend/
-│   ├── api/                      # FastAPI entry point, authentication, feeds
+│   ├── api/                           # FastAPI entry point, authentication, feeds
 │   ├── phases/
-│   │   ├── extractor/            # Preprocessing, web exploration, fact extraction
-│   │   └── investigator/         # Investigation graph, tools, chat
-│   │       └── tools/risk_detection/ # Evidence and transaction checks
-│   ├── common/                   # Configuration, shared tools, schemas, storage
-│   │   └── tools/phish_agent/    # Shared brand and domain checks
-│   ├── eval/                     # Benchmark cases and metrics
-│   └── tests/                    # Backend tests
+│   │   ├── extractor/                 # Preprocessing, web exploration, fact extraction
+│   │   └── investigator/              # Investigation graph, tools, chat
+│   │       └── tools/risk_detection/  # Evidence and transaction checks
+│   ├── common/                        # Configuration, shared tools, schemas, storage
+│   │   └── tools/phish_agent/         # Shared brand and domain checks
+│   ├── eval/                          # Benchmark cases and metrics
+│   └── tests/                         # Backend tests
 ├── frontend/
-│   ├── app/                      # Pages and layouts
-│   ├── features/                 # Composer, conversation, activity, evidence map
-│   ├── shared/api/               # API client and event streams
-│   └── middleware.ts             # Clerk session handling
+│   ├── app/                           # Pages and layouts
+│   ├── features/                      # Composer, conversation, activity, evidence map
+│   ├── shared/api/                    # API client and event streams
+│   └── middleware.ts                  # Clerk session handling
 ├── docs/
-│   ├── figures/                  # Workflow diagrams and TikZ sources
-│   └── db-schema.md              # SQLite schema
-├── railway.json                  # Backend deployment
-└── requirements.txt              # Python dependencies
+│   ├── figures/                       # Workflow diagrams and TikZ sources
+│   └── db-schema.md                   # SQLite schema
+├── railway.json                       # Backend deployment
+└── requirements.txt                   # Python dependencies
 ```
 
 ## License
