@@ -26,15 +26,20 @@ JUDGE_PROMPT = (
 )
 
 DECISION_PROMPT = (
-    "Đọc ngữ cảnh gốc. Chọn finish ngay nếu đủ bằng chứng hoặc không còn phép tra cứu hữu ích. "
-    "Nếu cần, chọn một công cụ có thể thay đổi đánh giá. Không tự tạo URL, tên miền, số tài khoản hay mã QR. "
+    "Chọn một hành động. Xác định thông tin còn thiếu có thể làm thay đổi đánh giá và chọn công cụ "
+    "phù hợp nhất để kiểm tra. Với URL chưa rõ nguồn gốc, kể cả khi không đọc được trang, hãy cân nhắc "
+    "tra uy tín URL, danh sách cảnh báo, đối chiếu tên miền hoặc tìm nguồn độc lập. "
+    "Khi đủ bằng chứng hoặc không còn phép tra hữu ích, chọn finish và trả về kết luận cùng lý do. "
+    "Không tự tạo URL, tên miền, số tài khoản hay mã QR. "
     "Không tìm thông tin riêng của khách hàng. Chỉ tra tài khoản khi có chỉ dẫn nhận tiền hoặc nhãn tài khoản rõ ràng. "
-    "Không lặp lại phép tra. no_match không chứng minh an toàn, tool_error và not_checked nghĩa là chưa tra được."
+    "Không lặp lại phép tra đã có kết quả. tool_error và not_checked nghĩa là chưa tra được. "
+    "no_match hoặc chưa phát hiện mạo danh đều chưa chứng minh an toàn.\n"
+    "Công cụ khả dụng trong lượt này (dấu ? chỉ tham số tùy chọn)\n"
 )
 
 VERDICT_PROMPT = (
     "# Hướng dẫn\n"
-    "**Hãy đưa ra kết luận cho Vụ việc** theo các bước sau:\n"
+    "Đánh giá hồ sơ theo các bước sau.\n"
     "1. Đọc bằng chứng gốc trước. Phân biệt ai yêu cầu, ai tự đề nghị, điều kiện và thời điểm thanh toán "
     "nếu có. Với tin ngắn, xét mục đích lời mở đầu và cách gây áp lực. Không tự bổ sung tình tiết.\n"
     "2. Đối chiếu dấu hiệu gian dối hoặc ép buộc với cách giải thích bình thường và bằng chứng phản bác. "
@@ -44,7 +49,7 @@ VERDICT_PROMPT = (
     "nạn nhân mất tiền, có URL hay có tố cáo trên web mới cảnh báo.\n"
     "Với HIGH_RISK hoặc SUSPICIOUS, bắt buộc đưa ra ít nhất một lý do có trích dẫn cho thấy dấu hiệu đó. "
     "Chép đúng id trong thẻ <evidence> và một đoạn liên tục, không rút gọn bằng dấu ba chấm.\n\n"
-    "## Các phương án kết luận\n[CLASSES]\n\n# Hồ sơ\n[DOC]\n\n# Kết luận của bạn"
+    "## Các phương án kết luận\n[CLASSES]\n\n# Hồ sơ\n[DOC]"
 )
 
 VERDICT_CLASSES = {

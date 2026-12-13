@@ -79,8 +79,8 @@ TOOLS = [
          "Kiểm tra URL có giả mạo thương hiệu hay không bằng PhishAgent. Chỉ dùng URL HTTP(S) có trong bằng chứng.",
          params({"url": {"type": "string"}}, ["url"]), _phish_agent),
     Tool("check_url_reputation", "allow_web_search",
-         "Kiểm tra một URL đầy đủ với Google Safe Browsing, URLhaus và VirusTotal. Dùng cho mọi link người bán "
-         "gửi. Trả về status theo từng nguồn; status 'hit' nếu có nguồn gắn cờ lừa đảo/mã độc, "
+         "Kiểm tra URL đầy đủ với Google Safe Browsing, URLhaus và VirusTotal khi chưa rõ uy tín, "
+         "kể cả khi không mở được trang. 'hit' nếu có nguồn gắn cờ lừa đảo/mã độc, "
          "'not_checked' khi thiếu API key.",
          params({"url": {"type": "string", "description": "URL đầy đủ, có cả scheme"}}, ["url"]),
          _t_check_url_reputation),

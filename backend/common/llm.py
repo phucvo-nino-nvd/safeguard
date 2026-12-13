@@ -8,7 +8,7 @@ from typing import Any, Iterator, Optional
 
 import requests
 
-from common.config import Config
+from common.config import AssistantConfig, Config
 from common.masking import Masker
 from common.runtime import detect_image_mime, http_post
 from common.schema import ChatResult
@@ -22,6 +22,10 @@ if os.getenv("VLLM_BASE_URL"):
 _NO_KEY = "LLM API key missing: set OPENROUTER_API_KEY or OPENAI_API_KEY"
 
 
+def vision_backend(ac: AssistantConfig) -> str:
+    return "openrouter" if ac.openrouter_vision else ac.backend
+
+
 class LlmClient:
     def __init__(self, config: Config):
         self.ac = config.assistant
@@ -33,6 +37,17 @@ class LlmClient:
     def available(self) -> bool:
         return bool(self.key())
 
+    def _cloud_image(self, messages, images=None) -> bool:
+        return self.ac.openrouter_vision and (bool(images) or any(
+            isinstance(part, dict) and part.get("type") == "image_url"
+            for m in messages if isinstance(m.get("content"), list) for part in m["content"]
+        ))
+
+    def _key_error(self, messages, images) -> Optional[str]:
+        if self._cloud_image(messages, images):
+            return None if os.getenv("OPENROUTER_API_KEY") else "Missing OPENROUTER_API_KEY"
+        return None if self.available() else _NO_KEY
+
     def model_for(self, images, model_override: Optional[str] = None) -> str:
         if model_override:
             return model_override
@@ -41,8 +56,13 @@ class LlmClient:
         return self.ac.model
 
     def _post(self, payload: dict) -> requests.Response:
-        headers = {"Authorization": f"Bearer {self.key()}", "Content-Type": "application/json"}
-        return http_post(f"{PROVIDERS[self.ac.backend][0]}/chat/completions", headers=headers,
+        backend = vision_backend(self.ac) if self._cloud_image(payload["messages"]) else self.ac.backend
+        base, key_name = PROVIDERS[backend]
+        key = os.environ.get(key_name)
+        if not key:
+            raise RuntimeError(f"Missing {key_name}")
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        return http_post(f"{base}/chat/completions", headers=headers,
                          json=payload, timeout=self.ac.timeout, stream=payload["stream"])
 
     def payload(self, messages, images, tools, stream: bool, json_schema=None,
@@ -55,7 +75,11 @@ class LlmClient:
             "max_tokens": max_tokens or 1600,
             "stream": stream,
         }
-        if self.ac.backend == "openai":
+        cloud_image = self._cloud_image(payload["messages"])
+        if cloud_image:
+            payload["model"] = self.ac.cloud_vision_model
+            payload["reasoning"] = {"enabled": False}
+        elif self.ac.backend == "openai":
             del payload["max_tokens"]
             if temperature is None:
                 del payload["temperature"]
@@ -65,20 +89,26 @@ class LlmClient:
         if json_schema:
             payload["response_format"] = {"type": "json_schema",
                                           "json_schema": {"name": "reply", "schema": json_schema}}
-            if self.ac.backend == "openrouter":
+            if self.ac.backend == "openrouter" and not cloud_image:
                 payload["reasoning"] = {"effort": "low"}
         return payload
 
     def chat_unmasked(self, messages: list[dict], *, images=None, tools=None, json_schema=None,
                       model=None, max_tokens=None, temperature=None) -> ChatResult:
         """Send pre-masked messages or a public webpage for PhishAgent."""
-        if not self.available():
-            return ChatResult(error=_NO_KEY)
+        if error := self._key_error(messages, images):
+            return ChatResult(error=error)
         payload = self.payload(messages, images, tools, stream=False, json_schema=json_schema,
                                model_override=model, max_tokens=max_tokens, temperature=temperature)
         response = self._post(payload)
         response.raise_for_status()
-        msg = response.json()["choices"][0]["message"]
+        choice = response.json()["choices"][0]
+        msg = choice["message"]
+        if self._cloud_image(payload["messages"]) and (
+            choice.get("finish_reason") in ("length", "error", "content_filter")
+            or not (msg.get("content") or msg.get("tool_calls"))
+        ):
+            return ChatResult(error="Incomplete OpenRouter vision response")
         return ChatResult(content=msg.get("content") or "", tool_calls=_norm_tool_calls(msg.get("tool_calls")))
 
     def chat(self, messages: list[dict], *, images: Optional[list[str]] = None,
@@ -91,14 +121,14 @@ class LlmClient:
             res = self.chat_unmasked(messages, images=images, tools=tools, json_schema=json_schema,
                                      model=model, max_tokens=max_tokens, temperature=temperature)
         except Exception as exc:  # noqa: BLE001
-            return ChatResult(error=self._error(exc, model, images))
+            return ChatResult(error=self._error(exc, model, images, messages))
         return ChatResult(content=m.unmask(res.content), tool_calls=m.unmask_any(res.tool_calls), error=res.error)
 
     def stream(self, messages: list[dict], *, images: Optional[list[str]] = None,
                tools: Optional[list[dict]] = None, model: Optional[str] = None,
                max_tokens: Optional[int] = None, max_retries: int = 0) -> Iterator[tuple[str, Any]]:
-        if not self.available():
-            yield ("error", _NO_KEY)
+        if error := self._key_error(messages, images):
+            yield ("error", error)
             return
         m = Masker()
         messages = m.mask_messages(messages)
@@ -116,11 +146,14 @@ class LlmClient:
                     status = exc.response.status_code
                     transient = status in (408, 409, 429) or status >= 500
                 if started or not transient or attempt == max_retries:
-                    yield ("error", self._error(exc, model, images))
+                    yield ("error", self._error(exc, model, images, messages))
                     return
                 time.sleep(min(2 ** attempt, 8))
 
-    def _error(self, exc: Exception, model: Optional[str], images) -> str:
+    def _error(self, exc: Exception, model: Optional[str], images, messages) -> str:
+        if self._cloud_image(messages, images):
+            return _format_client_error(exc, backend="openrouter", model=self.ac.cloud_vision_model,
+                                        timeout=self.ac.timeout)
         return _format_client_error(exc, backend=self.ac.backend, model=model or self.model_for(images),
                                     timeout=self.ac.timeout)
 

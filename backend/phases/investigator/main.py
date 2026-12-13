@@ -25,7 +25,7 @@ from phases.extractor.main import customer_numbers, extract_session, fence_evide
 from phases.investigator.assessment import local_assessment
 from phases.investigator.context import DECISION_PROMPT, JUDGE_PROMPT, VERDICT_CLASSES, VERDICT_PROMPT
 from phases.investigator.schema import AgentVerdict, CaseContext, CaseState
-from phases.investigator.tools.decision import decision_schema
+from phases.investigator.tools.decision import decision_options
 from phases.investigator.tools.risk_detection.artifact import (
     analyze_artifact as analyze_artifact, analyze_bytes as analyze_bytes,
     analyze_local as analyze_local, analyze_upload as analyze_upload,
@@ -136,6 +136,15 @@ def _transaction_signals(assessment: CaseAssessment) -> dict:
     return {"tool_evidence": checks, "checked": checked, "retry_targets": retry_targets}
 
 
+_BLOCK_REASONS = {
+    "unavailable": "công cụ không khả dụng",
+    "invalid_arguments": "tham số không hợp lệ",
+    "duplicate": "đã yêu cầu cùng phép tra",
+    "already_checked": "đã có kết quả cho đối tượng này",
+    "target_not_allowed": "đối tượng không có trong bằng chứng hoặc thuộc thông tin riêng của khách hàng",
+}
+
+
 def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, checkpointer=None):
     if tools is None:
         from phases.investigator.tools.main import make_tools
@@ -144,7 +153,8 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
     by_name = {t.name: t for t in tools if t.name != "analyze_content"}
     transaction = "check_transaction" in config.assistant.allowed_tools
     retry = RetryPolicy(max_attempts=1 + config.assistant.investigator_max_retries, retry_on=_retry_model_error)
-    schema = decision_schema(list(by_name.values()), transaction)
+    schema, catalog = decision_options(list(by_name.values()), transaction)
+    instructions = JUDGE_PROMPT + "\n" + DECISION_PROMPT + catalog
     choose = llm.with_structured_output(schema, method="json_schema", strict=True)
     finish = llm.with_structured_output(AgentVerdict, strict=True)
     classes = "\n".join(f"* `{k}`: {v}" for k, v in VERDICT_CLASSES.items())
@@ -164,12 +174,20 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
                 if phish.get("status") in ("ok", "hit"):
                     checked.append(_target_key("phish_agent", node["value"]))
                     lookups[f"tool_phish_{i}"] = _flat({"url": node["value"], **phish})[:2000]
+                elif phish.get("status") in ("not_checked", "tool_error"):
+                    # A failed brand lookup leaves the URL eligible for further checks.
+                    detail = phish.get("detail") if phish["status"] == "not_checked" else None
+                    lookups[f"tool_phish_{i}"] = _flat({
+                        "url": node["value"], "tool": "phish_agent", "status": phish["status"],
+                        "detail": detail or "Chưa xác minh được thương hiệu",
+                    })[:2000]
         return {"evidence": evidence, "customer_phones": sorted(customer_numbers(facts)),
                 "turn_start": len(history), "verdict": None, "checked": checked,
-                "tool_evidence": lookups, "retry_targets": [], "iteration": 0, "blocked": False}
+                "tool_evidence": lookups, "retry_targets": [], "action_history": []}
 
     def decide(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
-        final = state["iteration"] >= config.assistant.max_iterations or not (by_name or transaction)
+        history = state["action_history"]
+        final = len(history) >= config.assistant.max_iterations or not (by_name or transaction)
         attempt = runtime.execution_info.node_attempt
         doc = [fence_evidence(state["evidence"]) or "(không có văn bản bằng chứng)"]
         if runtime.context.assessment is not None:
@@ -177,12 +195,13 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         if state["tool_evidence"]:
             doc.append(fence_evidence(state["tool_evidence"]))
         prompt = _fill(VERDICT_PROMPT, classes=classes, doc="\n\n".join(doc))
-        if state["blocked"]:
-            prompt += "\nPhép tra đã có kết quả hoặc không có đối tượng phù hợp. Không yêu cầu lại."
+        if history and history[-1]["status"] == "blocked":
+            last = history[-1]
+            prompt += f"\nĐã chặn {last['name']} vì {_BLOCK_REASONS[last['reason']]}. Không lặp lại yêu cầu đó."
         if attempt > 1:
             prompt += "\nKiểm tra lại trích dẫn. Chép nguyên văn một cụm liền mạch và đúng id từ bằng chứng."
-        messages = [SystemMessage(JUDGE_PROMPT if final else JUDGE_PROMPT + "\n" + DECISION_PROMPT),
-                    HumanMessage(prompt)]
+        prompt += "\n\n# Kết luận của bạn" if final else "\n\n# Chọn hành động tiếp theo"
+        messages = [SystemMessage(JUDGE_PROMPT if final else instructions), HumanMessage(prompt)]
         if final:
             args = _masked_invoke(finish, messages)
         else:
@@ -196,14 +215,28 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
                         for c in m.tool_calls if c["name"] != "check_transaction"}
                 sources = "\n\n".join([*state["evidence"].values(), *state["retry_targets"],
                                         *(v for k, v in state["tool_evidence"].items() if not k.startswith("tool_check_"))])
-                if call["name"] == "check_transaction":
-                    allowed = transaction and not args and runtime.context.assessment is None
-                else:
-                    allowed = (call["name"] in by_name and _call_key(call) not in done
-                               and _call_target(call) not in state["checked"]
-                               and _has_target(call, sources, state["customer_phones"]))
-                update = {"iteration": state["iteration"] + 1, "blocked": not allowed}
-                if allowed:
+                name = call["name"]
+                reason = None
+                if name == "check_transaction":
+                    if not transaction:
+                        reason = "unavailable"
+                    elif args:
+                        reason = "invalid_arguments"
+                    elif runtime.context.assessment is not None:
+                        reason = "already_checked"
+                elif name not in by_name:
+                    name, reason = "unknown", "unavailable"
+                elif _call_key(call) in done:
+                    reason = "duplicate"
+                elif _call_target(call) in state["checked"]:
+                    reason = "already_checked"
+                elif not _has_target(call, sources, state["customer_phones"]):
+                    reason = "target_not_allowed"
+                event = {"name": name, "status": "selected"}
+                if reason:
+                    event.update(status="blocked", reason=reason)
+                update = {"action_history": [*history, event]}
+                if not reason:
                     update["messages"] = [AIMessage(content="", tool_calls=[call])]
                 return update
         verdict = AgentVerdict.model_validate(args).model_dump()
@@ -211,12 +244,15 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
             reasons = _checked_reasons(verdict, state["evidence"], state["tool_evidence"])
             if not any(r["grounded"] for r in reasons):
                 raise ValueError("No verifiable citation for the proposed warning")
-        return {"verdict": verdict}
+        event = {"name": "finish", "status": "selected"}
+        if final:
+            event.update(status="forced", reason="iteration_limit" if by_name or transaction else "no_tools")
+        return {"verdict": verdict, "action_history": [*history, event]}
 
     def route(state: CaseState) -> str:
         if state["verdict"] is not None:
             return "verify"
-        return "decide" if state["blocked"] else "run_tool"
+        return "decide" if state["action_history"][-1]["status"] == "blocked" else "run_tool"
 
     def run_tool(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         call = state["messages"][-1].tool_calls[0]
@@ -237,7 +273,13 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
         lookups = {**state["tool_evidence"], **update.get("tool_evidence", {})}
         if name != "check_transaction":
             lookups.update(_lookup_text([*state["messages"], msg]))
-        return {**update, "messages": [msg], "tool_evidence": lookups}
+        event = {"name": name, "status": "executed"}
+        if isinstance(res, dict):
+            outcome = "tool_error" if res.get("error") else res.get("status")
+            if outcome in ("ok", "hit", "miss", "no_match", "not_checked", "tool_error"):
+                event["outcome"] = outcome
+        return {**update, "messages": [msg], "tool_evidence": lookups,
+                "action_history": [*state["action_history"][:-1], event]}
 
     def verify_node(state: CaseState, runtime: Runtime[CaseContext]) -> dict:
         ctx = runtime.context
@@ -257,7 +299,8 @@ def build_graph(config: Config, tools: list[BaseTool] | None = None, llm=None, c
             attach_results(ctx.assessment, results)
         result = verify(state["verdict"], state["evidence"], _findings(ctx.assessment), hits, state["tool_evidence"])
         called = [c["name"] for m in _turn(state) if isinstance(m, AIMessage) for c in m.tool_calls]
-        return {"result": {**result, "tools_called": called, "raw_verdict": state["verdict"]["verdict"]}}
+        return {"result": {**result, "tools_called": called, "raw_verdict": state["verdict"]["verdict"],
+                           "action_history": state["action_history"]}}
 
     g = StateGraph(CaseState, context_schema=CaseContext)
     g.add_node("load_case", load_case)

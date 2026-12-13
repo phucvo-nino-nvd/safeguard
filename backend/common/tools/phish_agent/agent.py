@@ -210,7 +210,8 @@ def detect(page: Webpage, config: Config) -> dict:
 
 def cache_key(url: str, config: Config) -> str:
     ac = config.assistant
-    inputs = (url, ac.backend, ac.web_search_provider, ac.searxng_url, config.phish_agent.model_dump_json())
+    inputs = (url, ac.backend, ac.openrouter_vision, ac.web_search_provider, ac.searxng_url,
+              config.phish_agent.model_dump_json())
     return hashlib.sha256(repr(inputs).encode()).hexdigest()
 
 

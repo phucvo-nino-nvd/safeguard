@@ -142,10 +142,16 @@ def ingest_text(text: str, source_type: SourceType = SourceType.CHAT) -> EmailAr
     return _artifact_from_text(text, source_type)
 
 
-def ingest_url(url: str) -> EmailArtifact:
-    art = _artifact_from_text(url, SourceType.URL)
-    if not art.urls:
-        art.urls = [_url_item(url, "user")]
+def ingest_url(url: str, config: Optional[Config] = None) -> EmailArtifact:
+    """Keep standalone scans offline. Cases can include the page after the original URL."""
+    url = url.strip()
+    page = None
+    if config and config.assistant.allow_web_search:
+        from common.tools.web_live import page_text
+        page = page_text(url, config)
+    art = _artifact_from_text(f"{url}\n{page}" if page else url, SourceType.URL)
+    root = _url_item(url, "user")
+    art.urls = [root, *(item for item in art.urls if item.href != root.href)]
     return art
 
 

@@ -303,6 +303,7 @@ def test_no_new_action_goes_straight_to_the_final_verdict(tmp_path, monkeypatch)
     llm = FakeLLM(verdict={"verdict": "LOW_RISK", "reasons": []})
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == [] and out["verdict"] == "LOW_RISK"
+    assert out["action_history"] == [{"name": "finish", "status": "selected"}]
     assert len(llm.judged) == 1 and llm.judged[0][0] == "InvestigationDecision"
 
 
@@ -430,6 +431,8 @@ def test_iterations_are_capped(tmp_path, monkeypatch):
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=llm)
     assert out["tools_called"] == ["web_search", "web_search"]
     assert [name for name, _ in llm.judged] == ["InvestigationDecision", "InvestigationDecision", "AgentVerdict"]
+    assert out["action_history"][-1] == {"name": "finish", "status": "forced", "reason": "iteration_limit"}
+    assert "web_search(query)" not in llm.judged[-1][1][0].content
 
 
 def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch):
@@ -445,6 +448,11 @@ def test_record_persists_and_repeated_actions_are_dropped(tmp_path, monkeypatch)
     calls.clear()
     out = ig.judge_case(st, sid, cfg, tools=TOOLS, llm=second)
     assert calls == [("web_search", {"query": "0123456789"})] and out["tools_called"] == ["web_search"]
+    assert out["action_history"] == [
+        {"name": "check_bank_account", "status": "blocked", "reason": "duplicate"},
+        {"name": "web_search", "status": "executed", "outcome": "ok"},
+        {"name": "finish", "status": "selected"},
+    ]
     judge_prompt = second.judged[-1][1][-1].content
     assert '<evidence id="tool_1">\ncheck_bank_account' in judge_prompt
     assert '<evidence id="tool_2">\nweb_search' in judge_prompt
@@ -560,6 +568,45 @@ def test_already_probed_brand_not_rechecked(tmp_path, monkeypatch):
     result = ig.judge_case(st, sid, cfg, tools=[phish_agent], llm=llm)
     assert "target_brand: Example" in llm.prompts()[0]
     assert not result["tools_called"] and result["verdict"] == "SUSPICIOUS"
+    assert result["action_history"][0]["reason"] == "already_checked"
+
+
+@pytest.mark.parametrize("status", ["not_checked", "tool_error"])
+def test_failed_brand_check_is_visible_and_retryable(tmp_path, monkeypatch, status):
+    from phases.extractor.explore import based_on
+
+    url = "https://example.org/product"
+    cfg, st, sid = _case(tmp_path, texts=(url,))
+    cfg.assistant.allow_web_search = True
+    st.set_exploration(sid, based_on(st, sid), [
+        {"id": "node", "kind": "url", "value": url, "root": "e1", "depth": 0,
+         "phish": {"status": status, "detail": "secret exception" if status == "tool_error" else "page unavailable"}}])
+    _no_rules(monkeypatch)
+
+    @tool(description="Check a brand")
+    def phish_agent(url: str) -> dict:
+        return {"status": "ok"}
+
+    llm = FakeLLM(script=[_call("phish_agent", {"url": url}, "p")])
+    out = ig.judge_case(st, sid, cfg, tools=[phish_agent], llm=llm)
+    assert f"status: {status}" in llm.prompts()[0] and "secret exception" not in llm.prompts()[0]
+    assert out["tools_called"] == ["phish_agent"]
+
+
+def test_tool_list_respects_permissions_and_blocked_arguments_are_private(tmp_path, monkeypatch):
+    cfg, st, sid = _case(tmp_path, texts=("https://example.org/",))
+    cfg.assistant.allowed_tools = ["web_search", "check_official_domain", "lookup_threat_intel", "check_transaction"]
+    _no_rules(monkeypatch)
+    llm = FakeLLM(script=[_call("check_official_domain", {"domain_or_url": "unknown.example"}, "bad")])
+    out = ig.judge_case(st, sid, cfg, llm=llm)
+    system = llm.judged[0][1][0].content
+    assert "check_official_domain(domain_or_url)" in system and "check_transaction()" in system
+    assert "lookup_threat_intel(value, kind=url|domain|phone|bank_account)" in system
+    assert "web_search" not in system and "check_url_reputation" not in system
+    assert out["tools_called"] == []
+    assert out["action_history"][0] == {
+        "name": "check_official_domain", "status": "blocked", "reason": "target_not_allowed"}
+    assert "unknown.example" not in json.dumps(out["action_history"])
 
 
 def test_selected_lookups_are_linked_to_the_original_evidence(tmp_path, monkeypatch):

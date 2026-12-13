@@ -48,8 +48,7 @@ class CaseState(TypedDict, total=False):
     tool_evidence: dict[str, str]
     checked: list[str]
     retry_targets: list[str]
-    iteration: int
-    blocked: bool
+    action_history: list[dict[str, str]]
     verdict: Optional[dict]
     result: dict
 

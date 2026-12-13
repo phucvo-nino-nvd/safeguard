@@ -396,7 +396,10 @@ def _node_header(node: dict) -> str:
 def session_evidence(store, session_id: str) -> dict[str, str]:
     evidence = {a["artifact_id"]: a["text"] for a in store.get_attachments(session_id) if a["text"]}
     for node in fresh_nodes(store, session_id) or []:
-        if node.get("text") and not node.get("in_evidence") and node.get("id"):
+        # A pasted URL may have been unreadable at intake but readable during exploration.
+        if node.get("in_evidence") and "\n" in evidence.get(node["root"], "").strip():
+            continue
+        if node.get("text") and node.get("id"):
             evidence[node["id"]] = f"{_node_header(node)}\n{node['text']}"
     return evidence
 

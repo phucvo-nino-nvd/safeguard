@@ -19,6 +19,8 @@ PhishVN is credited to Thai Nguyen Vu and the upstream sources NCSC Tín Nhiệm
 
 ## Compare SafeGuard with Codex
 
+With web access enabled, SafeGuard uses the same URL intake as the app and includes retrieved page text in the evidence. Offline runs keep the URL alone. Each successful SafeGuard row records Investigator decisions in `action_history`. It includes tool names, execution outcomes, blocked attempts and the reason for a forced finish. It omits arguments and raw responses. The `tools` field counts only executed Investigator calls and excludes automatic checks during extraction.
+
 Both harnesses receive the same cases in content-hash order. Labels and source names are withheld. Predictions require an explicit `--limit N` or `--full` on a paired task. By default only SafeGuard runs. Existing Codex results are read from disk. Use `--systems codex` or `--systems codex,safeguard` to request new Codex predictions. Use `--summary` to read saved results. Running without a task selects the legacy transaction benchmark.
 
 ### 700-case comparison
@@ -45,7 +47,18 @@ Install `eval/requirements.txt`, Chromium for Playwright and the Codex CLI (0.17
 | `VLLM_BASE_URL` | OpenAI-compatible vLLM endpoint ending in `/v1` with Chat Completions and Responses support |
 | `VLLM_API_KEY` | Credential for that vLLM instance |
 
-`--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support images, structured output and tool calls. SafeGuard and Codex share SearXNG and cached search results. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
+`--server` selects `Qwen/Qwen3.5-4B` by default. The served model must support structured output and tool calls. Image requests use vLLM unless you enable OpenRouter below. SafeGuard and Codex share SearXNG and cached search results. Codex gets `web_search` over stdio MCP with hosted search, shell, plugins and subagents disabled. SearXNG forwards queries to upstream search engines. It needs no Tavily key for runtime queries.
+
+#### Text-only vLLM with OpenRouter vision
+
+Use `--server --model Qwen/Qwen3.8-27B --openrouter-vision` to keep Qwen text calls on vLLM and send PhishAgent screenshots and product photos with their prompts to `qwen/qwen3.8-27b` on OpenRouter. This requires `OPENROUTER_API_KEY` for predictions. The flag selects the lowercase OpenRouter model ID and requests reasoning off for image calls. Codex, TypeSafe, OCR and reverse image search keep their existing providers.
+
+The following commands only read results. Use the same flags for reporting and resuming. With this option, the 350 scam cases reuse the 212 text-only cases after checking the saved subset hash. The other 138 scam cases and 350 phishing cases contain URLs. A URL can lead to zero or multiple image calls. The `openrouter_vision_model` field records the configured route, not the number of calls.
+
+```sh
+python eval/benchmark.py scam --server --model Qwen/Qwen3.8-27B --openrouter-vision --sample-size 350 --summary
+python eval/benchmark.py phishing --server --model Qwen/Qwen3.8-27B --openrouter-vision --sample-size 350 --summary
+```
 
 SafeGuard retains its configured tools. It may visit dataset URLs, so use an isolated environment. Optional offline brand retrieval requires its own local assets. TypeSafe, OCR and reputation services need separate credentials and may incur charges. Check tool availability and spending limits before running. The runner does not enforce a dollar cap.
 
@@ -65,7 +78,7 @@ Omitting `--server` selects the OpenAI API with `OPENAI_API_KEY` and `gpt-6-luna
 
 Each model has two result files, `codex.jsonl` and `safeguard.jsonl`. The runner appends attempts and scores the latest attempt per case for the matching model, task and dataset hash. Repeating a run skips completed predictions and retries errors. To evaluate a new SafeGuard version on the same cases, move only `safeguard.jsonl` aside before starting.
 
-For the existing 212 text cases, the runner reuses the fixed case IDs in `codex.jsonl` and checks their dataset hash. Use the command below to print the scores without calling a model or writing files. An explicit `--sample-size` selects a separate stratified sample.
+For the existing 212 text cases, the runner reuses the fixed case IDs in `codex.jsonl` and checks their dataset hash. Use the command below to print the scores without calling a model or writing files. An explicit `--sample-size` selects a separate stratified sample, with the reuse exception described above for OpenRouter vision.
 
 ```sh
 python eval/benchmark.py scam --server --model Qwen/Qwen3.8-27B --summary

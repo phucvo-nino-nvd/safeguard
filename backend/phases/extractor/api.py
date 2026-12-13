@@ -120,9 +120,7 @@ async def add_evidence(session_id: str, file: Optional[UploadFile] = File(None),
                 raise HTTPException(status_code=404, detail="unknown session")
             bytes_ref = None
             if url and url.strip():
-                from common.tools.web_live import page_text
-                page = page_text(url.strip(), cfg)
-                artifact = ingest_text(f"{url.strip()}\n{page}", SourceType.URL) if page else ingest_url(url.strip())
+                artifact = ingest_url(url, cfg)
                 kind, ev_name = "url", url.strip()[:200]
             elif text and text.strip():
                 artifact, kind, ev_name = ingest_text(text.strip(), SourceType.CHAT), "text", "pasted text"

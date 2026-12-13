@@ -76,13 +76,11 @@ def _evidence_result(store: SessionStore, session_id: str, att: dict, config: Co
 def _read_page(
     store: SessionStore, session_id: str, att: dict, config: Config, *, reextract: bool = True
 ) -> Optional[str]:
-    from common.tools.web_live import page_text
-    from phases.extractor.main import evidence_text, ingest_text
+    from phases.extractor.main import evidence_text, ingest_url
     url = att["text"].strip()
-    page = page_text(url, config)
-    if not page:
+    artifact = ingest_url(url, config)
+    if artifact.body_text == url:
         return None
-    artifact = ingest_text(f"{url}\n{page}", SourceType.URL)
     artifact.artifact_id = att["artifact_id"]
     raw = artifact.model_dump_json()
     store.set_evidence(session_id, att["artifact_id"], evidence_text(artifact), raw)

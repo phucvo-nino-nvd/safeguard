@@ -158,6 +158,8 @@ def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
     key = f"v{PROBE_VERSION}:{ac.web_search_provider}:{ac.searxng_url}:{node['kind']}:{node['value']}"
     if node["kind"] == "url":
         key += ":" + cache_key(node["value"], config)
+    else:
+        key += f":{ac.backend}:{ac.openrouter_vision}:{ac.cloud_vision_model}"
     cached = cache_get(config, "probe", key)
     if isinstance(cached, dict):
         return cached["result"], [tuple(c) for c in cached["children"]]
@@ -165,7 +167,9 @@ def _probe(node: dict, config: Config) -> tuple[dict, list[tuple[str, str]]]:
         result, children = (_probe_url if node["kind"] == "url" else _probe_image)(node["value"], config)
     except Exception as exc:  # noqa: BLE001
         return {"status": "tool_error", "detail": type(exc).__name__}, []
-    if result.get("status") in ("ok", "hit") and (result.get("phish") or {"status": "ok"})["status"] in ("ok", "hit"):
+    if (result.get("status") in ("ok", "hit")
+            and result.get("phish", {}).get("status", "ok") in ("ok", "hit")
+            and result.get("vision", {}).get("status", "ok") == "ok"):
         cache_set(config, "probe", key, {"result": result, "children": children}, ttl_seconds=6 * 3600.0)
     return result, children
 

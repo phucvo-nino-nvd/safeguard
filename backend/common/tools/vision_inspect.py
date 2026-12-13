@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from common.runtime import TTLCache, http_post, prepare_vision_image
 from common.config import Config
-from common.llm import PROVIDERS
+from common.llm import PROVIDERS, vision_backend
 
 _cache = TTLCache(max_size=256, ttl_seconds=3600.0)
 
@@ -49,7 +49,7 @@ def _parse_json_reply(content: str) -> ProductVisionReport:
 
 
 def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
-    provider = "vllm" if config.assistant.backend == "vllm" else "openrouter"
+    provider = "vllm" if vision_backend(config.assistant) == "vllm" else "openrouter"
     if provider not in PROVIDERS:
         return {"status": "not_checked", "detail": "thiếu VLLM_BASE_URL"}
     base, key_name = PROVIDERS[provider]
@@ -80,6 +80,9 @@ def inspect_product_image(data: bytes, sha256: str, config: Config) -> dict:
             }
         ],
     }
+
+    if config.assistant.openrouter_vision:
+        payload["reasoning"] = {"enabled": False}
 
     try:
         r = http_post(

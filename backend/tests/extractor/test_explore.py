@@ -89,7 +89,8 @@ def _case(tmp_path, kind="image", urls=("https://shop.vn/p",)):
     store = SessionStore(cfg)
     store.connect()
     sid = store.create_session()["id"]
-    store.add_attachment(sid, "ev1", "chat.png", kind, text="Cọc trước 2tr nhé",
+    text = f"{urls[0]}\nnội dung {urls[0]}" if kind == "url" else "Cọc trước 2tr nhé"
+    store.add_attachment(sid, "ev1", "chat.png", kind, text=text,
                          artifact_json=json.dumps({"urls": [{"href": u} for u in urls]}))
     return store, sid
 
@@ -129,6 +130,18 @@ def test_a_pasted_link_page_is_not_added_twice(tmp_path, monkeypatch):
     store, sid = _case(tmp_path, kind="url")
     E.explore_case(store, sid, Config())
     assert set(session_evidence(store, sid)) == {"ev1", E.node_id("ev1", "https://pay.xyz")}
+
+
+def test_explore_recovers_page_when_intake_only_saved_url(tmp_path, monkeypatch):
+    from phases.extractor.main import session_evidence
+    url = "https://shop.vn/p"
+    store, sid = _case(tmp_path, kind="url")
+    store.set_evidence(sid, "ev1", url, store.get_artifact_json(sid, "ev1"))
+    monkeypatch.setattr(E, "_probe", _page_tree({}))
+    E.explore_case(store, sid, Config())
+    evidence = session_evidence(store, sid)
+    assert evidence["ev1"] == url
+    assert f"nội dung {url}" in evidence[E.node_id("ev1", url)]
 
 
 def test_extraction_waits_for_the_crawl_and_reads_its_pages(tmp_path, monkeypatch):

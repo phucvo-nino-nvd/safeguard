@@ -125,6 +125,27 @@ def test_same_model_and_no_label_in_prompts(monkeypatch, task):
     assert not Path(cfg.assistant.db_path).exists()
 
 
+def test_online_phishing_keeps_page_in_original_evidence(monkeypatch):
+    from common.tools import web_live
+    from phases.investigator import main
+
+    url = "https://example.invalid/login?ref=case"
+    body = "Thông báo đăng nhập https://other.invalid/"
+    monkeypatch.setattr(web_live, "page_text", lambda href, cfg: body if href == url else None)
+
+    def judge(store, sid, cfg):
+        att, = store.get_attachments(sid)
+        artifact = json.loads(store.get_artifact_json(sid, att["artifact_id"]))
+        assert att["text"] == artifact["body_text"] == f"{url}\n{body}"
+        assert artifact["urls"][0]["href"] == url
+        return {"verdict": "LOW_RISK"}
+
+    monkeypatch.setattr(main, "judge_case", judge)
+    with benchmark.isolated_config(benchmark.MODEL) as cfg:
+        cfg.assistant.allow_web_search = True
+        benchmark.predict("safeguard", "phishing", url, cfg)
+
+
 def test_safeguard_audit_explains_downgrades_without_logging_content(tmp_path, monkeypatch):
     from phases.investigator import main
 
@@ -132,6 +153,7 @@ def test_safeguard_audit_explains_downgrades_without_logging_content(tmp_path, m
     monkeypatch.setattr(main, "judge_case", lambda *args: {
         "raw_verdict": "HIGH_RISK", "verdict": "VERIFICATION_REQUIRED",
         "reasons": [{"quote": text, "grounded": False}], "tools_called": ["web_search"],
+        "action_history": [{"name": "web_search", "status": "executed"}, {"name": "finish", "status": "selected"}],
         "rule_findings": ["SCAM_BANK_OTP"], "floors_applied": ["no grounded reason"],
     })
     with benchmark.isolated_config(benchmark.MODEL) as cfg:
@@ -142,6 +164,7 @@ def test_safeguard_audit_explains_downgrades_without_logging_content(tmp_path, m
     assert row["raw_verdict"] == "HIGH_RISK" and row["verdict"] == "VERIFICATION_REQUIRED"
     assert row["grounded_count"] == 0 and row["reason_count"] == 1
     assert row["tools"] == ["web_search"] and text not in path.read_text()
+    assert [event["name"] for event in row["action_history"]] == ["web_search", "finish"]
 
 
 def test_resume_retries_only_failures_and_keeps_models_separate(tmp_path, monkeypatch):
@@ -274,3 +297,113 @@ def test_shared_responses_survive_model_changes_but_not_errors_or_probes(tmp_pat
         assert runtime.cache_get(cfg, "ocr", "image") is None
         assert url_reputation.safe_browsing(url) == ("no_match", None)
         assert len(calls) == 5
+
+
+def test_openrouter_vision_routes_only_images_and_uses_separate_keys(monkeypatch, tmp_path):
+    from common import llm
+    from common.tools import vision_inspect
+    from common.tools.phish_agent import agent
+
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    monkeypatch.setenv("SEARXNG_URL", "http://localhost:18888")
+    monkeypatch.setenv("VLLM_API_KEY", "local")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "cloud")
+    monkeypatch.setitem(llm.PROVIDERS, "vllm", ("http://localhost:8082/v1", "VLLM_API_KEY"))
+    sent = []
+
+    def post(url, *, headers, json, **kwargs):
+        sent.append((url, headers["Authorization"], json))
+        content = '{"item_detected":"phone"}' if "response_format" in json else "Example"
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                               json=lambda: {"choices": [{"message": {"content": content}}]})
+
+    monkeypatch.setattr(llm, "http_post", post)
+    monkeypatch.setattr(vision_inspect, "http_post", post)
+    monkeypatch.setattr(vision_inspect, "prepare_vision_image", lambda data: (data, "image/png"))
+    model = "Qwen/Qwen3.8-27B"
+    with benchmark.isolated_config(model, server=True, openrouter_vision=True) as cfg:
+        assert cfg.phish_agent.mllm_model == cfg.assistant.cloud_vision_model == model.lower()
+        assert cfg.assistant.model == cfg.assistant.extract_model == cfg.phish_agent.llm_model == model
+        agent.text_brand_extractor("https://shop.example/", "Shop", "", cfg)
+        agent.image_brand_extractor(b"png", cfg)
+        agent.recheck(b"png", "Shop", cfg)
+        assert vision_inspect.inspect_product_image(b"png", "", cfg)["status"] == "ok"
+        agent.target_brand_checker("Shop", [], [], cfg)
+        assert len(sent) == 5
+        for i, (url, key, body) in enumerate(sent):
+            if i in (1, 2, 3):
+                assert url == "https://openrouter.ai/api/v1/chat/completions" and key == "Bearer cloud"
+                assert body["model"] == model.lower() and body["reasoning"] == {"enabled": False}
+                assert body["messages"][-1]["content"][1]["type"] == "image_url"
+            else:
+                assert url == "http://localhost:8082/v1/chat/completions" and key == "Bearer local"
+                assert body["model"] == model and "reasoning" not in body
+        monkeypatch.delenv("OPENROUTER_API_KEY")
+        with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+            agent.image_brand_extractor(b"png", cfg)
+        assert vision_inspect.inspect_product_image(b"png", "", cfg)["status"] == "not_checked"
+        assert len(sent) == 5
+    with benchmark.isolated_config(model, server=True) as cfg:
+        agent.image_brand_extractor(b"png", cfg)
+        assert sent[-1][1] == "Bearer local" and sent[-1][2]["model"] == model
+
+
+def test_openrouter_vision_expands_only_missing_cases(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    monkeypatch.setattr(benchmark, "DATA", tmp_path)
+    for key in ("VLLM_API_KEY", "VLLM_BASE_URL", "SEARXNG_URL"):
+        monkeypatch.setenv(key, "dummy")
+    model = "Qwen/Qwen3.8-27B"
+    root = tmp_path / "runs" / "Qwen3.8-27B"
+    root.mkdir(parents=True)
+    cases = prepare.build([("ext_anti", "text", 0), ("ext_anti", "https://example.invalid", 1)])
+    (tmp_path / "scam.jsonl").write_text("\n".join(map(json.dumps, cases)))
+    saved = cases[:1]
+    digest = hashlib.sha256(json.dumps(saved, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+    for system in metrics.SYSTEMS:
+        row = dict(system=system, id=saved[0]["id"], model=model, task="scam", dataset=digest,
+                   fixed_subset=True, verdict="LOW_RISK", seconds=1)
+        (root / f"{system}.jsonl").write_text(json.dumps(row) + "\n")
+    calls = []
+    monkeypatch.setattr(benchmark, "predict", lambda s, t, text, *_: calls.append((s, text)) or "LOW_RISK")
+    cmd = ["benchmark.py", "scam", "--server", "--model", model, "--openrouter-vision", "--sample-size", "2"]
+    monkeypatch.setattr(sys, "argv", cmd + ["--full"])
+    with pytest.raises(SystemExit):
+        benchmark.main()
+    assert "OPENROUTER_API_KEY" in capsys.readouterr().err and not calls
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    benchmark.main()
+    benchmark.main()
+    assert calls == [("safeguard", cases[1]["scenario"])]
+    rows = list(benchmark.saved_rows(root, "safeguard", model, "scam"))
+    assert len(rows) == 2 and rows[1]["openrouter_vision_model"] == model.lower()
+    assert len((root / "codex.jsonl").read_text().splitlines()) == 1
+
+
+def test_openrouter_image_stream_and_truncated_brand_response(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from common import llm
+    from common.tools.phish_agent import agent
+
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    monkeypatch.setenv("SEARXNG_URL", "http://localhost:18888")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "cloud")
+    monkeypatch.delenv("VLLM_API_KEY", raising=False)
+
+    def post(url, *, stream, headers, **kwargs):
+        assert url == "https://openrouter.ai/api/v1/chat/completions"
+        assert headers["Authorization"] == "Bearer cloud"
+        if stream:
+            lines = [b'data: {"choices":[{"delta":{"content":"ok"}}]}', b'data: [DONE]']
+            return nullcontext(SimpleNamespace(raise_for_status=lambda: None, iter_lines=lambda: iter(lines)))
+        choice = {"finish_reason": "length", "message": {"content": "partial"}}
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"choices": [choice]})
+
+    monkeypatch.setattr(llm, "http_post", post)
+    with benchmark.isolated_config("Qwen/Qwen3.8-27B", server=True, openrouter_vision=True) as cfg:
+        client = llm.LlmClient(cfg)
+        messages = [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,cG5n"}}]}]
+        assert list(client.stream(messages))[0] == ("token", "ok")
+        with pytest.raises(RuntimeError, match="Incomplete"):
+            agent.image_brand_extractor(b"png", cfg)
+        assert client.chat([{"role": "user", "content": "text"}]).error

@@ -178,14 +178,16 @@ def summarize(rows: list[dict]) -> None:
 
 
 @contextmanager
-def isolated_config(model, *, server=False):
+def isolated_config(model, *, server=False, openrouter_vision=False):
     from common import config
 
     previous = config.effective()
     cfg = config.load_config()
     with tempfile.TemporaryDirectory() as tmp:
+        vision_model = model.lower() if openrouter_vision else model
         cfg.assistant = cfg.assistant.model_copy(update={
-            "backend": "vllm" if server else "openai", "model": model, "extract_model": model, "cloud_vision_model": model,
+            "backend": "vllm" if server else "openai", "model": model, "extract_model": model,
+            "cloud_vision_model": vision_model, "openrouter_vision": openrouter_vision,
             "allow_web_search": server, "allow_cloud_ocr": server,
             "db_path": str(Path(tmp) / "sessions.sqlite"), "agent_memory_path": str(Path(tmp) / "agent.sqlite"),
         })
@@ -195,7 +197,8 @@ def isolated_config(model, *, server=False):
             cache_dir = HERE.resolve() / "runs" / ".cache"
             cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             cfg.assistant.benchmark_cache_path = str(cache_dir / "external.sqlite")
-            cfg.phish_agent.llm_model = cfg.phish_agent.mllm_model = model
+            cfg.phish_agent.llm_model = model
+            cfg.phish_agent.mllm_model = vision_model
         else:
             cfg.assistant.scam_model = ""
             cfg.phish_agent.enabled = False
@@ -214,7 +217,7 @@ def isolated_config(model, *, server=False):
 def predict(system, task, text, cfg, audit=None):
     from common.masking import Masker
     from common.store.main import SessionStore
-    from phases.extractor.main import fence_evidence, ingest_text, ingest_url
+    from phases.extractor.main import evidence_text, fence_evidence, ingest_text, ingest_url
     from phases.investigator.main import judge_case
 
     if system == "codex":
@@ -232,15 +235,16 @@ def predict(system, task, text, cfg, audit=None):
         return result["verdict"]
 
     is_url = task == "phishing"
-    art = ingest_url(text) if is_url else ingest_text(text)
+    art = ingest_url(text, cfg) if is_url else ingest_text(text)
     with SessionStore(cfg) as store:
         sid = store.create_session()["id"]
         store.add_attachment(sid, art.artifact_id, "input", "url" if is_url else "text",
-                             text=text, artifact_json=art.model_dump_json())
+                             text=evidence_text(art), artifact_json=art.model_dump_json())
         result = judge_case(store, sid, cfg)
         if audit is not None:
             reasons = result["reasons"]
             audit.update(raw_verdict=result["raw_verdict"], tools=result["tools_called"],
+                         action_history=result.get("action_history", []),
                          rule_findings=result["rule_findings"], floors=result["floors_applied"],
                          reason_count=len(reasons), grounded_count=sum(r["grounded"] for r in reasons))
         return result["verdict"]
@@ -251,6 +255,8 @@ def run_pairs(task, cases, results, root, cfg, *, digest, systems, parallel_pair
 
     def attempt(system, case):
         row = {"system": system, "id": case["id"], "model": cfg.assistant.model, "task": task}
+        if system == "safeguard" and cfg.assistant.openrouter_vision:
+            row["openrouter_vision_model"] = cfg.assistant.cloud_vision_model
         start = time.monotonic()
         try:
             verdict = predict(system, task, case["scenario"], cfg, row)
@@ -306,6 +312,11 @@ def saved_rows(root: Path, system: str, model: str, task: str):
                     yield row
 
 
+def subset_digest(cases):
+    raw = json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
 def paired_benchmark(args, parser):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)?", args.model):
         parser.error("Invalid model ID")
@@ -318,42 +329,55 @@ def paired_benchmark(args, parser):
     root = HERE / "runs" / Path(args.model).name
     # Preserve the original text-only subset when reusing its Codex baseline.
     fixed = set()
-    if args.server and args.sample_size is None:
+    if args.server and (args.sample_size is None or args.openrouter_vision):
         fixed = {r["id"] for r in saved_rows(root, "codex", args.model, args.task) if r.get("fixed_subset")}
+    fixed_digest = None
     if fixed:
-        cases = [c for c in cases if c["id"] in fixed]
-        if len(cases) != len(fixed):
+        subset = [c for c in cases if c["id"] in fixed]
+        if len(subset) != len(fixed):
             parser.error("Saved case IDs do not match the dataset")
-    elif args.sample_size is not None:
+        fixed_digest = subset_digest(subset)
+        if args.sample_size is None:
+            cases = subset
+    if args.sample_size is not None:
         if not 1 <= args.sample_size <= len(cases):
             parser.error(f"--sample-size must be between 1 and {len(cases)}")
         cases = stratified_sample(cases, args.sample_size)
-    if fixed or args.sample_size is not None:
-        raw = json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()
     if args.limit is not None and not 1 <= args.limit <= len(cases):
         parser.error(f"--limit must be between 1 and {len(cases)}")
-    digest = hashlib.sha256(raw).hexdigest()[:12]
+    digest = subset_digest(cases) if fixed or args.sample_size is not None else hashlib.sha256(raw).hexdigest()[:12]
     if not args.server:
         root = HERE / "runs" / "static" / args.model / f"{args.task}-{digest}"
     results = {}
+    selected = {c["id"] for c in cases}
+    vision_model = args.model.lower() if args.openrouter_vision else None
     for system in SYSTEMS:
         for row in saved_rows(root, system, args.model, args.task):
-            if row["dataset"] == digest:
+            if row["id"] not in selected:
+                continue
+            # The verified text-only subset is independent of the vision provider.
+            reused = row["dataset"] == fixed_digest and row["id"] in fixed
+            same_route = system == "codex" or row.get("openrouter_vision_model") == vision_model
+            if reused or (row["dataset"] == digest and same_route):
                 results[system, row["id"]] = row
-    if fixed and not all(("codex", cid) in results for cid in fixed):
+    if fixed and not all(("codex", cid) in results for cid in fixed & selected):
         parser.error("Saved Codex results do not match the dataset hash")
     print(f"{args.task} | {args.model} | {len(cases)} cases | {root}", flush=True)
     if args.full or args.limit:
         required = ["SEARXNG_URL", "VLLM_BASE_URL", "VLLM_API_KEY"] if args.server else ["OPENAI_API_KEY"]
+        if args.openrouter_vision:
+            required.append("OPENROUTER_API_KEY")
         missing = [key for key in required if not os.getenv(key)]
         if "codex" in args.systems and not shutil.which("codex"):
             missing.append("codex")
         if missing:
             parser.error("Missing: " + ", ".join(missing))
-        with isolated_config(args.model, server=args.server) as cfg:
+        with isolated_config(args.model, server=args.server, openrouter_vision=args.openrouter_vision) as cfg:
             run_pairs(args.task, cases[:args.limit], results, root, cfg, digest=digest,
                       systems=args.systems, parallel_pair=args.parallel_pair)
     report = {"model": args.model, "mode": mode, "dataset": digest, "task": args.task, "all": paired_report(cases, results)}
+    if vision_model:
+        report["openrouter_vision_model"] = vision_model
     if args.task == "scam":
         for source in sorted({c["source"] for c in cases}):
             report[source] = paired_report([c for c in cases if c["source"] == source], results)
@@ -365,6 +389,8 @@ def main() -> None:
     ap.add_argument("task", nargs="?", choices=TASKS, help="Paired benchmark. Omit for legacy transaction cases")
     ap.add_argument("--model", help="Same model for both harnesses")
     ap.add_argument("--server", action="store_true", help="Use vLLM and shared SearXNG with SafeGuard integrations enabled")
+    ap.add_argument("--openrouter-vision", action="store_true",
+                    help="Send SafeGuard image requests to the same model on OpenRouter (paid). Keep text on vLLM.")
     ap.add_argument("--sample-size", type=int, help="Select a fixed stratified subset per task for runs and reports")
     ap.add_argument("--parallel-pair", action="store_true", help="Run both harnesses concurrently on one server case at a time")
     action = ap.add_mutually_exclusive_group()
@@ -378,6 +404,8 @@ def main() -> None:
     legacy.add_argument("--split", choices=["dev", "test"])
     legacy.add_argument("--codex-provider", choices=["apikey", "chatgpt"], default="apikey")
     a = ap.parse_args()
+    if a.openrouter_vision and not a.server:
+        ap.error("--openrouter-vision requires --server")
     if a.parallel_pair and not a.server:
         ap.error("--parallel-pair requires --server")
     if a.task:
@@ -389,6 +417,8 @@ def main() -> None:
         if a.parallel_pair and len(a.systems) != 2:
             ap.error("--parallel-pair requires both harnesses")
         a.model = a.model or (SERVER_MODEL if a.server else MODEL)
+        if a.openrouter_vision and ("safeguard" not in a.systems or "/" not in a.model):
+            ap.error("--openrouter-vision requires SafeGuard and a provider/model ID such as Qwen/Qwen3.8-27B")
         return paired_benchmark(a, ap)
     if a.full or a.limit is not None or a.server or a.sample_size is not None:
         ap.error("Choose scam or phishing to run pairs")
