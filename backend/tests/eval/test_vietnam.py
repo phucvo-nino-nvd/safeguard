@@ -68,7 +68,7 @@ def test_server_reuses_fixed_codex_cases_and_only_runs_safeguard(tmp_path, monke
     chosen = cases[1:]
     digest = hashlib.sha256(json.dumps(chosen, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
     rows = [dict(system="codex", id=c["id"], model=model, task="scam", dataset=digest,
-                 fixed_subset=True, verdict="LOW_RISK", seconds=1) for c in chosen]
+                 fixed_subset=True, thinking=False, verdict="LOW_RISK", seconds=1) for c in chosen]
     baseline = folder / "codex.jsonl"
     baseline.write_text("\n".join(map(json.dumps, rows)))
     before = baseline.read_bytes()
@@ -89,6 +89,32 @@ def test_server_reuses_fixed_codex_cases_and_only_runs_safeguard(tmp_path, monke
     report = json.loads(capsys.readouterr().out.split("\n", 1)[1])
     assert report["all"]["paired"] == report["all"]["total"] == 2
     assert not (tmp_path / "runs" / "server").exists()
+
+
+def test_server_reruns_both_systems_when_saved_rows_used_thinking(tmp_path, monkeypatch):
+    monkeypatch.setattr(benchmark, "HERE", tmp_path)
+    monkeypatch.setattr(benchmark, "DATA", tmp_path)
+    monkeypatch.setattr(benchmark.shutil, "which", lambda _: "/usr/bin/codex")
+    for key in ("VLLM_API_KEY", "VLLM_BASE_URL", "SEARXNG_URL"):
+        monkeypatch.setenv(key, "dummy")
+    folder = tmp_path / "runs" / "Qwen3.8-27B"
+    folder.mkdir(parents=True)
+    cases = prepare.build([("ext_anti", f"test {i}", i % 2) for i in range(2)])
+    (tmp_path / "scam.jsonl").write_text("\n".join(map(json.dumps, cases)))
+    model = "Qwen/Qwen3.8-27B"
+    digest = hashlib.sha256(json.dumps(cases, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+    for system in metrics.SYSTEMS:
+        rows = [dict(system=system, id=c["id"], model=model, task="scam", dataset=digest,
+                     fixed_subset=True, verdict="LOW_RISK", seconds=1) for c in cases]
+        (folder / f"{system}.jsonl").write_text("\n".join(map(json.dumps, rows)) + "\n")
+    calls = []
+    monkeypatch.setattr(benchmark, "predict", lambda system, task, text, cfg, *_: calls.append((system, cfg.assistant.thinking)) or "LOW_RISK")
+    monkeypatch.setattr(sys, "argv", ["benchmark.py", "scam", "--server", "--model", model, "--full",
+                                      "--systems", "safeguard,codex"])
+    benchmark.main()
+    assert sorted(calls) == [("codex", False)] * 2 + [("safeguard", False)] * 2
+    new = [json.loads(l) for l in (folder / "codex.jsonl").read_text().splitlines()[2:]]
+    assert len(new) == 2 and all(r["thinking"] is False for r in new)
 
 
 @pytest.mark.parametrize("task", ["scam", "phishing"])
@@ -237,6 +263,7 @@ def test_server_config_uses_shared_search_and_local_provider(monkeypatch, tmp_pa
     def cli(cmd, **kwargs):
         opts = tomllib.loads("\n".join(cmd[i+1] for i, arg in enumerate(cmd) if arg == "-c"))
         assert opts["web_search"] == "disabled" and opts["model_provider"] == "vllm"
+        assert opts["model_reasoning_effort"] == "none"
         assert "OPENAI_API_KEY" not in kwargs["env"]
         mcp = opts["mcp_servers"]["searxng"]
         assert mcp["required"] and mcp["env"]["SEARXNG_URL"] == url
@@ -363,7 +390,7 @@ def test_openrouter_vision_expands_only_missing_cases(tmp_path, monkeypatch, cap
     digest = hashlib.sha256(json.dumps(saved, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
     for system in metrics.SYSTEMS:
         row = dict(system=system, id=saved[0]["id"], model=model, task="scam", dataset=digest,
-                   fixed_subset=True, verdict="LOW_RISK", seconds=1)
+                   fixed_subset=True, thinking=False, verdict="LOW_RISK", seconds=1)
         (root / f"{system}.jsonl").write_text(json.dumps(row) + "\n")
     calls = []
     monkeypatch.setattr(benchmark, "predict", lambda s, t, text, *_: calls.append((s, text)) or "LOW_RISK")
@@ -435,3 +462,17 @@ def test_safeguard_audit_keeps_usage_and_cache_per_sample_even_on_error(tmp_path
     for r in rows:
         assert r["cache_hits"] == {"lookup.virustotal": 1}
         assert r["investigator_usage"]["m"]["output_tokens"] == 2
+
+
+def test_codex_audit_keeps_usage_and_tools_even_on_error(monkeypatch):
+    replies = iter([{"verdict": "LOW_RISK", "usage": {"output_tokens": 3}, "tools": ["web_search"], "error": None},
+                    {"usage": {"output_tokens": 5}, "error": "turn failed"}])
+    monkeypatch.setattr(benchmark, "run_codex", lambda *a, **k: next(replies))
+    with benchmark.isolated_config(benchmark.MODEL) as cfg:
+        row = {}
+        assert benchmark.predict("codex", "scam", "Hẹn gặp ngày mai", cfg, row) == "LOW_RISK"
+        assert row == {"usage": {"output_tokens": 3}, "tools": ["web_search"]}
+        row = {}
+        with pytest.raises(RuntimeError):
+            benchmark.predict("codex", "scam", "Hẹn gặp ngày mai", cfg, row)
+        assert row == {"usage": {"output_tokens": 5}, "tools": []}

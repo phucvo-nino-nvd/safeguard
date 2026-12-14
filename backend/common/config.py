@@ -105,6 +105,7 @@ class AssistantConfig(BaseModel):
     model: str = "openai/gpt-oss-120b"
     cloud_vision_model: str = "google/gemini-3.5-flash-lite"
     openrouter_vision: bool = False
+    thinking: bool = True
     extract_model: str = ""
     scam_model: str = "typesafe/jev-1.13"
     temperature: float = 0.1

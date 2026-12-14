@@ -1,3 +1,4 @@
 -r ../requirements.txt
 mcp>=1.20,<2
 playwright
+matplotlib

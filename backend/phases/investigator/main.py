@@ -49,6 +49,8 @@ def make_llm(config: Config):
     extra: dict = {"use_responses_api": True} if a.backend == "openai" else {}
     if a.backend == "openrouter":
         extra["extra_body"] = {"provider": {"require_parameters": True, "ignore": ["google-vertex"]}}
+    elif a.backend == "vllm" and not a.thinking:
+        extra["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
     # The graph owns retries so transport and output errors share one attempt limit.
     return ChatOpenAI(model=a.model, base_url=base_url, api_key=os.environ.get(key_env),
                       timeout=a.timeout, max_retries=0, **extra)

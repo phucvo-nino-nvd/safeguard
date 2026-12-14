@@ -50,6 +50,38 @@ reassesses the transaction.
 - **Follow-up questions.** Ask what is still uncertain or add evidence to the same case.
   The fact extractor can reuse earlier facts whose quotes still match the evidence.
 
+## Benchmark
+
+<table>
+  <thead>
+    <tr>
+      <th rowspan="2" align="left">Harness</th>
+      <th rowspan="2" align="left">Model</th>
+      <th colspan="6">Vietnamese scam text · 212 cases</th>
+    </tr>
+    <tr>
+      <th>ACC</th><th>F1</th><th>Precision</th><th>Recall</th><th>AUC</th><th>False alarms ↓</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Codex CLI</td><td>Qwen3.8-27B</td>
+      <td align="center">65.57</td><td align="center">62.94</td><td align="center">50.82</td>
+      <td align="center">82.67</td><td align="center">78.70</td><td align="center">43.80</td>
+    </tr>
+    <tr>
+      <td><i>SafeGuard</i></td><td>Qwen3.8-27B</td>
+      <td align="center"><b>93.87</b></td><td align="center"><b>90.91</b></td><td align="center"><b>95.59</b></td>
+      <td align="center"><b>86.67</b></td><td align="center"><b>95.87</b></td><td align="center"><b>2.19</b></td>
+    </tr>
+  </tbody>
+</table>
+
+Both harnesses ran the same model, served by vLLM, on the same 212 cases
+(75 scams, 137 legitimate). False alarms are legitimate cases flagged as risky. SafeGuard's F1 is
+27.96 points higher (95% CI 21.5–34.2); on cases where the two disagree, SafeGuard is right 65 times
+and Codex 5 times (exact McNemar p ≈ 2×10⁻¹⁴). See the [evaluation directory](backend/eval/).
+
 ## How one case travels through the system
 
 To try the phone example, paste the seller's message into **Bằng chứng** (Evidence) and

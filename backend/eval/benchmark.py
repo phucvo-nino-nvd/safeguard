@@ -93,6 +93,8 @@ def run_codex(prompt: str, model: str, provider: str, *, static: bool = False, s
                         "-c", 'mcp_servers.searxng.env={PYTHON_DOTENV_DISABLED="1",'
                               f'SEARXNG_URL={json.dumps(search_config.searxng_url)},'
                               f'SEARCH_CACHE_DB={json.dumps(search_config.benchmark_cache_path)}}}']
+                if not search_config.thinking:
+                    cmd += ["-c", 'model_reasoning_effort="none"']
         else:
             cmd += ["-c", 'web_search="live"']
         if provider == "apikey":
@@ -189,7 +191,7 @@ def isolated_config(model, *, server=False, openrouter_vision=False):
         cfg.assistant = cfg.assistant.model_copy(update={
             "backend": "vllm" if server else "openai", "model": model, "extract_model": model,
             "cloud_vision_model": vision_model, "openrouter_vision": openrouter_vision,
-            "allow_web_search": server, "allow_cloud_ocr": server,
+            "allow_web_search": server, "allow_cloud_ocr": server, "thinking": not server,
             "db_path": str(Path(tmp) / "sessions.sqlite"), "agent_memory_path": str(Path(tmp) / "agent.sqlite"),
         })
         if server:
@@ -241,6 +243,8 @@ def predict(system, task, text, cfg, audit=None):
             result = run_codex(prompt, cfg.assistant.model, "vllm", search_config=cfg.assistant)
         else:
             result = run_codex(prompt, cfg.assistant.model, "apikey", static=True)
+        if audit is not None:
+            audit.update(usage=result.get("usage") or {}, tools=result.get("tools") or [])
         if result.get("error"):
             raise RuntimeError(result["error"])
         return result["verdict"]
@@ -276,7 +280,8 @@ def run_pairs(task, cases, results, root, cfg, *, digest, systems, parallel_pair
     failures = dict.fromkeys(SYSTEMS, 0)
 
     def attempt(system, case):
-        row = {"system": system, "id": case["id"], "model": cfg.assistant.model, "task": task}
+        row = {"system": system, "id": case["id"], "model": cfg.assistant.model, "task": task,
+               "thinking": cfg.assistant.thinking}
         if system == "safeguard" and cfg.assistant.openrouter_vision:
             row["openrouter_vision_model"] = cfg.assistant.cloud_vision_model
         start = time.monotonic()
@@ -380,10 +385,9 @@ def paired_benchmark(args, parser):
             # The verified text-only subset is independent of the vision provider.
             reused = row["dataset"] == fixed_digest and row["id"] in fixed
             same_route = system == "codex" or row.get("openrouter_vision_model") == vision_model
-            if reused or (row["dataset"] == digest and same_route):
+            same_thinking = not args.server or row.get("thinking", True) is False
+            if same_thinking and (reused or (row["dataset"] == digest and same_route)):
                 results[system, row["id"]] = row
-    if fixed and not all(("codex", cid) in results for cid in fixed & selected):
-        parser.error("Saved Codex results do not match the dataset hash")
     print(f"{args.task} | {args.model} | {len(cases)} cases | {root}", flush=True)
     if args.full or args.limit:
         required = ["SEARXNG_URL", "VLLM_BASE_URL", "VLLM_API_KEY"] if args.server else ["OPENAI_API_KEY"]

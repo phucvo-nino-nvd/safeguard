@@ -61,6 +61,21 @@ def test_openrouter_vision_routing_tiering_and_max_tokens(tmp_path):
     assert mock_client.last_max_tokens == 4000
 
 
+def test_vllm_thinking_switch_reaches_extractor_and_investigator(tmp_path, monkeypatch):
+    from common.llm import PROVIDERS
+    from phases.investigator.main import make_llm
+
+    monkeypatch.setenv("VLLM_API_KEY", "dummy")
+    monkeypatch.setitem(PROVIDERS, "vllm", ("http://127.0.0.1:8082/v1", "VLLM_API_KEY"))
+    msgs = [{"role": "user", "content": "hi"}]
+    on = _base_cfg(tmp_path, backend="vllm", model="Qwen/Qwen3.8-27B")
+    off = _base_cfg(tmp_path, backend="vllm", model="Qwen/Qwen3.8-27B", thinking=False)
+    assert "chat_template_kwargs" not in LlmClient(on).payload(msgs, None, None, False)
+    assert LlmClient(off).payload(msgs, None, None, False)["chat_template_kwargs"] == {"enable_thinking": False}
+    assert not make_llm(on).extra_body
+    assert make_llm(off).extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
 def test_demo_titled_session_skips_llm_title_and_openrouter_title_uses_tier(tmp_path):
     cfg = _base_cfg(tmp_path, backend="mock")
     store = SessionStore(cfg)

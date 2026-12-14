@@ -84,6 +84,8 @@ class LlmClient:
             if temperature is None:
                 del payload["temperature"]
             payload["max_completion_tokens"] = max_tokens or 8000
+        elif self.ac.backend == "vllm" and not self.ac.thinking:
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if tools:
             payload["tools"] = [{"type": "function", "function": t} for t in tools]
         if json_schema:
