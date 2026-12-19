@@ -54,9 +54,6 @@ reassesses the transaction.
 
 The results below use a 212-case text-only subset of
 [VI Fraud Bench v2](https://www.kaggle.com/datasets/ngovanhh/vi-fraud-bench-vi/versions/2).
-After text deduplication, the selected cases come from its external evaluation sets
-`ext_anti` (131), `ext_thormia` (66) and `ext_phishvn` (15), which contain Vietnamese
-call transcripts and SMS.
 
 <table>
   <thead>
