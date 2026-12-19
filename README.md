@@ -52,12 +52,18 @@ reassesses the transaction.
 
 ## Benchmark
 
+The results below use a 212-case text-only subset of
+[VI Fraud Bench v2](https://www.kaggle.com/datasets/ngovanhh/vi-fraud-bench-vi/versions/2).
+After text deduplication, the selected cases come from its external evaluation sets
+`ext_anti` (131), `ext_thormia` (66) and `ext_phishvn` (15), which contain Vietnamese
+call transcripts and SMS.
+
 <table>
   <thead>
     <tr>
       <th rowspan="2" align="left">Harness</th>
       <th rowspan="2" align="left">Model</th>
-      <th colspan="6">Vietnamese scam text · 212 cases</th>
+      <th colspan="6">VI Fraud Bench v2 · 212 text-only cases</th>
     </tr>
     <tr>
       <th>ACC</th><th>F1</th><th>Precision</th><th>Recall</th><th>AUC</th><th>False alarms ↓</th>
